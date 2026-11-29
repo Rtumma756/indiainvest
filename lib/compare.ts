@@ -10,15 +10,18 @@
  *
  * Data honesty: this module only uses what the free feed actually
  * provides (daily OHLCV bars + chart meta + the four index quotes).
- * Anything the feed does not provide (P/E, PEG, P/B, EV/EBITDA,
- * revenue/EPS growth, ROE/ROCE, margins, debt, free cash flow, promoter
- * holding, India VIX is fetched via the indices route, FII/DII flows,
- * news tone, analyst ratings, put-call ratio) is returned as null and
- * the UI labels it "Not available" — never fabricated, never guessed.
- * Value and quality group scores are price-based proxies built from the
- * bars; the UI labels them as proxies.
+ * Fundamentals (P/E, P/B, ROE/ROCE, growth, margins, debt, free cash
+ * flow, promoter holding, dividend yield, market cap) come from
+ * Screener.in via /api/fundamentals, fetched on demand for the stocks
+ * actually being compared — never the whole universe. News tone is a
+ * rule-based read of Google News headlines. Anything no verified source
+ * provides (EV/EBITDA, FII/DII flows, analyst ratings, put-call ratio)
+ * is returned as null and the UI labels it "Not available" — never
+ * fabricated, never guessed. Value and quality group scores are
+ * price-based proxies built from the bars; the UI labels them as proxies.
  */
 import type { Bar, IndexQuote, Stock } from "./types";
+import type { Fundamentals } from "./fundamentals";
 import { pctChange } from "./engine";
 
 /** Comparison composite weights. Quality and value are heavier than sentiment — sentiment is not scored at all (no free source provides it). */
@@ -86,6 +89,8 @@ export interface FactorCell {
   /** Numeric value for best-cell highlighting; null when unavailable or not numeric. */
   numeric: number | null;
   available: boolean;
+  /** Where the value came from, e.g. "Screener.in" — shown under the value. */
+  source?: string;
 }
 
 export interface ConfluenceCheck {
@@ -98,6 +103,8 @@ export interface CompareStats {
   bars: number;
   dataAsOf: string;
   sample: boolean;
+  /** Fundamentals from Screener.in / Google News, or null when no source returned them. */
+  fundamentals: Fundamentals | null;
   macd: number | null;
   macdSignal: number | null;
   ret1m: number | null;
@@ -154,7 +161,7 @@ export function sectorIndexFor(stock: Stock, indices: IndexQuote[]): { name: str
   return { name: ix.name, changePct: ix.changePct };
 }
 
-export function buildCompareStats(stock: Stock, bars: Bar[], indices: IndexQuote[], regimeLabel: string, minRR = 2.5): CompareStats {
+export function buildCompareStats(stock: Stock, bars: Bar[], indices: IndexQuote[], regimeLabel: string, minRR = 2.5, fund: Fundamentals | null = null): CompareStats {
   const closes = bars.map((b) => b.close);
   const macd = closes.length >= 35 ? macdValues(closes) : null;
   const price = stock.price;
@@ -199,6 +206,7 @@ export function buildCompareStats(stock: Stock, bars: Bar[], indices: IndexQuote
     bars: bars.length,
     dataAsOf: stock.dataAsOf || bars[bars.length - 1]?.date || "",
     sample: stock.sample,
+    fundamentals: fund,
     macd: macd?.macd ?? null,
     macdSignal: macd?.signal ?? null,
     ret1m: closes.length > 21 ? Math.round(pctChange(closes, 21) * 10) / 10 : null,
@@ -230,10 +238,28 @@ export function factorCell(def: FactorDef, cs: CompareStats): FactorCell {
   const na: FactorCell = { display: "—", numeric: null, available: false };
   const s = cs.stock;
   const pc = (n: number) => `${n >= 0 ? "+" : ""}${n.toFixed(1)}%`;
+  const f = cs.fundamentals;
+  const src = "Screener.in";
+  const num1 = (n: number) => `${n.toFixed(1)}`;
   switch (def.id) {
-    case "pe": case "peg": case "pb": case "evebitda":
-    case "revGrowth": case "epsGrowth": case "roe": case "margins": case "debt": case "fcf": case "promoter":
-    case "fii": case "newsTone": case "analyst": case "pcr":
+    case "pe": return f?.pe != null ? { display: num1(f.pe), numeric: f.pe, available: true, source: src } : na;
+    case "peg": {
+      // Calculated, not quoted: P/E ÷ net-profit growth. Only when growth is positive.
+      if (f?.pe == null || f?.epsGrowth == null || f.epsGrowth <= 0) return na;
+      const peg = Math.round((f.pe / f.epsGrowth) * 10) / 10;
+      return { display: num1(peg), numeric: peg, available: true, source: `${src} · calculated` };
+    }
+    case "pb": return f?.pb != null ? { display: f.pb.toFixed(2), numeric: f.pb, available: true, source: src } : na;
+    case "revGrowth": return f?.salesGrowth != null ? { display: pc(f.salesGrowth), numeric: f.salesGrowth, available: true, source: src } : na;
+    case "epsGrowth": return f?.epsGrowth != null ? { display: pc(f.epsGrowth), numeric: f.epsGrowth, available: true, source: src } : na;
+    case "roe": return f?.roe != null ? { display: `${num1(f.roe)}%`, numeric: f.roe, available: true, source: src } : na;
+    case "margins": return f?.opm != null ? { display: `OPM ${num1(f.opm)}%`, numeric: f.opm, available: true, source: src } : na;
+    case "debt": return f?.debtToEquity != null ? { display: `${f.debtToEquity.toFixed(2)}×`, numeric: f.debtToEquity, available: true, source: src } : na;
+    case "fcf": return f?.fcfCr != null ? { display: `₹${Math.round(f.fcfCr).toLocaleString("en-IN")} Cr`, numeric: f.fcfCr, available: true, source: src } : na;
+    case "promoter": return f?.promoter != null ? { display: `${num1(f.promoter)}%`, numeric: f.promoter, available: true, source: src } : na;
+    case "newsTone": return f?.newsTone != null ? { display: `${f.newsToneLabel ?? "Mixed"} (${f.newsTone >= 0 ? "+" : ""}${f.newsTone})`, numeric: f.newsTone, available: true, source: "Google News · rule-based" } : na;
+    case "evebitda":
+    case "fii": case "analyst": case "pcr":
       return na;
     case "valueScore": return { display: `${s.value}/100`, numeric: s.value, available: true };
     case "qualityScore": return { display: `${s.quality}/100`, numeric: s.quality, available: true };

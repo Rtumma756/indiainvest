@@ -82,9 +82,14 @@ export function sectorStats(stocks: Stock[]): SectorStats[] {
       avgSdSetup: Math.round(avg(list.map((s) => s.sdSetup))),
       top: sortedByScore.slice(0, 3),
       leaders: sortedByChange.slice(0, 2),
-      // A single-stock sector has no laggard — listing the same stock as
-      // both leader and laggard is wrong. The UI shows "only stock" instead.
-      laggards: list.length > 1 ? sortedByChange.slice(-2).reverse() : [],
+      // Laggards are the bottom 2 of the stocks NOT already in leaders.
+      // In a 3-stock sector the old top-2/bottom-2 lists overlapped and
+      // the middle stock appeared in both — a stock is in one list only.
+      // A single-stock sector has no laggard; the UI shows "only stock".
+      laggards: (() => {
+        const leaderSyms = new Set(sortedByChange.slice(0, 2).map((s) => s.symbol));
+        return sortedByChange.filter((s) => !leaderSyms.has(s.symbol)).slice(-2).reverse();
+      })(),
     });
   }
   return out.sort((a, b) => b.avgChange - a.avgChange);

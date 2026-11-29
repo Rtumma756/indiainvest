@@ -14,6 +14,7 @@ import {
   type CompareStats, type FactorDef, type ConfluenceCheck,
 } from "../lib/compare";
 import { capCategory, displaySector, sectorStats, type CapCategory, type SectorStats } from "../lib/sectors";
+import type { Fundamentals } from "../lib/fundamentals";
 import { buildAnalystTake, type AnalystTake } from "../lib/analyst";
 import { marketStatus, MARKET_HOURS, NSE_HOLIDAYS_2026, NSE_WEEKEND_FESTIVALS_2026 } from "../lib/holidays";
 import { inr, inr0, mcapCr, pct, num } from "../lib/format";
@@ -1354,6 +1355,20 @@ function CompareView(props: {
         try {
           const stock = await props.onEnsureStock(sym);
           if (!stock) throw new Error("no stock");
+          // Fundamentals (Screener.in + Google News tone) are fetched on
+          // demand for the compared stocks only — never the whole universe.
+          // They load in the background and merge in when ready; the table
+          // never waits on them, and if the route fails the factors simply
+          // stay "Not available".
+          const fundPromise: Promise<Fundamentals | null> = (async () => {
+            try {
+              const fr = await fetch(`/api/fundamentals?symbol=${encodeURIComponent(stock.yahoo)}&name=${encodeURIComponent(stock.name)}`);
+              if (!fr.ok) return null;
+              return (await fr.json()) as Fundamentals;
+            } catch {
+              return null;
+            }
+          })();
           let bars = barsCache.current.get(stock.yahoo);
           if (!bars) {
             const r = await fetch(`/api/history?symbol=${encodeURIComponent(stock.yahoo)}&range=2y`);
@@ -1365,6 +1380,10 @@ function CompareView(props: {
           }
           const cs = buildCompareStats(stock, bars, props.indices, props.regimeLabel, props.minRR);
           setStatsMap((p) => ({ ...p, [sym]: cs }));
+          const fund = await fundPromise;
+          if (fund) {
+            setStatsMap((p) => (p[sym] ? { ...p, [sym]: { ...p[sym], fundamentals: fund } } : p));
+          }
         } catch {
           setFailedSyms((p) => (p.includes(sym) ? p : [...p, sym]));
         } finally {
@@ -1579,7 +1598,14 @@ function CompareView(props: {
                             const isBest = cell.available && cell.numeric != null && best != null && cell.numeric === best;
                             return (
                               <td key={cs.stock.symbol} className={isBest ? "compare-best" : ""}>
-                                {cell.available ? cell.display : <span className="text-secondary">{t("compareNotAvailable")}</span>}
+                                {cell.available ? (
+                                  <>
+                                    {cell.display}
+                                    {cell.source && <div className="small text-secondary">{cell.source}</div>}
+                                  </>
+                                ) : (
+                                  <span className="text-secondary">{t("compareNotAvailable")}</span>
+                                )}
                                 {isBest && <span className="badge bg-success ms-1">{t("compareBest")}</span>}
                               </td>
                             );
@@ -1596,6 +1622,7 @@ function CompareView(props: {
             </div>
           ))}
           <p className="small text-secondary">{t("dataNote")}</p>
+          <p className="small text-secondary">{t("cmpFundSourceNote")}</p>
         </div>
       )}
     </div>
