@@ -397,7 +397,7 @@ const en: Dict = {
   genieTalk: "Talk",
   genieEndCall: "End call",
   genieTalkSpeaking: "Speaking…",
-  genieTalkUnsupported: "Live talk isn't supported in this browser — type your question instead, or try Chrome.",
+  genieTalkUnsupported: "Live talk isn't supported in this browser — type your question instead, then tap Hear reply to hear the answer spoken.",
   genieTalkNoSpeech: "I didn't hear anything — I'm still listening, go ahead.",
   genieTalkRetry: "Voice had a hiccup — listening again…",
   genieNoVoice: "This device has no {lang} voice, so I'll answer in text. You can still talk to me and read my replies, or switch to English voice.",
@@ -405,8 +405,14 @@ const en: Dict = {
   genieLanguage: "Language",
   genieMinimize: "Minimize",
   genieClose: "Close",
-  genieGreeting: "Hello! I'm Genie, your helper for IndiaInvest. Ask me how to use any part of the app — signals, Compare, sectors, paper trading, GTT orders — or ask what to look at today. You can type, or tap Talk and speak to me.",
+  genieGreeting: "Hello! I'm Genie, your helper for IndiaInvest. Ask me how to use any part of the app — signals, Compare, sectors, paper trading, GTT orders — or ask what to look at today. What would you like to know? You can type, or tap Talk and speak to me.",
   genieMicDenied: "Microphone access was denied — type your question instead. You can allow the mic in your browser settings and try again.",
+  genieMicDeniedStatus: "Mic denied — not listening",
+  genieLangNotSupported: "This phone can't listen in this language. Try Talk in English, or type your question instead.",
+  genieLangNotSupportedStatus: "Can't listen in this language",
+  genieTalkInEnglish: "Talk in English",
+  genieHearReply: "Hear reply",
+  genieStopHearing: "Stop",
 };
 
 const te: Dict = {
@@ -788,7 +794,7 @@ const te: Dict = {
   genieTalk: "మాట్లాడండి",
   genieEndCall: "కాల్ ముగించండి",
   genieTalkSpeaking: "మాట్లాడుతోంది…",
-  genieTalkUnsupported: "ఈ బ్రౌజర్‌లో లైవ్ మాట్లాడటం మద్దతు లేదు — మీ ప్రశ్నను టైప్ చేయండి, లేదా Chrome ప్రయత్నించండి.",
+  genieTalkUnsupported: "ఈ బ్రౌజర్‌లో లైవ్ మాట్లాడటం మద్దతు లేదు — మీ ప్రశ్నను టైప్ చేయండి, జవాబు వినడానికి 'జవాబు వినండి' నొక్కండి.",
   genieTalkNoSpeech: "నాకు ఏమీ వినిపించలేదు — నేను ఇంకా వింటున్నాను, చెప్పండి.",
   genieTalkRetry: "వాయిస్‌లో చిన్న సమస్య — మళ్లీ వింటున్నాను…",
   genieNoVoice: "ఈ పరికరంలో {lang} వాయిస్ లేదు, కాబట్టి నా జవాబులు టెక్స్ట్‌లో చదవండి. మీరు నాతో మాట్లాడవచ్చు, జవాబులు చదవవచ్చు, లేదా ఇంగ్లీష్ వాయిస్‌కు మారవచ్చు.",
@@ -796,8 +802,14 @@ const te: Dict = {
   genieLanguage: "భాష",
   genieMinimize: "కుదించండి",
   genieClose: "మూసివేయండి",
-  genieGreeting: "నమస్కారం! నేను జీనీ, IndiaInvest వాడటంలో మీకు సహాయం చేస్తాను. సిగ్నల్స్, పోలిక, రంగాలు, పేపర్ ట్రేడింగ్, GTT ఆర్డర్లు — ఏదైనా అడగండి, లేదా ఈరోజు ఏమి చూడాలో అడగండి. టైప్ చేయవచ్చు, లేదా మాట్లాడండి నొక్కి నాతో మాట్లాడవచ్చు.",
+  genieGreeting: "నమస్కారం! నేను జీనీ, IndiaInvest వాడటంలో మీకు సహాయం చేస్తాను. సిగ్నల్స్, పోలిక, రంగాలు, పేపర్ ట్రేడింగ్, GTT ఆర్డర్లు — ఏదైనా అడగండి, లేదా ఈరోజు ఏమి చూడాలో అడగండి. మీకు ఏమి తెలుసుకోవాలి? టైప్ చేయవచ్చు, లేదా మాట్లాడండి నొక్కి నాతో మాట్లాడవచ్చు.",
   genieMicDenied: "మైక్రోఫోన్ అనుమతి నిరాకరించబడింది — మీ ప్రశ్నను టైప్ చేయండి. బ్రౌజర్ సెట్టింగ్‌లలో మైక్‌ను అనుమతించి మళ్లీ ప్రయత్నించండి.",
+  genieMicDeniedStatus: "మైక్రోఫోన్ అనుమతి లేదు — వినడం లేదు",
+  genieLangNotSupported: "ఈ ఫోన్లో ఈ భాషలో వినడం కుదరదు. ఇంగ్లీష్‌లో మాట్లాడండి, లేదా మీ ప్రశ్నను టైప్ చేయండి.",
+  genieLangNotSupportedStatus: "ఈ భాషలో వినడం కుదరదు",
+  genieTalkInEnglish: "ఇంగ్లీష్‌లో మాట్లాడండి",
+  genieHearReply: "జవాబు వినండి",
+  genieStopHearing: "ఆపండి",
 };
 
 const gu: Dict = {
@@ -1179,7 +1191,7 @@ const gu: Dict = {
   genieTalk: "વાત કરો",
   genieEndCall: "કૉલ સમાપ્ત કરો",
   genieTalkSpeaking: "બોલી રહી છે…",
-  genieTalkUnsupported: "આ બ્રાઉઝરમાં લાઇવ વાત સપોર્ટ નથી — તમારો પ્રશ્ન ટાઇપ કરો, અથવા Chrome અજમાવો.",
+  genieTalkUnsupported: "આ બ્રાઉઝરમાં લાઇવ વાત સપોર્ટ નથી — તમારો પ્રશ્ન ટાઇપ કરો, જવાબ સાંભળવા 'જવાબ સાંભળો' દબાવો.",
   genieTalkNoSpeech: "મને કંઈ સંભળાયું નહીં — હું હજુ સાંભળી રહી છું, બોલો.",
   genieTalkRetry: "વોઇસમાં નાની સમસ્યા — ફરી સાંભળી રહી છું…",
   genieNoVoice: "આ ઉપકરણમાં {lang} અવાજ નથી, એટલે મારા જવાબ તમે લખાણમાં વાંચી શકો છો. તમે મારી સાથે વાત કરી શકો છો અને જવાબ વાંચી શકો છો. અથવા અંગ્રેજી અવાજ પર જઈ શકો છો.",
@@ -1189,6 +1201,12 @@ const gu: Dict = {
   genieClose: "બંધ કરો",
   genieGreeting: "નમસ્તે! હું જીની છું. IndiaInvest વાપરવામાં હું તમારી મદદ કરીશ. સિગ્નલ, સરખામણી, ક્ષેત્રો, પેપર ટ્રેડિંગ કે GTT ઓર્ડર વિશે કંઈ પણ પૂછો. અથવા આજે શું જોવું તે પૂછો. તમને શું જાણવું છે? તમે ટાઇપ કરી શકો છો. અથવા વાત કરો દબાવીને મારી સાથે વાત કરી શકો છો.",
   genieMicDenied: "માઇક્રોફોનની પરવાનગી નકારવામાં આવી — તમારો પ્રશ્ન ટાઇપ કરો. બ્રાઉઝર સેટિંગ્સમાં માઇકને મંજૂરી આપીને ફરી પ્રયાસ કરો.",
+  genieMicDeniedStatus: "માઇક્રોફોનની પરવાનગી નથી — સાંભળી રહી નથી",
+  genieLangNotSupported: "આ ફોનમાં આ ભાષામાં સાંભળી શકાતું નથી. અંગ્રેજીમાં વાત કરો, અથવા તમારો પ્રશ્ન ટાઇપ કરો.",
+  genieLangNotSupportedStatus: "આ ભાષામાં સાંભળી શકાતું નથી",
+  genieTalkInEnglish: "અંગ્રેજીમાં વાત કરો",
+  genieHearReply: "જવાબ સાંભળો",
+  genieStopHearing: "બંધ કરો",
 };
 
 export const STRINGS: Record<Lang, Dict> = { en, te, gu };

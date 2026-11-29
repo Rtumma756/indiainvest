@@ -43,7 +43,10 @@ import { hasVoiceFor, pickVoice, speechLang } from "../lib/voice";
 import { toSpeakableChunks } from "../lib/speakable";
 import { LANGS, type Lang } from "../lib/i18n";
 
-const STORAGE_KEY = "indiainvest-genie-chat";
+const STORAGE_KEY = "indiainvest-genie-chat-v2";
+/** Pre-redesign key — its stored greeting says "tap the mic", so it is
+ * never loaded again; it is deleted on first load after the upgrade. */
+const LEGACY_STORAGE_KEY = "indiainvest-genie-chat";
 const MAX_MESSAGES = 50;
 /** Silence after speech started that ends the user's turn in Talk mode. */
 const SILENCE_MS = 1800;
@@ -93,6 +96,29 @@ function getRecognitionCtor(): RecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
+/**
+ * Voices load async — on iOS getVoices() is often empty on the first
+ * call, so a reply must not conclude "no voice for this language"
+ * until voiceschanged has had a chance to deliver the list.
+ */
+function getVoicesReady(): Promise<SpeechSynthesisVoice[]> {
+  if (typeof window === "undefined" || !window.speechSynthesis) return Promise.resolve([]);
+  const have = window.speechSynthesis.getVoices();
+  if (have.length) return Promise.resolve(have);
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      window.speechSynthesis.removeEventListener("voiceschanged", onChange);
+      resolve(window.speechSynthesis.getVoices());
+    };
+    const onChange = () => finish();
+    window.speechSynthesis.addEventListener("voiceschanged", onChange);
+    setTimeout(finish, 1500);
+  });
+}
+
 function GenieLamp() {
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -120,6 +146,10 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
   const [liveTranscript, setLiveTranscript] = useState("");
   const [talkUnsupported, setTalkUnsupported] = useState(false);
   const [talkNote, setTalkNote] = useState("");
+  const [micDenied, setMicDenied] = useState(false);
+  const [langUnsupported, setLangUnsupported] = useState(false);
+  const [hearingId, setHearingId] = useState<number | null>(null);
+  const [hearNote, setHearNote] = useState("");
   const [loaded, setLoaded] = useState(false);
 
   const ctxRef = useRef(ctx);
@@ -140,6 +170,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
   const finalizingRef = useRef(false);
   const speakingRef = useRef(false);
   const micDeniedRef = useRef(false);
+  const langUnsupportedRef = useRef(false);
   const errCountRef = useRef(0);
   /** The no-voice note is sticky: it must survive the listening resume
    * that follows a text-only reply, and clear only on the next finished
@@ -162,9 +193,12 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     return undefined;
   }, []);
 
-  // Load persisted chat once, after mount.
+  // Load persisted chat once, after mount. Only the versioned key is
+  // read — the pre-redesign key is deleted so its stale greeting
+  // ("tap the mic") can never show again.
   useEffect(() => {
     try {
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Msg[];
@@ -250,6 +284,12 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
   function stopAll() {
     setListening(false);
     setSpeaking(false);
+    setMicDenied(false);
+    micDeniedRef.current = false;
+    setLangUnsupported(false);
+    langUnsupportedRef.current = false;
+    setHearingId(null);
+    setHearNote("");
     setLiveTranscript("");
     setTalkNote("");
     stickyNoteRef.current = false;
@@ -310,7 +350,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
    * language) and the reply stays text-only. End/Stop invalidates the
    * chunk token, so the chain stops cleanly mid-reply.
    */
-  function speak(text: string, replyLang: Lang, onDone?: () => void) {
+  function speak(text: string, replyLang: Lang, onDone?: () => void, onNoVoice?: () => void) {
     if (typeof window === "undefined" || !window.speechSynthesis) {
       onDone?.();
       return;
@@ -325,19 +365,24 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
       speakTimerRef.current = null;
     }
     const chunks = toSpeakableChunks(text, replyLang);
-    const voices = window.speechSynthesis.getVoices();
-    if (!hasVoiceFor(voices, replyLang)) {
-      const langName = replyLang === "te" ? "తెలుగు" : replyLang === "gu" ? "ગુજરાતી" : "English";
-      stickyNoteRef.current = true;
-      setTalkNote(t("genieNoVoice").replace("{lang}", langName));
-      onDone?.();
-      return;
-    }
-    const rate = replyLang === "gu" ? 0.85 : 0.9;
     const token = ++speakTokenRef.current;
-    let idx = 0;
-    setSpeaking(true);
-    speakingRef.current = true;
+    // Voices may still be loading (on iOS getVoices() is often empty
+    // at first) — wait for them before deciding the device has none.
+    // If End/Stop lands while waiting, the token is stale and nothing speaks.
+    void getVoicesReady().then((voices) => {
+      if (token !== speakTokenRef.current) return; // stopped while waiting
+      if (!hasVoiceFor(voices, replyLang)) {
+        const langName = replyLang === "te" ? "తెలుగు" : replyLang === "gu" ? "ગુજરાતી" : "English";
+        stickyNoteRef.current = true;
+        setTalkNote(t("genieNoVoice").replace("{lang}", langName));
+        onNoVoice?.();
+        onDone?.();
+        return;
+      }
+      const rate = replyLang === "gu" ? 0.85 : 0.9;
+      let idx = 0;
+      setSpeaking(true);
+      speakingRef.current = true;
     const finish = () => {
       if (speakTimerRef.current) {
         clearTimeout(speakTimerRef.current);
@@ -402,6 +447,46 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
       }
     };
     speakNext();
+    });
+  }
+
+  /** Stop a Hear-reply playback (the Stop label on the same button). */
+  function stopHearing() {
+    speakTokenRef.current++; // invalidate any in-flight chunk chain
+    utteranceRef.current = null;
+    if (typeof window !== "undefined" && window.speechSynthesis) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        /* ignore */
+      }
+    }
+    setSpeaking(false);
+    speakingRef.current = false;
+    setHearingId(null);
+  }
+
+  /**
+   * Hear reply (Type mode): speak one Genie reply aloud in its own
+   * language — the path for phones that cannot listen in that language
+   * (or at all), and for anyone who typed but wants to hear the answer.
+   * Tapping again stops it. When the device has no voice for the
+   * language, the panel says so honestly in that language instead of
+   * staying silently text-only.
+   */
+  function hearReply(m: Msg) {
+    if (hearingId === m.id) {
+      stopHearing();
+      return;
+    }
+    setHearNote("");
+    setHearingId(m.id);
+    const langName = m.lang === "te" ? "తెలుగు" : m.lang === "gu" ? "ગુજરાતી" : "English";
+    const clear = () => setHearingId((cur) => (cur === m.id ? null : cur));
+    speak(m.text, m.lang, clear, () => {
+      clear();
+      setHearNote(t("genieNoVoice").replace("{lang}", langName));
+    });
   }
 
   function answer(text: string, speakReply: boolean) {
@@ -425,6 +510,8 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
   function send(text: string) {
     const q = text.trim();
     if (!q || thinking) return;
+    stopHearing();
+    setHearNote("");
     pushMsg("user", q, detectLang(q, langRef.current));
     setInput("");
     answer(q, false);
@@ -435,6 +522,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     if (modeRef.current !== "talk") return;
     if (recognitionRef.current) return;
     if (micDeniedRef.current) return;
+    if (langUnsupportedRef.current) return;
     const Ctor = getRecognitionCtor();
     if (!Ctor) {
       setTalkUnsupported(true);
@@ -483,7 +571,17 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
       if (e.error === "aborted") return; // our own Stop/End — stay silent
       if (e.error === "not-allowed" || e.error === "service-not-allowed") {
         micDeniedRef.current = true;
+        setMicDenied(true);
         setTalkNote(t("genieMicDenied"));
+        return;
+      }
+      if (e.error === "language-not-supported") {
+        // The phone cannot recognise this language (seen on iPhone in
+        // Telugu/Gujarati) — say so plainly in that language and offer
+        // Talk in English instead of retrying a dead end.
+        langUnsupportedRef.current = true;
+        setLangUnsupported(true);
+        setTalkNote(t("genieLangNotSupported"));
         return;
       }
       // no-speech / network / audio-capture: keep Talk alive, retry.
@@ -502,7 +600,8 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
         modeRef.current === "talk" &&
         !speakingRef.current &&
         !finalizingRef.current &&
-        !micDeniedRef.current
+        !micDeniedRef.current &&
+        !langUnsupportedRef.current
       ) {
         scheduleRestart(RESTART_MS);
       }
@@ -559,6 +658,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
 
   function enterTalk() {
     if (mode === "talk") return;
+    stopHearing();
     const Ctor = getRecognitionCtor();
     setTalkNote("");
     stickyNoteRef.current = false;
@@ -570,8 +670,25 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     }
     setTalkUnsupported(false);
     micDeniedRef.current = false;
+    setMicDenied(false);
+    langUnsupportedRef.current = false;
+    setLangUnsupported(false);
     errCountRef.current = 0;
     startListening();
+  }
+
+  /** The phone cannot listen in this language — switch to English Talk. */
+  function talkInEnglish() {
+    langUnsupportedRef.current = false;
+    setLangUnsupported(false);
+    setTalkNote("");
+    errCountRef.current = 0;
+    setLang("en");
+    // setLang re-renders first; start listening once the language ref
+    // has followed, so recognition is created with lang en-IN.
+    setTimeout(() => {
+      if (modeRef.current === "talk") startListening();
+    }, 400);
   }
 
   function endTalk() {
@@ -593,13 +710,20 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
   }
 
   const langNative = LANGS.find((l) => l.code === lang)?.native ?? "English";
+  // When the mic is denied, or the phone cannot recognise the current
+  // language, the status must say so — it used to keep saying
+  // "Listening…" while the red banner said otherwise.
   const talkStatus = talkUnsupported
     ? talkNote
-    : thinking
-      ? t("genieThinking")
-      : speaking
-        ? `${t("genieTalkSpeaking")} · ${langNative}`
-        : `${t("genieListening")} · ${langNative}`;
+    : micDenied
+      ? t("genieMicDeniedStatus")
+      : langUnsupported
+        ? t("genieLangNotSupportedStatus")
+        : thinking
+          ? t("genieThinking")
+          : speaking
+            ? `${t("genieTalkSpeaking")} · ${langNative}`
+            : `${t("genieListening")} · ${langNative}`;
 
   return (
     <>
@@ -679,6 +803,8 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
                   type="button"
                   className="btn btn-sm btn-outline-secondary"
                   onClick={() => {
+                    stopHearing();
+                    setHearNote("");
                     try {
                       localStorage.removeItem(STORAGE_KEY);
                     } catch {
@@ -715,9 +841,23 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
                 <div className="genie-talk-status" data-testid="genie-talk-status">
                   <button
                     type="button"
-                    className={`genie-listen-circle ${listening ? "genie-listening-on" : speaking ? "genie-speaking-on" : ""}`}
+                    className={`genie-listen-circle ${listening ? "genie-listening-on" : speaking ? "genie-speaking-on" : micDenied ? "genie-mic-denied" : ""}`}
                     onClick={() => {
-                      if (!listening && !speaking && !micDeniedRef.current) startListening();
+                      if (speaking) return;
+                      if (micDeniedRef.current || langUnsupportedRef.current) {
+                        // Tapping the circle retries the mic: clear the
+                        // denied / unsupported flags and start listening
+                        // again. If the browser still refuses, onerror
+                        // fires and the state comes back with its note.
+                        micDeniedRef.current = false;
+                        setMicDenied(false);
+                        langUnsupportedRef.current = false;
+                        setLangUnsupported(false);
+                        errCountRef.current = 0;
+                        startListening();
+                        return;
+                      }
+                      if (!listening) startListening();
                     }}
                     aria-label={talkStatus}
                     data-testid="genie-listen-circle"
@@ -732,6 +872,16 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
                     <div className="genie-talk-note" data-testid="genie-talk-note">
                       {talkNote}
                     </div>
+                  )}
+                  {langUnsupported && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-primary"
+                      onClick={talkInEnglish}
+                      data-testid="genie-talk-english"
+                    >
+                      {t("genieTalkInEnglish")}
+                    </button>
                   )}
                   {talkUnsupported && (
                     <button
@@ -750,6 +900,17 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
                 {messages.map((m) => (
                   <div key={m.id} className={`genie-msg ${m.role === "user" ? "genie-msg-user" : "genie-msg-genie"}`}>
                     <div className="genie-msg-text">{m.text}</div>
+                    {m.role === "genie" && mode === "type" && (
+                      <button
+                        type="button"
+                        className="genie-hear"
+                        onClick={() => hearReply(m)}
+                        data-testid="genie-hear"
+                        aria-label={hearingId === m.id ? t("genieStopHearing") : t("genieHearReply")}
+                      >
+                        {hearingId === m.id ? `■ ${t("genieStopHearing")}` : `🔊 ${t("genieHearReply")}`}
+                      </button>
+                    )}
                   </div>
                 ))}
                 {thinking && (
@@ -769,6 +930,11 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
 
               {mode === "type" && (
                 <>
+                  {hearNote && (
+                    <div className="genie-talk-note px-2" data-testid="genie-hear-note">
+                      {hearNote}
+                    </div>
+                  )}
                   <div className="genie-chips">
                     {SUGGESTIONS.map((s) => (
                       <button
@@ -776,6 +942,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
                         type="button"
                         className="btn btn-sm btn-outline-success genie-chip"
                         onClick={() => send(s.q[lang])}
+                        disabled={thinking}
                         data-testid="genie-chip"
                       >
                         {s.label[lang]}
