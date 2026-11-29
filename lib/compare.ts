@@ -44,6 +44,8 @@ export const FACTOR_DEFS: FactorDef[] = [
   { id: "peg", group: "value", labelKey: "cmpPeg", explKey: "cmpPegExp", better: "low" },
   { id: "pb", group: "value", labelKey: "cmpPb", explKey: "cmpPbExp", better: "low" },
   { id: "evebitda", group: "value", labelKey: "cmpEvEbitda", explKey: "cmpEvEbitdaExp", better: "low" },
+  { id: "divYield", group: "value", labelKey: "cmpDivYield", explKey: "cmpDivYieldExp", better: "high" },
+  { id: "marketCap", group: "value", labelKey: "cmpMarketCap", explKey: "cmpMarketCapExp", better: null },
   { id: "valueScore", group: "value", labelKey: "cmpValueScore", explKey: "cmpValueScoreExp", better: "high" },
   // ---- Growth & quality ----
   { id: "revGrowth", group: "quality", labelKey: "cmpRevGrowth", explKey: "cmpRevGrowthExp", better: "high" },
@@ -89,6 +91,9 @@ export interface FactorCell {
   /** Numeric value for best-cell highlighting; null when unavailable or not numeric. */
   numeric: number | null;
   available: boolean;
+  /** True while the fundamentals fetch for this stock is still in
+   *  flight — the UI shows a loading spinner, never "Not available". */
+  loading?: boolean;
   /** Where the value came from, e.g. "Screener.in" — shown under the value. */
   source?: string;
 }
@@ -105,6 +110,11 @@ export interface CompareStats {
   sample: boolean;
   /** Fundamentals from Screener.in / Google News, or null when no source returned them. */
   fundamentals: Fundamentals | null;
+  /** Fundamentals fetch state: "loading" until the fetch resolves,
+   *  "ready" when data arrived, "unavailable" when it genuinely failed.
+   *  The table shows a loading spinner while "loading" — "Not available"
+   *  appears only for "unavailable", never for a fetch still in flight. */
+  fundStatus: "loading" | "ready" | "unavailable";
   macd: number | null;
   macdSignal: number | null;
   ret1m: number | null;
@@ -207,6 +217,7 @@ export function buildCompareStats(stock: Stock, bars: Bar[], indices: IndexQuote
     dataAsOf: stock.dataAsOf || bars[bars.length - 1]?.date || "",
     sample: stock.sample,
     fundamentals: fund,
+    fundStatus: fund ? "ready" : "loading",
     macd: macd?.macd ?? null,
     macdSignal: macd?.signal ?? null,
     ret1m: closes.length > 21 ? Math.round(pctChange(closes, 21) * 10) / 10 : null,
@@ -241,23 +252,30 @@ export function factorCell(def: FactorDef, cs: CompareStats): FactorCell {
   const f = cs.fundamentals;
   const src = "Screener.in";
   const num1 = (n: number) => `${n.toFixed(1)}`;
+  // Fundamentals-backed factors: while the fetch is still in flight the
+  // cell reports "loading" so the UI shows a spinner; "Not available"
+  // is only for a fetch that genuinely failed (fundStatus "unavailable").
+  const fundNA = (): FactorCell =>
+    cs.fundStatus === "loading" ? { display: "", numeric: null, available: false, loading: true } : na;
   switch (def.id) {
-    case "pe": return f?.pe != null ? { display: num1(f.pe), numeric: f.pe, available: true, source: src } : na;
+    case "pe": return f?.pe != null ? { display: num1(f.pe), numeric: f.pe, available: true, source: src } : fundNA();
     case "peg": {
       // Calculated, not quoted: P/E ÷ net-profit growth. Only when growth is positive.
-      if (f?.pe == null || f?.epsGrowth == null || f.epsGrowth <= 0) return na;
+      if (f?.pe == null || f?.epsGrowth == null || f.epsGrowth <= 0) return fundNA();
       const peg = Math.round((f.pe / f.epsGrowth) * 10) / 10;
       return { display: num1(peg), numeric: peg, available: true, source: `${src} · calculated` };
     }
-    case "pb": return f?.pb != null ? { display: f.pb.toFixed(2), numeric: f.pb, available: true, source: src } : na;
-    case "revGrowth": return f?.salesGrowth != null ? { display: pc(f.salesGrowth), numeric: f.salesGrowth, available: true, source: src } : na;
-    case "epsGrowth": return f?.epsGrowth != null ? { display: pc(f.epsGrowth), numeric: f.epsGrowth, available: true, source: src } : na;
-    case "roe": return f?.roe != null ? { display: `${num1(f.roe)}%`, numeric: f.roe, available: true, source: src } : na;
-    case "margins": return f?.opm != null ? { display: `OPM ${num1(f.opm)}%`, numeric: f.opm, available: true, source: src } : na;
-    case "debt": return f?.debtToEquity != null ? { display: `${f.debtToEquity.toFixed(2)}×`, numeric: f.debtToEquity, available: true, source: src } : na;
-    case "fcf": return f?.fcfCr != null ? { display: `₹${Math.round(f.fcfCr).toLocaleString("en-IN")} Cr`, numeric: f.fcfCr, available: true, source: src } : na;
-    case "promoter": return f?.promoter != null ? { display: `${num1(f.promoter)}%`, numeric: f.promoter, available: true, source: src } : na;
-    case "newsTone": return f?.newsTone != null ? { display: `${f.newsToneLabel ?? "Mixed"} (${f.newsTone >= 0 ? "+" : ""}${f.newsTone})`, numeric: f.newsTone, available: true, source: "Google News · rule-based" } : na;
+    case "pb": return f?.pb != null ? { display: f.pb.toFixed(2), numeric: f.pb, available: true, source: src } : fundNA();
+    case "divYield": return f?.divYield != null ? { display: `${num1(f.divYield)}%`, numeric: f.divYield, available: true, source: src } : fundNA();
+    case "marketCap": return f?.marketCapCr != null ? { display: `₹${Math.round(f.marketCapCr).toLocaleString("en-IN")} Cr`, numeric: f.marketCapCr, available: true, source: src } : fundNA();
+    case "revGrowth": return f?.salesGrowth != null ? { display: pc(f.salesGrowth), numeric: f.salesGrowth, available: true, source: src } : fundNA();
+    case "epsGrowth": return f?.epsGrowth != null ? { display: pc(f.epsGrowth), numeric: f.epsGrowth, available: true, source: src } : fundNA();
+    case "roe": return f?.roe != null ? { display: `${num1(f.roe)}%`, numeric: f.roe, available: true, source: src } : fundNA();
+    case "margins": return f?.opm != null ? { display: `OPM ${num1(f.opm)}%`, numeric: f.opm, available: true, source: src } : fundNA();
+    case "debt": return f?.debtToEquity != null ? { display: `${f.debtToEquity.toFixed(2)}×`, numeric: f.debtToEquity, available: true, source: src } : fundNA();
+    case "fcf": return f?.fcfCr != null ? { display: `₹${Math.round(f.fcfCr).toLocaleString("en-IN")} Cr`, numeric: f.fcfCr, available: true, source: src } : fundNA();
+    case "promoter": return f?.promoter != null ? { display: `${num1(f.promoter)}%`, numeric: f.promoter, available: true, source: src } : fundNA();
+    case "newsTone": return f?.newsTone != null ? { display: `${f.newsToneLabel ?? "Mixed"} (${f.newsTone >= 0 ? "+" : ""}${f.newsTone})`, numeric: f.newsTone, available: true, source: "Google News · rule-based" } : fundNA();
     case "evebitda":
     case "fii": case "analyst": case "pcr":
       return na;
@@ -274,7 +292,7 @@ export function factorCell(def: FactorDef, cs: CompareStats): FactorCell {
     case "volatility": return { display: `${cs.volPct}%`, numeric: cs.volPct, available: true };
     case "niftyRegime": return { display: cs.niftyRegime, numeric: null, available: true };
     case "sectorStrength": return cs.sectorChange == null ? na : { display: `${cs.sectorIndexName} ${pc(cs.sectorChange)}`, numeric: cs.sectorChange, available: true };
-    case "vix": return cs.vix == null ? na : { display: `${cs.vix.toFixed(1)} (${pc(cs.vixChange ?? 0)})`, numeric: cs.vix, available: true };
+    case "vix": return cs.vix == null ? na : { display: `${Math.round(cs.vix)} (${pc(cs.vixChange ?? 0)})`, numeric: cs.vix, available: true };
     default: return na;
   }
 }

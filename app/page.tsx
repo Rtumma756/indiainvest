@@ -15,6 +15,7 @@ import {
 } from "../lib/compare";
 import { capCategory, displaySector, sectorStats, type CapCategory, type SectorStats } from "../lib/sectors";
 import type { Fundamentals } from "../lib/fundamentals";
+import { fetchFundamentalsCached, warmFundamentals } from "../lib/fundamentals-client";
 import { buildAnalystTake, type AnalystTake } from "../lib/analyst";
 import { marketStatus, MARKET_HOURS, NSE_HOLIDAYS_2026, NSE_WEEKEND_FESTIVALS_2026 } from "../lib/holidays";
 import { inr, inr0, mcapCr, pct, num } from "../lib/format";
@@ -165,6 +166,10 @@ function App() {
   const [lookupLoading, setLookupLoading] = useState(false);
   const [detail, setDetail] = useState<Stock | null>(null);
   const [compareSyms, setCompareSyms] = useState<string[]>([]);
+  // Bumped at the end of every data refresh (loadData) so the Compare
+  // view can tell a refresh happened and re-pull fresh data for its
+  // stocks instead of keeping stale stats.
+  const [dataVersion, setDataVersion] = useState(0);
   const toastId = useRef(0);
   const priceMap = useMemo(() => new Map(stocks.map((s) => [s.symbol, s.price])), [stocks]);
 
@@ -176,6 +181,11 @@ function App() {
   const addToCompare = useCallback((rawSym: string) => {
     const sym = rawSym.trim().toUpperCase();
     if (!sym) return;
+    // Warm the fundamentals cache as soon as a stock joins the tray, so
+    // by the time the user opens Compare the Screener.in fetch (slow on
+    // first call) is already done or under way server-side.
+    const uni = findUniverse(sym);
+    if (uni) warmFundamentals(uni.yahoo, uni.name);
     setCompareSyms((prev) => {
       if (prev.includes(sym)) return prev;
       if (prev.length >= COMPARE_MAX) {
@@ -310,6 +320,7 @@ function App() {
       setDataBars(maxBars);
       setDataAsOf(new Date().toISOString().slice(0, 10));
     }
+    setDataVersion((v) => v + 1);
     setLoading(false);
     pushToast(t("toastRefreshed"));
   }, [pushToast, t]);
@@ -530,6 +541,7 @@ function App() {
           {view === "compare" && (
             <CompareView
               t={t} stocks={stocks} indices={indices} regimeLabel={regime.label} minRR={minRR}
+              dataVersion={dataVersion}
               compareSyms={compareSyms} onAdd={addToCompare} onRemove={removeFromCompare} onClear={clearCompare}
               onEnsureStock={ensureStock} onSelect={setDetail} pushToast={pushToast}
             />
@@ -1191,9 +1203,13 @@ function SectorsView(props: {
                     <strong>{t("sectorLaggards")}:</strong>{" "}
                     {s.laggards.map((st) => `${st.symbol} ${pct(st.changePct)}`).join(" · ")}
                   </div>
-                ) : (
+                ) : s.count === 1 ? (
+                  // "Only stock" is only true for a 1-stock sector. A
+                  // 2-stock sector has both stocks as leaders (laggards
+                  // excludes leaders), so it must show no laggard line
+                  // at all — never the "only stock" line.
                   <div className="small text-secondary">{t("sectorOnlyStock")}</div>
-                )}
+                ) : null}
               </div>
               <div className="card-footer">
                 <button className="btn btn-sm btn-outline-success" onClick={() => props.onCompareSector(s.sector)}>
@@ -1323,12 +1339,47 @@ const BREAKDOWN_LABEL: Record<"value" | "quality" | "momentum" | "sdSetup", stri
   sdSetup: "sdSetup",
 };
 
+/**
+ * Fetch /api/history with client-side retries (3 attempts, backoff).
+ * The server route already retries Yahoo 4×, but a 502 / network blip
+ * still reaches the client as a single failed response — without a
+ * client retry the stock lands in "failed" and its technicals sit at
+ * "Not available" until the user re-adds it.
+ */
+async function fetchHistoryRetry(symbol: string, range: "6mo" | "2y"): Promise<{ bars: Bar[]; meta: Record<string, unknown>; fetchedAt?: string }> {
+  const delays = [0, 1000, 2500];
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt < delays.length; attempt++) {
+    if (delays[attempt]) await new Promise((r) => setTimeout(r, delays[attempt]));
+    try {
+      const r = await fetch(`/api/history?symbol=${encodeURIComponent(symbol)}&range=${range}`);
+      if (!r.ok) throw new Error(`history ${r.status}`);
+      return (await r.json()) as { bars: Bar[]; meta: Record<string, unknown>; fetchedAt?: string };
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr ?? new Error("history failed");
+}
+
+/** Format an ISO fetch timestamp as "29 Nov 2026, 4:32 p.m. IST" for the per-stock as-of stamp. */
+function fmtIst(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  const datePart = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" }).format(d);
+  const timePart = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: true }).format(d);
+  return `${datePart}, ${timePart} IST`;
+}
+
 function CompareView(props: {
   t: (k: string) => string;
   stocks: Stock[];
   indices: IndexQuote[];
   regimeLabel: string;
   minRR: number;
+  /** Bumped by the parent on every data refresh — the compare view
+   * re-pulls fresh data for its stocks when this changes. */
+  dataVersion: number;
   compareSyms: string[];
   onAdd: (sym: string) => void;
   onRemove: (sym: string) => void;
@@ -1343,47 +1394,103 @@ function CompareView(props: {
   const [loadingSyms, setLoadingSyms] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [sectorFilter, setSectorFilter] = useState("");
-  const barsCache = useRef(new Map<string, Bar[]>());
+  // Bump to re-pull fresh data for every compared stock (Refresh button).
+  const [refreshTick, setRefreshTick] = useState(0);
+  // Bump to re-attempt a single failed stock (per-stock Retry button).
+  const [retryTick, setRetryTick] = useState(0);
   const busyRef = useRef(new Set<string>());
+  const lastDataVersion = useRef(props.dataVersion);
+
+  // Re-score a compared stock from FRESH 6-month bars, never from the
+  // universe data loaded at page load. The page-load scores go stale
+  // (and a symbol that failed to load at page load has no scores at
+  // all), which is how technicals ended up "Not available" in compare.
+  // Returns null when the fresh fetch fails after retries.
+  const fetchFreshStock = async (sym: string): Promise<Stock | null> => {
+    const uni = findUniverse(sym);
+    const existing = props.stocks.find((s) => s.symbol === sym);
+    const yahoo = uni?.yahoo ?? existing?.yahoo ?? `${sym}.NS`;
+    const j = await fetchHistoryRetry(yahoo, "6mo");
+    const bars: Bar[] = (j.bars ?? []).map((b: Bar) => ({ ...b }));
+    if (bars.length < 30) return null;
+    const meta = j.meta ?? {};
+    const price = (meta.price as number) ?? bars[bars.length - 1].close;
+    // Day change is strictly last close vs the previous trading day's close.
+    // meta.prevClose (Yahoo chartPreviousClose) is the close BEFORE the
+    // requested range — ~6 months back for a 6mo fetch — so it must never
+    // be used as the day-change base (it once produced +149% "day" moves).
+    const prevClose = bars[bars.length - 2]?.close ?? price;
+    const extras: QuoteExtras = {
+      trailingPE: null, dividendYield: null, marketCap: null,
+      fiftyTwoWeekHigh: (meta.fiftyTwoWeekHigh as number | null) ?? null,
+      fiftyTwoWeekLow: (meta.fiftyTwoWeekLow as number | null) ?? null,
+    };
+    const s = scoreStock(sym, bars, extras, price, prevClose);
+    return {
+      ...s, symbol: sym, yahoo,
+      name: uni?.name ?? existing?.name ?? (typeof meta.longName === "string" ? meta.longName : sym),
+      sector: uni?.sector ?? existing?.sector ?? "—",
+      group: uni?.group ?? existing?.group ?? "Midcap / Liquid",
+      volume: (meta.volume as number) ?? s.volume,
+      // As-of stamp carries the fetch date AND time (IST), not just the
+      // last bar's date — the header shows when this stock was pulled.
+      dataAsOf: typeof j.fetchedAt === "string" && j.fetchedAt ? fmtIst(j.fetchedAt) : (bars[bars.length - 1]?.date ?? s.dataAsOf),
+    };
+  };
+
+  // Re-pull the whole comparison: clear every cached stat and let the
+  // effect below fetch all compared symbols fresh.
+  const refreshCompare = () => {
+    setStatsMap({});
+    setFailedSyms([]);
+    setRefreshTick((v) => v + 1);
+  };
+
+  // Re-attempt one failed stock: drop it from the failed list and let
+  // the effect below fetch it fresh.
+  const retrySym = (sym: string) => {
+    setFailedSyms((p) => p.filter((s) => s !== sym));
+    setRetryTick((v) => v + 1);
+  };
 
   useEffect(() => {
+    // A page-level data refresh invalidates every cached comparison —
+    // the comparison must never keep stale stats after a refresh.
+    if (lastDataVersion.current !== props.dataVersion) {
+      lastDataVersion.current = props.dataVersion;
+      setStatsMap({});
+    }
     for (const sym of props.compareSyms) {
       if (statsMap[sym] || failedSyms.includes(sym) || busyRef.current.has(sym)) continue;
       busyRef.current.add(sym);
       setLoadingSyms((p) => (p.includes(sym) ? p : [...p, sym]));
       (async () => {
         try {
-          const stock = await props.onEnsureStock(sym);
+          // Always pull the latest data for this stock: fresh 6-month
+          // bars re-score it (price, RSI, SMAs, ATR, zone, trend) and
+          // fresh 2-year bars drive the technical factors. Nothing here
+          // reuses the page-load universe data or a cached bar set.
+          const stock = await fetchFreshStock(sym);
           if (!stock) throw new Error("no stock");
           // Fundamentals (Screener.in + Google News tone) are fetched on
           // demand for the compared stocks only — never the whole universe.
+          // Cached client-side (15 min) and warmed when the stock joins
+          // the tray, so repeat visits do not re-pay the slow first fetch.
           // They load in the background and merge in when ready; the table
-          // never waits on them, and if the route fails the factors simply
-          // stay "Not available".
-          const fundPromise: Promise<Fundamentals | null> = (async () => {
-            try {
-              const fr = await fetch(`/api/fundamentals?symbol=${encodeURIComponent(stock.yahoo)}&name=${encodeURIComponent(stock.name)}`);
-              if (!fr.ok) return null;
-              return (await fr.json()) as Fundamentals;
-            } catch {
-              return null;
-            }
-          })();
-          let bars = barsCache.current.get(stock.yahoo);
-          if (!bars) {
-            const r = await fetch(`/api/history?symbol=${encodeURIComponent(stock.yahoo)}&range=2y`);
-            if (!r.ok) throw new Error("no bars");
-            const j = await r.json();
-            bars = (j.bars ?? []) as Bar[];
-            if (bars.length < 30) throw new Error("short bars");
-            barsCache.current.set(stock.yahoo, bars);
-          }
+          // shows a loading spinner until then, and "Not available" only
+          // if the fetch genuinely fails.
+          const fundPromise: Promise<Fundamentals | null> = fetchFundamentalsCached(stock.yahoo, stock.name);
+          const hist2y = await fetchHistoryRetry(stock.yahoo, "2y");
+          const bars = (hist2y.bars ?? []) as Bar[];
+          if (bars.length < 30) throw new Error("short bars");
           const cs = buildCompareStats(stock, bars, props.indices, props.regimeLabel, props.minRR);
           setStatsMap((p) => ({ ...p, [sym]: cs }));
           const fund = await fundPromise;
-          if (fund) {
-            setStatsMap((p) => (p[sym] ? { ...p, [sym]: { ...p[sym], fundamentals: fund } } : p));
-          }
+          setStatsMap((p) =>
+            p[sym]
+              ? { ...p, [sym]: { ...p[sym], fundamentals: fund ?? p[sym].fundamentals, fundStatus: fund ? "ready" : "unavailable" } }
+              : p,
+          );
         } catch {
           setFailedSyms((p) => (p.includes(sym) ? p : [...p, sym]));
         } finally {
@@ -1399,7 +1506,7 @@ function CompareView(props: {
     });
     setFailedSyms((p) => p.filter((s) => props.compareSyms.includes(s)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.compareSyms, props.stocks]);
+  }, [props.compareSyms, props.dataVersion, refreshTick, retryTick]);
 
   const ordered = props.compareSyms.map((s) => statsMap[s]).filter((x): x is CompareStats => Boolean(x));
   const pick = suggestPick(ordered);
@@ -1470,6 +1577,11 @@ function CompareView(props: {
                 {t("compareWithinSector")}
               </button>
             )}
+            {props.compareSyms.length > 0 && (
+              <button className="btn btn-outline-primary" onClick={refreshCompare} disabled={loadingSyms.length > 0}>
+                {t("compareRefresh")}
+              </button>
+            )}
           </div>
           <p className="small text-secondary mt-2 mb-0">{t("comparePickHint")}</p>
           {props.compareSyms.length > 0 && (
@@ -1491,13 +1603,16 @@ function CompareView(props: {
         <div className="alert alert-info">{t("compareNeedTwo")}</div>
       )}
       {loadingSyms.length > 0 && (
-        <div className="alert alert-info">{t("loading")} {loadingSyms.join(", ")}…</div>
+        <div className="alert alert-info">{t("comparePulling")} {loadingSyms.join(", ")}…</div>
       )}
       {failedSyms.length > 0 && (
         <div className="alert alert-danger">
-          {t("unknownSymbol")} — {failedSyms.join(", ")}
+          {t("compareLoadFailed")} — {failedSyms.join(", ")}
           {failedSyms.map((sym) => (
-            <button key={sym} className="btn btn-sm btn-outline-danger ms-2" onClick={() => props.onRemove(sym)}>{t("compareRemove")} {sym}</button>
+            <span key={sym} className="ms-2">
+              <button className="btn btn-sm btn-outline-danger" onClick={() => retrySym(sym)}>{t("compareRetry")} {sym}</button>
+              <button className="btn btn-sm btn-outline-danger ms-1" onClick={() => props.onRemove(sym)}>{t("compareRemove")} {sym}</button>
+            </span>
           ))}
         </div>
       )}
@@ -1598,7 +1713,12 @@ function CompareView(props: {
                             const isBest = cell.available && cell.numeric != null && best != null && cell.numeric === best;
                             return (
                               <td key={cs.stock.symbol} className={isBest ? "compare-best" : ""}>
-                                {cell.available ? (
+                                {cell.loading ? (
+                                  <span className="text-secondary">
+                                    <span className="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true" />
+                                    {t("loading")}
+                                  </span>
+                                ) : cell.available ? (
                                   <>
                                     {cell.display}
                                     {cell.source && <div className="small text-secondary">{cell.source}</div>}

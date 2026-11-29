@@ -234,6 +234,10 @@ export async function fetchFundamentals(symbol: string, displayName?: string): P
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.data;
   const slug = SCREENER_OVERRIDES[sym] ?? sym;
   const url = `https://www.screener.in/company/${encodeURIComponent(slug)}/`;
+  // Google News tone does not depend on the Screener page, so start it
+  // in parallel with the Screener fetch instead of after it — the two
+  // round trips used to add up (up to ~30s per symbol on first load).
+  const tonePromise = fetchNewsTone(`${displayName ?? sym} stock`);
   let page: string | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     if (attempt) await sleep(1500);
@@ -276,7 +280,7 @@ export async function fetchFundamentals(symbol: string, displayName?: string): P
   const promoterRow = sh.find((r) => r.label.startsWith("Promoters"));
   const promoter = lastNum(promoterRow);
 
-  const tone = await fetchNewsTone(`${displayName ?? sym} stock`);
+  const tone = await tonePromise;
 
   const fund: Fundamentals = {
     symbol: sym,
