@@ -78,6 +78,10 @@ interface Msg {
    * toggle can re-derive the reply in the new language instead of
    * leaving stale-language text in the history. */
   q?: string;
+  /** Talk-mode turn: kept in memory only for the session, never
+   * persisted — one person's Talk conversation must not be readable
+   * by the next person who opens Genie on this device. */
+  talk?: boolean;
 }
 
 interface RecognitionLike {
@@ -187,6 +191,13 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
   const [minimized, setMinimized] = useState(false);
   const [mode, setMode] = useState<Mode>("type");
   const [messages, setMessages] = useState<Msg[]>([]);
+  /** Talk turns for the CURRENT session only — in-memory, never
+   * persisted. Talk is ephemeral: when the session ends (End button,
+   * idle auto-end, mic-denied end, panel close, unmount) this list is
+   * wiped, so a Talk conversation can never be read back by the next
+   * person who opens Genie on this device. Type history lives in
+   * `messages` and is persisted as before. */
+  const [talkMessages, setTalkMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [thinking, setThinking] = useState(false);
   const [listening, setListening] = useState(false);
@@ -276,8 +287,24 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
       if (raw) {
         const parsed = JSON.parse(raw) as Msg[];
         if (Array.isArray(parsed) && parsed.length) {
-          setMessages(parsed.slice(-MAX_MESSAGES));
-          idRef.current = parsed.length + 1;
+          // Purge stored Talk turns from before this change. A stored
+          // Genie reply with neither `q` nor `greeting` can only be a
+          // Live Talk reply (Type replies always carry their question
+          // in `q`; greetings carry `greeting`) — drop it together
+          // with the user message directly before it (its Talk turn).
+          // Browser-Talk turns cannot be told apart from Type turns
+          // (they carry `q` like Type replies) and stay; from this
+          // change on, no Talk text enters storage at all.
+          const kept: Msg[] = [];
+          for (const m of parsed) {
+            if (m.role === "genie" && !m.greeting && m.q === undefined) {
+              if (kept.length && kept[kept.length - 1].role === "user") kept.pop();
+              continue;
+            }
+            kept.push(m);
+          }
+          setMessages(kept.slice(-MAX_MESSAGES));
+          idRef.current = kept.length + 1;
         }
       }
     } catch {
@@ -347,7 +374,7 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [messages, thinking, liveTranscript]);
+  }, [messages, talkMessages, thinking, liveTranscript]);
 
   // Stop everything on unmount.
   useEffect(() => () => stopAll(), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -366,21 +393,43 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
     return id;
   }
 
-  /** Flush accumulated Live transcripts into the chat as messages
-   * (user turn first, then Genie's spoken reply). No-op in browser
-   * Talk mode, where turns already push messages directly. */
+  /** Talk-only counterpart of pushMsg: turns for the current Talk
+   * session, kept in memory and wiped when the session ends. Never
+   * persisted — `messages` (and its localStorage effect) only ever
+   * receives Type-mode messages. */
+  function pushTalkMsg(role: Msg["role"], text: string, msgLang: Lang) {
+    const id = idRef.current++;
+    setTalkMessages((prev) => [
+      ...prev.slice(-(MAX_MESSAGES - 1)),
+      { id, role, text, lang: msgLang, talk: true },
+    ]);
+    return id;
+  }
+
+  /** Flush accumulated Live transcripts into the current Talk
+   * session's in-memory list (user turn first, then Genie's spoken
+   * reply) — so the user still sees what was said during the call.
+   * In-memory only: never into the persisted chat. The list is wiped
+   * when the Talk session ends. No-op in browser Talk mode, where
+   * turns already push messages directly. */
   function flushLiveTurn() {
     const user = liveUserTextRef.current.trim();
     const model = liveModelTextRef.current.trim();
     liveUserTextRef.current = "";
     liveModelTextRef.current = "";
-    if (user) pushMsg("user", user, detectLang(user, langRef.current));
-    if (model) pushMsg("genie", model, langRef.current);
+    if (user) pushTalkMsg("user", user, detectLang(user, langRef.current));
+    if (model) pushTalkMsg("genie", model, langRef.current);
   }
 
   /** Cancel speech AND abort recognition, clear every voice timer. One tap ends all voice. */
   function stopAll() {
-    flushLiveTurn();
+    // End of a Talk session: discard any un-flushed Live transcript
+    // text and wipe the session's in-memory Talk turns. Talk is
+    // ephemeral — nothing from it may survive into the persisted chat
+    // or be visible to the next person who opens Genie.
+    liveUserTextRef.current = "";
+    liveModelTextRef.current = "";
+    setTalkMessages([]);
     liveSessionRef.current?.end();
     liveSessionRef.current = null;
     talkEngineRef.current = null;
@@ -654,7 +703,7 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
     });
   }
 
-  function answer(text: string, speakReply: boolean) {
+  function answer(text: string, speakReply: boolean, viaTalk = false) {
     const currentCtx = ctxRef.current;
     setThinking(true);
     timerRef.current = setTimeout(() => {
@@ -662,7 +711,8 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
       setThinking(false);
       finalizingRef.current = false;
       setTalkNote(null); // any stale voice note is done once the reply lands
-      pushMsg("genie", reply, outLang, false, text);
+      if (viaTalk) pushTalkMsg("genie", reply, outLang);
+      else pushMsg("genie", reply, outLang, false, text);
       if (speakReply) {
         speak(reply, outLang, () => {
           // Talk loop: once the reply finishes, listen for the next turn.
@@ -820,8 +870,8 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
       }
     }
     setListening(false);
-    pushMsg("user", q, detectLang(q, langRef.current));
-    answer(q, true);
+    pushTalkMsg("user", q, detectLang(q, langRef.current));
+    answer(q, true, true);
   }
 
   /** Mint a Live token from the server route. The engine maps the
@@ -947,19 +997,72 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
     void session.start();
   }
 
-  /** Language toggle. In Live Talk, instruct the model in the new
-   * language and push a fresh snapshot; the engine reconnects with
-   * the new system instruction if the model ignores it for one turn.
-   * In browser Talk, restart recognition so it listens in the new
-   * language. In Type mode, nothing extra — replies re-derive. */
+  /** Language toggle. A toggle abandons the old-language Talk turn:
+   * every trace of it is dropped, because Talk turns are transcripts
+   * — they cannot be re-derived the way Type replies are (via the
+   * stored question `q`), so they go away instead of showing
+   * stale-language text in the new language's UI. In Live Talk the
+   * session is ended and restarted fresh in the new language (the
+   * model keeps no old-language turns in context). In browser Talk,
+   * recognition restarts in the new language. In Type mode, nothing
+   * extra — replies re-derive. */
   function switchLanguage(code: Lang) {
+    langRef.current = code; // restarts below read the new language
     setLang(code);
     if (modeRef.current !== "talk") return;
+    // Drop the old-language Talk turn: the live transcript line, the
+    // accumulated turn text, the in-memory Talk history, and anything
+    // in flight (a reply on its timer, a turn in its silence window,
+    // speech in progress). Nothing in the old language may remain
+    // visible anywhere in the panel after the toggle.
+    setLiveTranscript("");
+    liveUserTextRef.current = "";
+    liveModelTextRef.current = "";
+    finalRef.current = "";
+    interimRef.current = "";
+    heardRef.current = false;
+    setTalkMessages([]);
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+    if (restartTimerRef.current) {
+      clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+    if (speakTimerRef.current) {
+      clearTimeout(speakTimerRef.current);
+      speakTimerRef.current = null;
+    }
+    finalizingRef.current = false;
+    setThinking(false);
+    speakTokenRef.current += 1;
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {
+      /* ignore */
+    }
+    cloudAudioStopRef.current?.();
+    cloudAudioStopRef.current = null;
+    utteranceRef.current = null;
+    setSpeaking(false);
+    speakingRef.current = false;
+    // NOTE: the Talk note is deliberately NOT cleared here. It is
+    // stored as a key and re-derived in the current language on every
+    // render, so a fallback/mic-denied note survives the toggle and
+    // re-translates (clearing it would wipe the notice instead).
     const live = liveSessionRef.current;
     if (live) {
-      const snapshot = buildLiveSnapshot(ctxRef.current, code);
-      lastSnapshotRef.current = snapshot;
-      live.setLanguage(code, buildLiveSystemInstruction(snapshot, code), snapshot);
+      // End the old-language session and start a fresh one in the new
+      // language — no old-language turns linger in the model's context.
+      // end() fires no callbacks, so nothing races the restart.
+      live.end();
+      liveSessionRef.current = null;
+      startLiveTalk();
       return;
     }
     if (talkEngineRef.current === "browser") {
@@ -994,6 +1097,9 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
     liveUserTextRef.current = "";
     liveModelTextRef.current = "";
     setLiveTranscript("");
+    // Every Talk session starts fresh: no trace of any earlier Talk
+    // session is ever shown (the list is wiped on session end too).
+    setTalkMessages([]);
     // Lightweight configured check (GET mints no token): the free-tier
     // note shows whenever Live is configured, even before the mic is
     // granted — a mic-denied browser must still see the Live path.
@@ -1153,7 +1259,13 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
                       /* ignore */
                     }
                     setMessages([]);
-                    pushMsg("genie", t("genieGreeting"), langRef.current, true);
+                    setTalkMessages([]);
+                    // The greeting goes to the list that is visible: in
+                    // Talk mode the panel shows the in-memory Talk list,
+                    // so a greeting pushed only to the persisted list
+                    // would leave the Talk view empty after a clear.
+                    if (modeRef.current === "talk") pushTalkMsg("genie", t("genieGreeting"), langRef.current);
+                    else pushMsg("genie", t("genieGreeting"), langRef.current, true);
                   }}
                   data-testid="genie-clear"
                 >
@@ -1274,7 +1386,7 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
               )}
 
               <div className="genie-messages" data-testid="genie-messages">
-                {messages.map((m) => (
+                {(mode === "talk" ? talkMessages : messages).map((m) => (
                   <div key={m.id} className={`genie-msg ${m.role === "user" ? "genie-msg-user" : "genie-msg-genie"}`}>
                     <div className="genie-msg-text">{m.text}</div>
                     {m.role === "genie" && mode === "type" && (
