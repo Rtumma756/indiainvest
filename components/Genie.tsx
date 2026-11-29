@@ -1253,6 +1253,27 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
                   onClick={() => {
                     stopHearing();
                     setHearNote("");
+                    // Cancel anything in flight so it cannot land after
+                    // the clear: a reply still on its 450ms timer, a Talk
+                    // turn waiting out its silence window, and un-flushed
+                    // Live transcript text (flushed on endTalk otherwise).
+                    // Clearing only the list left those to re-appear.
+                    if (timerRef.current) {
+                      clearTimeout(timerRef.current);
+                      timerRef.current = null;
+                    }
+                    if (silenceTimerRef.current) {
+                      clearTimeout(silenceTimerRef.current);
+                      silenceTimerRef.current = null;
+                    }
+                    setThinking(false);
+                    finalizingRef.current = false;
+                    finalRef.current = "";
+                    interimRef.current = "";
+                    heardRef.current = false;
+                    setLiveTranscript("");
+                    liveUserTextRef.current = "";
+                    liveModelTextRef.current = "";
                     try {
                       localStorage.removeItem(STORAGE_KEY);
                     } catch {
