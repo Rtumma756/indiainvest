@@ -15,6 +15,22 @@ import { NextResponse } from "next/server";
  * Any other upstream failure -> 502 { error: "token_unavailable" }.
  * No stack traces, no key material, ever.
  *
+ * GET /api/genie-live-token — lightweight configured check, no token
+ * minted: { configured: boolean }. Talk entry uses it to decide whether
+ * the Live path + free-tier note show, even before mic permission.
+ *
+ * Wire shape (verified against the live endpoint Nov 29, 2026): the
+ * REST field for the constraints is `bidiGenerateContentSetup` — the
+ * SDK name `liveConnectConstraints` is NOT a valid REST field and
+ * Google rejects the request with "Unknown name ... at 'auth_token'"
+ * (that was the live 502: the key was present, the payload was
+ * refused). `fieldMask` locks ONLY the model and the audio modality:
+ * everything else in the setup (system instruction, tools,
+ * transcriptions, session resumption) still comes from the Live
+ * connection itself, so per-language grounding keeps working. Without
+ * a fieldMask the token's setup would replace the connection's setup
+ * entirely and the session would lose its instructions.
+ *
  * Test hook (no production effect): GEMINI_AUTH_TOKENS_URL overrides
  * the Google endpoint, so the Playwright suite can point the route at
  * a local stub and prove the token is returned and the key is not.
@@ -54,10 +70,14 @@ export async function POST(): Promise<NextResponse> {
         uses: 1,
         expireTime: isoIn(30),
         newSessionExpireTime: isoIn(1),
-        liveConnectConstraints: {
+        // See the header comment: the wire field is
+        // bidiGenerateContentSetup, and fieldMask locks only the model
+        // + audio modality so the connection's own system instruction,
+        // tools and session resumption still apply.
+        fieldMask: "model,generationConfig.responseModalities",
+        bidiGenerateContentSetup: {
           model: `models/${LIVE_MODEL}`,
-          config: {
-            sessionResumption: {},
+          generationConfig: {
             responseModalities: ["AUDIO"],
           },
         },
@@ -77,7 +97,11 @@ export async function POST(): Promise<NextResponse> {
       );
     }
     return NextResponse.json(
-      { error: "token_unavailable", reason: "upstream_error" },
+      {
+        error: "token_unavailable",
+        reason: "upstream_error",
+        upstreamStatus: upstream.status,
+      },
       { status: 502 },
     );
   }
@@ -102,4 +126,9 @@ export async function POST(): Promise<NextResponse> {
   }
   const result: TokenResult = { ok: true, token: name };
   return NextResponse.json({ token: result.token });
+}
+
+/** Lightweight configured check — mints no token, calls no upstream. */
+export async function GET(): Promise<NextResponse> {
+  return NextResponse.json({ configured: Boolean(process.env.GEMINI_API_KEY) });
 }

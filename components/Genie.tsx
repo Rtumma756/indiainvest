@@ -204,6 +204,11 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
   const [loaded, setLoaded] = useState(false);
   const [voicePath, setVoicePath] = useState<VoicePath>("text");
   const [liveFreeExpanded, setLiveFreeExpanded] = useState(false);
+  /** Live is configured (server key present), from a lightweight GET
+   * on Talk entry that mints no token. The free-tier note shows
+   * whenever this is true in Talk — even before mic permission is
+   * granted, and even after a fallback to the browser voice. */
+  const [liveConfigured, setLiveConfigured] = useState(false);
 
   const ctxRef = useRef(ctx);
   ctxRef.current = ctx;
@@ -732,7 +737,10 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
       if (e.error === "not-allowed" || e.error === "service-not-allowed") {
         micDeniedRef.current = true;
         setMicDenied(true);
-        setTalkNote({ key: "micDenied" });
+        // A sticky fallback notice (Live failed, Talk is on the browser
+        // voice) must survive: the status line already says the mic is
+        // denied, and wiping the note would hide why Talk fell back.
+        if (!stickyNoteRef.current) setTalkNote({ key: "micDenied" });
         return;
       }
       if (e.error === "language-not-supported") {
@@ -844,7 +852,9 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     if (kind === "mic-denied") {
       micDeniedRef.current = true;
       setMicDenied(true);
-      setTalkNote({ key: "micDenied" });
+      // Keep a sticky fallback notice if one is showing — the status
+      // line already says the mic is denied.
+      if (!stickyNoteRef.current) setTalkNote({ key: "micDenied" });
       return; // talkEngineRef stays "live" — the circle retries Live
     }
     if (kind === "unsupported") {
@@ -984,6 +994,17 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     liveUserTextRef.current = "";
     liveModelTextRef.current = "";
     setLiveTranscript("");
+    // Lightweight configured check (GET mints no token): the free-tier
+    // note shows whenever Live is configured, even before the mic is
+    // granted — a mic-denied browser must still see the Live path.
+    setLiveConfigured(false);
+    fetch("/api/genie-live-token", { method: "GET" })
+      .then((r) => r.json())
+      .then((d) => {
+        if (modeRef.current === "talk")
+          setLiveConfigured((d as { configured?: unknown }).configured === true);
+      })
+      .catch(() => undefined);
     // Live first (Gemini, free tier). If the key isn't set up, the
     // free tier is busy, or the session fails, Talk falls back to the
     // browser voice and says so plainly — never a silent downgrade.
@@ -1163,7 +1184,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
                         ? t("genieVoicePathBrowser")
                         : t("genieVoicePathText")}
                   </div>
-                  {voicePath === "live" && (
+                  {liveConfigured && (
                     <div className="genie-live-note" data-testid="genie-live-free-note">
                       {t("genieLiveFreeNote")}{" "}
                       <button
