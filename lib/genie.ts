@@ -14,7 +14,9 @@
  */
 import { buildAnalystTake } from "./analyst";
 import { inr0, mcapCr, pct } from "./format";
+import type { Fundamentals } from "./fundamentals";
 import type { Lang } from "./i18n";
+import type { MarketNewsResult } from "./market-news";
 import { sectorStats } from "./sectors";
 import type { IndexQuote, PaperState, Signal, Stock } from "./types";
 
@@ -50,41 +52,6 @@ export const DISCLAIMER: Record<Lang, string> = {
   te: "సిగ్నల్స్ మాత్రమే — ఇది పెట్టుబడి సలహా కాదు. పేపర్ ట్రేడింగ్ మాత్రమే; ఈ యాప్ నిజమైన ఆర్డర్ వేయదు.",
   gu: "આ માત્ર સિગ્નલ છે, રોકાણ સલાહ નથી. અહીં માત્ર પેપર ટ્રેડિંગ છે. એપ ક્યારેય ખરો ઓર્ડર મૂકતી નથી.",
 };
-
-/** Suggestion chips, in each language. `q` is the question the chip asks. */
-export interface Suggestion {
-  id: string;
-  label: Record<Lang, string>;
-  q: Record<Lang, string>;
-}
-
-export const SUGGESTIONS: Suggestion[] = [
-  {
-    id: "today",
-    label: { en: "What should I look at today?", te: "ఈరోజు నేను ఏమి చూడాలి?", gu: "આજે મારે શું જોવું જોઈએ?" },
-    q: { en: "What should I look at today?", te: "ఈరోజు నేను ఏమి చూడాలి?", gu: "આજે મારે શું જોવું જોઈએ?" },
-  },
-  {
-    id: "compare",
-    label: { en: "How do I compare stocks?", te: "స్టాక్‌లను ఎలా పోల్చాలి?", gu: "શેરની સરખામણી કેવી રીતે કરવી?" },
-    q: { en: "How do I compare stocks?", te: "స్టాక్‌లను ఎలా పోల్చాలి?", gu: "શેરની સરખામણી કેવી રીતે કરવી?" },
-  },
-  {
-    id: "gtt",
-    label: { en: "What is a GTT order?", te: "GTT ఆర్డర్ అంటే ఏమిటి?", gu: "GTT ઓર્ડર એટલે શું?" },
-    q: { en: "What is a GTT order?", te: "GTT ఆర్డర్ అంటే ఏమిటి?", gu: "GTT ઓર્ડર એટલે શું?" },
-  },
-  {
-    id: "paper",
-    label: { en: "How does paper trading work?", te: "పేపర్ ట్రేడింగ్ ఎలా పనిచేస్తుంది?", gu: "પેપર ટ્રેડિંગ કેવી રીતે કામ કરે છે?" },
-    q: { en: "How does paper trading work?", te: "పేపర్ ట్రేడింగ్ ఎలా పనిచేస్తుంది?", gu: "પેપર ટ્રેડિંગ કેવી રીતે કામ કરે છે?" },
-  },
-  {
-    id: "analyst",
-    label: { en: "What does the Analyst Take say?", te: "విశ్లేషకుల అభిప్రాయం ఏమి చెబుతోంది?", gu: "વિશ્લેષકનો અભિપ્રાય શું કહે છે?" },
-    q: { en: "What does the Analyst Take say?", te: "విశ్లేషకుల అభిప్రాయం ఏమి చెబుతోంది?", gu: "વિશ્લેષકનો અભિપ્રાય શું કહે છે?" },
-  },
-];
 
 const ZONE_LABEL: Record<Lang, Record<string, string>> = {
   en: { demand: "demand", mid: "mid", supply: "supply", up: "up", flat: "flat", down: "down" },
@@ -587,7 +554,12 @@ const SNAP_LABELS: Record<Lang, Record<string, string>> = {
   },
 };
 
-export function buildLiveSnapshot(ctx: GenieContext, lang: Lang): string {
+export function buildLiveSnapshot(
+  ctx: GenieContext,
+  lang: Lang,
+  news?: MarketNewsResult | null,
+  newsState?: "loading" | "ready" | "unavailable",
+): string {
   const L = SNAP_LABELS[lang];
   const lines: string[] = [];
   lines.push(`${L.asOf}: ${ctx.dataAsOf || "—"} (IST)`);
@@ -619,23 +591,91 @@ export function buildLiveSnapshot(ctx: GenieContext, lang: Lang): string {
         `watch: ${take.watch.map((w) => (w.kind === "vix" ? `VIX ${w.vix}` : `${w.kind} ${w.count ?? ""} (${(w.names ?? []).join(", ")})`)).join("; ") || "—"}.`,
     );
   }
+  // The app's own curation: today's key news headlines (quoted as
+  // published — the model quotes them verbatim, never translates
+  // them), sector breadth, and the backtest position. A voice answer
+  // about "why is X down" or "what moved the market" starts here.
+  // Each headline carries its outlet and IST time, so the model can
+  // cite where the news came from and when it was published.
+  if (newsState === "ready" && news && news.items.length) {
+    lines.push(
+      "Key news today: " +
+        news.items
+          .map((it) => {
+            const t = istTime(it.pubDate);
+            return `"${it.title}" — ${it.source}${t ? `, ${t}` : ""}`;
+          })
+          .join("; "),
+    );
+  } else if (newsState === "loading") {
+    lines.push("Key news today: still loading.");
+  } else if (newsState === "unavailable") {
+    lines.push("Key news today: unavailable right now — do not invent headlines.");
+  }
+  const stats = sectorStats(ctx.stocks);
+  if (stats.length) {
+    const byChange = [...stats].sort((a, b) => b.avgChange - a.avgChange);
+    const fmt = (s: (typeof stats)[number]) =>
+      `${s.sector} ${pct(s.avgChange, 1)} (${s.advancers} up / ${s.decliners} down of ${s.count})`;
+    lines.push(`Sectors — best: ${byChange.slice(0, 3).map(fmt).join("; ")}. Weakest: ${byChange.slice(-3).reverse().map(fmt).join("; ")}.`);
+  }
+  lines.push(
+    "Backtests: no backtest result is stored in this session — backtests run on demand in the Backtest view over 2 years of real daily bars. Never invent a backtest result; if asked, explain what a backtest would show and how to run it.",
+  );
   lines.push(`${L.paper}: ${L.cash} ${inr0(ctx.paper.cash)}, ${ctx.paper.positions.length} ${L.positions}.`);
+  // What each number comes from, so the model can cite its sources
+  // instead of stating figures bare.
+  lines.push(
+    "Sources to cite: prices and day changes — Yahoo Finance (as of the stamp above, IST); scores, signals, sectors and the Analyst Take — the app's own scoring; news — Google News RSS (outlet and IST time shown with each headline); backtests — the app's own backtests over 2 years of real daily bars; paper balance — the app's paper account (virtual money).",
+  );
   return lines.join("\n");
+}
+
+/** Format an RSS pubDate as an IST time ("Nov 29, 7:40 p.m. IST") for
+ * citing news. Falls back to "" when the date does not parse. */
+function istTime(pubDate: string): string {
+  const d = new Date(pubDate);
+  if (Number.isNaN(d.getTime())) return "";
+  try {
+    return (
+      d.toLocaleString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        day: "numeric",
+        month: "short",
+        hour: "numeric",
+        minute: "2-digit",
+        hour12: true,
+      }) + " IST"
+    );
+  } catch {
+    return "";
+  }
 }
 
 const LANG_NAME_EN: Record<Lang, string> = { en: "English", te: "Telugu", gu: "Gujarati" };
 
 /**
  * System instruction for the Live session. The snapshot is the model's
- * only source of numbers — it must never invent a price, score or
- * target, and must say when data is missing. Signals are screening
- * results, never recommendations; the model says so once per session.
+ * main source of numbers — it must never invent a price, score or
+ * target, and must say when data is missing. Every grounded answer
+ * cites its source and details: fundamentals with Screener.in + as-of,
+ * prices with Yahoo Finance + IST stamp, news with outlet + IST time.
+ * Signals are screening results, never recommendations; the model says
+ * so once per session.
+ * For anything not in the snapshot, the model has tools — it must
+ * call them instead of guessing: getFundamentals for a stock's
+ * fundamentals, getComparison to weigh two stocks, screenStocks to
+ * run a screen over the app's computed data, getSector for a sector's
+ * detail, getNews for today's headlines, getPaperPortfolio for the
+ * paper account.
  */
 export function buildLiveSystemInstruction(snapshot: string, lang: Lang): string {
   const language = LANG_NAME_EN[lang];
   return [
     `You are Genie, the voice helper inside the IndiaInvest app (Indian stocks only: NSE/BSE). Reply in ${language}. Keep spoken replies short — one or two sentences where possible, plain numbers, no markdown, no lists unless asked.`,
-    `Use ONLY the numbers in the live snapshot below, and numbers returned by the getMarketSnapshot tool. Never invent a price, score, entry, stop, target or percentage. If a number is missing or the data has not loaded, say so plainly instead of guessing.`,
+    `Use ONLY the numbers in the live snapshot below, and numbers returned by the tools. Never invent a price, score, entry, stop, target, fundamental or percentage. If a number is missing or the data has not loaded, say so plainly instead of guessing.`,
+    `Cite the source and the details: when the user asks for fundamentals, a comparison, or details, give the actual figures with their source — fundamentals from Screener.in (with the as-of date in the tool result), prices and quotes from Yahoo Finance (with the IST as-of stamp), news from Google News RSS (outlet and IST time), backtest numbers from the app's own backtests, and signals and scores from the app's own scoring. Never give a bare signal or score without the underlying figures and their source when the question asks for fundamentals, a comparison, or details. If a figure's source or as-of date is missing from the data, say so instead of stating the figure as fact.`,
+    `When the user asks about a stock's fundamentals, call getFundamentals with its ticker. To compare two stocks, call getComparison. For a screen ("stocks with P/E under 20", "RSI under 30"), call screenStocks — it runs over the app's real computed data; state how many stocks it covered. For a sector's detail, call getSector. For today's news, call getNews. For the paper portfolio, call getPaperPortfolio. For anything else not in the snapshot, call getMarketSnapshot.`,
     `These are screening signals, never investment advice and never a recommendation to buy or sell. Say that once in your first reply of the session, briefly, in ${language}. The app never places a live order — everything is paper trading with virtual money.`,
     `If the user asks how to use a feature (signals, Compare, sectors, Analyst Take, backtesting, paper trading, GTT orders, baskets, rule builder), explain the steps briefly.`,
     `Live snapshot (data as stated inside it):\n${snapshot}`,
@@ -659,6 +699,14 @@ export function executeMarketSnapshot(
     asOf: ctx.dataAsOf || null,
     loading: ctx.loading,
     hasData: ctx.stocks.length > 0,
+    sources: {
+      prices: "Yahoo Finance",
+      pricesAsOf: ctx.dataAsOf || null,
+      scores: "IndiaInvest app scoring",
+      fundamentals: "Screener.in",
+      news: "Google News RSS",
+      backtests: "IndiaInvest app backtests (2 years of real daily bars)",
+    },
   };
   if (Array.isArray(args.symbols) && args.symbols.length) {
     const wanted = (args.symbols as unknown[]).map(String);
@@ -670,6 +718,7 @@ export function executeMarketSnapshot(
         name: stock.name,
         sector: stock.sector,
         price: stock.price,
+        priceSource: "Yahoo Finance",
         changePct: stock.changePct,
         score: stock.score,
         trend: stock.trend,
@@ -706,6 +755,7 @@ export function executeMarketSnapshot(
     const take = buildAnalystTake(ctx.stocks, ctx.indices, ctx.signals, ctx.regimeLabel, ctx.dataAsOf, ctx.sampleMode, ctx.minRR);
     out.analystTake = take.hasData
       ? {
+          source: "IndiaInvest app scoring and analysis",
           asOf: take.asOfDate,
           regime: take.regimeKey,
           breadthPct: take.breadthPct,
@@ -724,6 +774,249 @@ export function executeMarketSnapshot(
     };
   }
   return out;
+}
+
+/* ---------------- Live tool executors (Talk mode, Gemini Live) ---------------- */
+
+/**
+ * Fundamentals for one stock, as a structured object the model can cite
+ * from — every figure with its source (Screener.in) and the fetch time
+ * the app has for it. "n/a" / null means the source does not provide
+ * the field — never a guessed number. The one-line text is kept
+ * alongside the fields so the model can quote it directly.
+ */
+export function formatFundamentals(f: Fundamentals | null): Record<string, unknown> {
+  if (!f) return { loaded: false, source: "Screener.in", text: "not available" };
+  const n = (v: number | null, suffix = "") => (v === null ? "n/a" : `${v}${suffix}`);
+  const text =
+    `P/E ${n(f.pe)}, P/B ${n(f.pb)}, ROE ${n(f.roe, "%")}, ROCE ${n(f.roce, "%")}, ` +
+    `div yield ${n(f.divYield, "%")}, market cap ${f.marketCapCr === null ? "n/a" : mcapCr(f.marketCapCr)}, ` +
+    `sales growth ${n(f.salesGrowth, "%")}, profit growth ${n(f.epsGrowth, "%")} (net-profit growth, a stand-in for EPS growth), ` +
+    `OPM ${n(f.opm, "%")}, debt/equity ${n(f.debtToEquity)}, FCF ${f.fcfCr === null ? "n/a" : mcapCr(f.fcfCr)}, ` +
+    `promoter holding ${n(f.promoter, "%")}, news tone ${f.newsToneLabel ?? "n/a"}`;
+  return {
+    loaded: true,
+    source: f.source || "Screener.in",
+    // ISO fetch time of this stock's fundamentals in the app's cache.
+    // Quote it as the as-of date; if it is missing, say the as-of is unknown.
+    fetchedAt: f.fetchedAt || null,
+    text,
+    pe: f.pe,
+    pb: f.pb,
+    roe: f.roe,
+    roce: f.roce,
+    divYield: f.divYield,
+    marketCapCr: f.marketCapCr,
+    salesGrowth: f.salesGrowth,
+    epsGrowth: f.epsGrowth,
+    opm: f.opm,
+    debtToEquity: f.debtToEquity,
+    fcfCr: f.fcfCr,
+    promoter: f.promoter,
+  };
+}
+
+/** Technicals for one stock, as the app computes them — with the
+ * price source (Yahoo Finance) and as-of stamp so the model can cite
+ * where each figure came from. Scores, trend, zone and demand/supply
+ * are the app's own scoring, computed from those prices. */
+export function stockTechnicals(s: Stock, priceAsOf?: string | null): Record<string, unknown> {
+  return {
+    symbol: s.symbol,
+    name: s.name,
+    sector: s.sector,
+    price: s.price,
+    priceSource: "Yahoo Finance",
+    priceAsOf: priceAsOf ?? null,
+    changePct: s.changePct,
+    score: s.score,
+    scoreSource: "IndiaInvest app scoring",
+    momentum: s.momentum,
+    value: s.value,
+    quality: s.quality,
+    sdSetup: s.sdSetup,
+    trend: s.trend,
+    zone: s.zone,
+    rsi: Math.round(s.rsi),
+    priceVsSma50: s.sma50 > 0 ? (s.price >= s.sma50 ? "above" : "below") : null,
+    priceVsSma200: s.sma200 > 0 ? (s.price >= s.sma200 ? "above" : "below") : null,
+    demand: [s.demandLow, s.demandHigh],
+    supply: [s.supplyLow, s.supplyHigh],
+    divYield: s.divYield ?? null,
+    marketCapCr: s.marketCapCr ?? null,
+  };
+}
+
+/**
+ * Execute the getComparison tool call: both stocks side by side on
+ * the same fields — technicals as the app computes them plus
+ * fundamentals when loaded. The caller fetches the fundamentals and
+ * passes them in (null = not loaded / failed — the model says so).
+ */
+export function buildComparisonData(
+  ctx: GenieContext,
+  a: Stock,
+  b: Stock,
+  fundA: Fundamentals | null,
+  fundB: Fundamentals | null,
+): Record<string, unknown> {
+  return {
+    stocks: [
+      { ...stockTechnicals(a, ctx.dataAsOf), fundamentals: formatFundamentals(fundA), fundamentalsLoaded: fundA !== null },
+      { ...stockTechnicals(b, ctx.dataAsOf), fundamentals: formatFundamentals(fundB), fundamentalsLoaded: fundB !== null },
+    ],
+    asOf: ctx.dataAsOf || null,
+    sources: {
+      prices: "Yahoo Finance",
+      pricesAsOf: ctx.dataAsOf || null,
+      scores: "IndiaInvest app scoring",
+      fundamentals: "Screener.in",
+    },
+  };
+}
+
+export interface ScreenArgs {
+  maxPe?: number;
+  minRoe?: number;
+  maxRsi?: number;
+  minScore?: number;
+  trend?: "up" | "flat" | "down";
+  zone?: "demand" | "supply" | "mid";
+  sector?: string;
+  maxResults?: number;
+}
+
+function numArg(args: Record<string, unknown>, key: string): number | undefined {
+  const v = args[key];
+  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
+}
+
+/**
+ * Execute the screenStocks tool call: run a screen over the app's
+ * real computed data — never a hallucinated list. Technical filters
+ * (RSI, score, trend, zone, sector) cover all 200 stocks; P/E and
+ * ROE filters cover ONLY the stocks whose fundamentals the app has
+ * actually cached (fundamentals are fetched on demand, never for the
+ * whole universe). The result states how many stocks were covered,
+ * so the model can say so honestly.
+ */
+export function executeScreenStocks(
+  ctx: GenieContext,
+  args: Record<string, unknown>,
+  cached: Fundamentals[],
+): Record<string, unknown> {
+  const maxPe = numArg(args, "maxPe");
+  const minRoe = numArg(args, "minRoe");
+  const maxRsi = numArg(args, "maxRsi");
+  const minScore = numArg(args, "minScore");
+  const trend = typeof args.trend === "string" ? args.trend : undefined;
+  const zone = typeof args.zone === "string" ? args.zone : undefined;
+  const sector = typeof args.sector === "string" ? args.sector.toLowerCase() : undefined;
+  const maxResults = Math.min(Math.max(numArg(args, "maxResults") ?? 10, 1), 20);
+  const fundBySymbol = new Map(cached.map((f) => [f.symbol, f]));
+  const needsFundamentals = maxPe !== undefined || minRoe !== undefined;
+  const matches: Record<string, unknown>[] = [];
+  for (const s of ctx.stocks) {
+    if (maxRsi !== undefined && s.rsi > maxRsi) continue;
+    if (minScore !== undefined && s.score < minScore) continue;
+    if (trend && s.trend !== trend) continue;
+    if (zone && s.zone !== zone) continue;
+    if (sector && !s.sector.toLowerCase().includes(sector)) continue;
+    const fund = fundBySymbol.get(s.symbol);
+    if (needsFundamentals && !fund) continue;
+    if (maxPe !== undefined && (fund?.pe === null || fund?.pe === undefined || fund.pe > maxPe)) continue;
+    if (minRoe !== undefined && (fund?.roe === null || fund?.roe === undefined || fund.roe < minRoe)) continue;
+    matches.push({
+      symbol: s.symbol,
+      name: s.name,
+      score: s.score,
+      trend: s.trend,
+      zone: s.zone,
+      rsi: Math.round(s.rsi),
+      changePct: s.changePct,
+      pe: fund?.pe ?? null,
+      roe: fund?.roe ?? null,
+    });
+    if (matches.length >= maxResults) break;
+  }
+  return {
+    asOf: ctx.dataAsOf || null,
+    sources: {
+      prices: "Yahoo Finance",
+      scores: "IndiaInvest app scoring",
+      fundamentals: "Screener.in (only for stocks whose fundamentals the app has loaded)",
+    },
+    covered: needsFundamentals ? fundBySymbol.size : ctx.stocks.length,
+    coveredNote: needsFundamentals
+      ? "P/E and ROE filters only cover stocks whose fundamentals the app has loaded."
+      : "Technical filters cover all 200 stocks.",
+    totalMatches: matches.length,
+    matches,
+  };
+}
+
+/**
+ * Execute the getSector tool call: one sector's detail — day change,
+ * breadth, average score, and its best and weakest stocks by day
+ * change. The sector is matched by name (case-insensitive substring).
+ */
+export function executeSector(ctx: GenieContext, sectorQuery: string): Record<string, unknown> {
+  const stats = sectorStats(ctx.stocks);
+  const q = sectorQuery.trim().toLowerCase();
+  const hit = stats.find((s) => s.sector.toLowerCase() === q) ?? stats.find((s) => s.sector.toLowerCase().includes(q));
+  if (!hit) {
+    return { found: false, sector: sectorQuery, sectors: stats.map((s) => s.sector) };
+  }
+  const inSector = ctx.stocks.filter((s) => s.sector === hit.sector);
+  const byChange = [...inSector].sort((a, b) => b.changePct - a.changePct);
+  const fmt = (s: Stock) => ({ symbol: s.symbol, name: s.name, changePct: s.changePct, score: s.score });
+  return {
+    found: true,
+    sector: hit.sector,
+    asOf: ctx.dataAsOf || null,
+    sources: {
+      prices: "Yahoo Finance",
+      scores: "IndiaInvest app scoring",
+    },
+    count: hit.count,
+    avgChange: hit.avgChange,
+    advancers: hit.advancers,
+    decliners: hit.decliners,
+    unchanged: hit.unchanged,
+    avgScore: Math.round(hit.avgScore),
+    leaders: byChange.slice(0, 3).map(fmt),
+    laggards: byChange.slice(-3).reverse().map(fmt),
+  };
+}
+
+/** Execute the getPaperPortfolio tool call: positions with live P&L. */
+export function executePaperPortfolio(ctx: GenieContext): Record<string, unknown> {
+  const positions = ctx.paper.positions.map((p) => {
+    const live = ctx.stocks.find((s) => s.symbol === p.symbol);
+    const current = live?.price;
+    const pnl = current !== undefined ? (current - p.avgPrice) * p.qty : null;
+    return {
+      symbol: p.symbol,
+      name: p.name,
+      qty: p.qty,
+      avgPrice: p.avgPrice,
+      buyDate: p.buyDate,
+      currentPrice: current ?? null,
+      pnl,
+    };
+  });
+  return {
+    asOf: ctx.dataAsOf || null,
+    sources: {
+      prices: "Yahoo Finance",
+      account: "IndiaInvest paper trading (virtual money, no live orders)",
+    },
+    cash: ctx.paper.cash,
+    startCash: ctx.paper.startCash,
+    positions,
+    gtts: ctx.paper.gtts.length,
+    recentTrades: ctx.paper.journal.slice(-3).map((j) => ({ symbol: j.symbol, qty: j.qty, price: j.price, date: j.date })),
+  };
 }
 
 /**

@@ -50,3 +50,15 @@ export async function fetchFundamentalsCached(yahoo: string, name: string): Prom
 export function warmFundamentals(yahoo: string, name: string): void {
   void fetchFundamentalsCached(yahoo, name);
 }
+
+/** Every fresh-enough cached result. A screen can only honestly cover
+ * these stocks — fundamentals are fetched on demand, never for the
+ * whole 200-stock universe at once. */
+export function listCachedFundamentals(): Fundamentals[] {
+  const now = Date.now();
+  const out: Fundamentals[] = [];
+  for (const hit of cache.values()) {
+    if (now - hit.at < TTL_MS) out.push(hit.data);
+  }
+  return out;
+}

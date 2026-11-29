@@ -1,50 +1,68 @@
 "use client";
 
 /**
- * IndiaInvest Genie — floating helper, TWO modes only (redesigned Nov 29
- * after the user tested the first version on his phone: "very bad").
+ * IndiaInvest Genie — TALK ONLY (voice, no typing), since Nov 29, 2026
+ * by the user's direction: "Genie is TALK ONLY — voice, no typing —
+ * in every app."
  *
- * TYPE mode: text chat only — input + send + suggestion chips, text
- * answers. No mic, no voice toggles, no per-bubble "Hear reply".
+ * One mode: a live call. The panel opens straight into Talk. Continuous
+ * recognition with interim results; the user's turn ends on ~1.8s of
+ * silence after speech started, then Genie answers out loud (the reply
+ * is also shown as text) and listening resumes. While Genie speaks,
+ * recognition is PAUSED — it never listens to its own voice. Chrome
+ * ends recognition on its own (~60s / onend), so Talk auto-restarts
+ * listening while active. Errors show a short friendly note and retry
+ * instead of dying silently. One big "End" button hangs up: cancels
+ * speech, aborts recognition, ends the session and closes the panel.
  *
- * TALK mode: a live call. Continuous recognition with interim results;
- * the user's turn ends on ~1.8s of silence after speech started, then
- * Genie answers out loud (the reply is also shown as text) and listening
- * resumes. While Genie speaks, recognition is PAUSED — it never listens
- * to its own voice. Chrome ends recognition on its own (~60s / onend),
- * so Talk mode auto-restarts listening while active. Errors show a short
- * friendly note and retry instead of dying silently. One big "End"
- * button stops everything: cancels speech, aborts recognition, exits
- * Talk mode.
+ * Voice is Gemini Live first (lib/genie-live.ts, free tier, ephemeral
+ * token from /api/genie-live-token — the key never reaches the
+ * browser), falling back to the Web Speech API when Live is not set
+ * up, busy, or fails — and the panel always says which path is active,
+ * in plain words. There is NO typing fallback: if no voice path works,
+ * Talk says so plainly.
  *
- * Language: the app toggle AND the switcher inside this panel both call
- * the same setLang, so they change everything — Genie replies,
- * recognition language (en-IN / te-IN / gu-IN), TTS voice, and every
- * Genie label. The greeting follows the current language too (it used to
- * stay in the language it was first written in, which made the toggle
- * look dead). Script auto-detection still applies: a Telugu-script
- * question gets a Telugu reply even in the English app.
+ * Talk is ephemeral: turns live in memory only for the session and
+ * are wiped when it ends (End button, 60s idle auto-end, mic-denied
+ * end, panel close) — nothing is ever written to storage, so one
+ * person's Talk conversation can never be read back by the next
+ * person on this device. A language toggle drops the old-language
+ * turn entirely and restarts the Live session fresh in the new
+ * language.
  *
- * Text answers come from lib/genie.ts (client-side only, no API key, no
- * backend, no cost). Talk voice is Gemini Live first (lib/genie-live.ts,
- * free tier, ephemeral token from /api/genie-live-token — the key never
- * reaches the browser), falling back to the Web Speech API when Live is
- * not set up, busy, or fails — and the panel always says which path is
- * active, in plain words. Where the browser has no SpeechRecognition
- * (e.g. iOS Safari), Talk mode says so plainly and offers Type mode.
+ * Grounding: the Live session is seeded with the app's live snapshot
+ * (market, top signals, Analyst Take, today's key news, sectors,
+ * backtests, paper balance) and the model has tools — getFundamentals,
+ * getComparison, screenStocks, getSector, getPaperPortfolio, getNews,
+ * getMarketSnapshot — all reading the app's live data. It answers
+ * most trader questions from those, never invents numbers, signals
+ * only, never a buy/sell recommendation.
+ *
  * Real voice quality can only be confirmed on the user's own phone.
  */
 import { useEffect, useRef, useState } from "react";
 import { useLang } from "./LanguageProvider";
 import {
   answerQuestion,
+  buildComparisonData,
   buildLiveSnapshot,
   buildLiveSystemInstruction,
   detectLang,
   executeMarketSnapshot,
-  SUGGESTIONS,
+  executePaperPortfolio,
+  executeScreenStocks,
+  executeSector,
+  findStock,
+  formatFundamentals,
+  stockTechnicals,
   type GenieContext,
 } from "../lib/genie";
+import {
+  fetchFundamentalsCached,
+  listCachedFundamentals,
+} from "../lib/fundamentals-client";
+import { fetchMarketNewsCached } from "../lib/market-news-client";
+import type { MarketNewsResult } from "../lib/market-news";
 import { hasVoiceFor, pickVoice, speechLang } from "../lib/voice";
 import { toSpeakableChunks } from "../lib/speakable";
 import { playPcmAudio } from "../lib/audio-playback";
@@ -54,11 +72,12 @@ import {
   type LiveFailureKind,
   type LiveVoiceState,
 } from "../lib/genie-live";
-import { LANGS, type Lang } from "../lib/i18n";
+import { LANGS, translate, type Lang } from "../lib/i18n";
 
+/** Pre-redesign chat keys — nothing is persisted any more (Talk is
+ * ephemeral), so any stored chat from the old Type mode is deleted on
+ * first load and never read again. */
 const STORAGE_KEY = "indiainvest-genie-chat-v2";
-/** Pre-redesign key — its stored greeting says "tap the mic", so it is
- * never loaded again; it is deleted on first load after the upgrade. */
 const LEGACY_STORAGE_KEY = "indiainvest-genie-chat";
 const MAX_MESSAGES = 50;
 /** Silence after speech started that ends the user's turn in Talk mode. */
@@ -73,14 +92,7 @@ interface Msg {
   role: "user" | "genie";
   text: string;
   lang: Lang;
-  greeting?: boolean;
-  /** The user's question this Genie reply answers — kept so a language
-   * toggle can re-derive the reply in the new language instead of
-   * leaving stale-language text in the history. */
-  q?: string;
-  /** Talk-mode turn: kept in memory only for the session, never
-   * persisted — one person's Talk conversation must not be readable
-   * by the next person who opens Genie on this device. */
+  /** Talk turn — in-memory only for the session, never persisted. */
   talk?: boolean;
 }
 
@@ -148,18 +160,15 @@ function GenieLamp() {
   );
 }
 
-type Mode = "type" | "talk";
-
 /** Which voice path is actually talking right now. Shown in the Talk
  * screen in plain words, so the user always knows what he is talking
- * to: "live" = Gemini Live, "browser" = the device voice, "text" =
- * Type mode / no voice path. */
-type VoicePath = "live" | "browser" | "text";
+ * to: "live" = Gemini Live, "browser" = the device voice. */
+type VoicePath = "live" | "browser";
 
 /** Keys for the Talk state messages. The note is stored as a key, never as
- * a rendered string — like Genie replies, it is re-derived from the
- * current language on every render, so switching language mid-Talk
- * re-translates it instead of leaving the old language behind. */
+ * a rendered string — it is re-derived from the current language on every
+ * render, so switching language mid-Talk re-translates it instead of
+ * leaving the old language behind. */
 type TalkNoteKey =
   | "micDenied"
   | "langNotSupported"
@@ -189,16 +198,12 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
   const { lang, setLang, t } = useLang();
   const [open, setOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
-  const [mode, setMode] = useState<Mode>("type");
-  const [messages, setMessages] = useState<Msg[]>([]);
   /** Talk turns for the CURRENT session only — in-memory, never
    * persisted. Talk is ephemeral: when the session ends (End button,
    * idle auto-end, mic-denied end, panel close, unmount) this list is
    * wiped, so a Talk conversation can never be read back by the next
-   * person who opens Genie on this device. Type history lives in
-   * `messages` and is persisted as before. */
+   * person who opens Genie on this device. */
   const [talkMessages, setTalkMessages] = useState<Msg[]>([]);
-  const [input, setInput] = useState("");
   const [thinking, setThinking] = useState(false);
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -210,10 +215,7 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
   const [talkNote, setTalkNote] = useState<{ key: TalkNoteKey; lang?: Lang } | null>(null);
   const [micDenied, setMicDenied] = useState(false);
   const [langUnsupported, setLangUnsupported] = useState(false);
-  const [hearingId, setHearingId] = useState<number | null>(null);
-  const [hearNote, setHearNote] = useState("");
-  const [loaded, setLoaded] = useState(false);
-  const [voicePath, setVoicePath] = useState<VoicePath>("text");
+  const [voicePath, setVoicePath] = useState<VoicePath>("live");
   const [liveFreeExpanded, setLiveFreeExpanded] = useState(false);
   /** Live is configured (server key present), from a lightweight GET
    * on Talk entry that mints no token. The free-tier note shows
@@ -225,7 +227,6 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
   ctxRef.current = ctx;
   const langRef = useRef(lang);
   langRef.current = lang;
-  const modeRef = useRef<Mode>("type");
   const liveSessionRef = useRef<GenieLiveSession | null>(null);
   /** Which Talk engine is in use: "live" while a Live session is being
    * attempted or is running, "browser" after a Live fallback. The
@@ -241,6 +242,12 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
   /** Last snapshot pushed to the Live session, so dashboard refreshes
    * only push when the data actually changed. */
   const lastSnapshotRef = useRef("");
+  /** Latest fetched market news (for the snapshot). The dashboard
+   * fetches the same feed through the same module-level cache. */
+  const newsRef = useRef<{ data: MarketNewsResult | null; state: "loading" | "ready" | "unavailable" }>({
+    data: null,
+    state: "loading",
+  });
   const recognitionRef = useRef<RecognitionLike | null>(null);
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -255,15 +262,25 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
   const speakingRef = useRef(false);
   const micDeniedRef = useRef(false);
   const langUnsupportedRef = useRef(false);
+  /** Mirror of talkUnsupported for use inside recognition callbacks
+   * (state reads stale there). Set wherever setTalkUnsupported is. */
+  const talkUnsupportedRef = useRef(false);
   const errCountRef = useRef(0);
   /** The no-voice note is sticky: it must survive the listening resume
    * that follows a text-only reply, and clear only on the next finished
    * turn, entering Talk, or End. (Without this, startListening cleared
    * it the moment it was set and the user never saw it.) */
   const stickyNoteRef = useRef(false);
+  /** Which standing fallback notice applies this session (Live failed,
+   * Talk is on the browser voice), if any. A transient note (e.g. the
+   * language-not-supported note) may cover it for a while, but the
+   * fallback notice comes back when that detour ends — it is the
+   * session's standing explanation for why Talk fell back, sticky
+   * until the next finished turn. Set in handleLiveFailure, cleared
+   * in enterTalk. */
+  const liveFallbackRef = useRef<TalkNoteKey | null>(null);
   const idRef = useRef(1);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
 
   // Warm the TTS voice list (client-only; keeps the server prerender
   // and the first client render in agreement).
@@ -277,95 +294,24 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
     return undefined;
   }, []);
 
-  // Load persisted chat once, after mount. Only the versioned key is
-  // read — the pre-redesign key is deleted so its stale greeting
-  // ("tap the mic") can never show again.
+  // Talk is ephemeral and nothing is persisted any more: delete any
+  // chat stored by the old Type mode so it can never be read back.
   useEffect(() => {
     try {
+      localStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem(LEGACY_STORAGE_KEY);
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Msg[];
-        if (Array.isArray(parsed) && parsed.length) {
-          // Purge stored Talk turns from before this change. A stored
-          // Genie reply with neither `q` nor `greeting` can only be a
-          // Live Talk reply (Type replies always carry their question
-          // in `q`; greetings carry `greeting`) — drop it together
-          // with the user message directly before it (its Talk turn).
-          // Browser-Talk turns cannot be told apart from Type turns
-          // (they carry `q` like Type replies) and stay; from this
-          // change on, no Talk text enters storage at all.
-          const kept: Msg[] = [];
-          for (const m of parsed) {
-            if (m.role === "genie" && !m.greeting && m.q === undefined) {
-              if (kept.length && kept[kept.length - 1].role === "user") kept.pop();
-              continue;
-            }
-            kept.push(m);
-          }
-          setMessages(kept.slice(-MAX_MESSAGES));
-          idRef.current = kept.length + 1;
-        }
-      }
     } catch {
-      /* storage unavailable — start fresh */
+      /* storage unavailable — nothing to clean */
     }
-    setLoaded(true);
   }, []);
-
-  // Persist chat (only after the initial load, so we never blank it).
-  useEffect(() => {
-    if (!loaded) return;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-MAX_MESSAGES)));
-    } catch {
-      /* ignore */
-    }
-  }, [messages, loaded]);
-
-  // Language toggle re-renders the WHOLE panel: the greeting AND every
-  // Genie reply are re-derived from the knowledge base in the new
-  // language, so no stale-language text survives a toggle. The user's
-  // own messages stay exactly as typed. (Root cause of the original
-  // "toggle doesn't switch anything": replies were stored as rendered
-  // strings with no way back to the question that produced them — now
-  // every Genie reply keeps its original question in Msg.q.)
-  // Runs on [lang] and again when the persisted chat finishes loading,
-  // so a restored conversation opens in the current app language too.
-  useEffect(() => {
-    setMessages((prev) => {
-      if (!prev.length) return prev;
-      let changed = false;
-      const next = prev.map((m) => {
-        if (m.role === "genie" && m.q !== undefined) {
-          const { text } = answerQuestion(m.q, ctxRef.current, lang, lang);
-          if (text !== m.text || m.lang !== lang) {
-            changed = true;
-            return { ...m, text, lang };
-          }
-          return m;
-        }
-        if (m.role === "genie" && m.greeting) {
-          const text = t("genieGreeting");
-          if (text !== m.text || m.lang !== lang) {
-            changed = true;
-            return { ...m, text, lang };
-          }
-          return m;
-        }
-        return m;
-      });
-      return changed ? next : prev;
-    });
-  }, [lang, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Dashboard data refreshed mid-conversation (Live Talk): push the
   // new snapshot into the session — only when the data actually
   // changed, so a re-render never spams the model.
   useEffect(() => {
     const live = liveSessionRef.current;
-    if (!live || modeRef.current !== "talk") return;
-    const snapshot = buildLiveSnapshot(ctx, langRef.current);
+    if (!live) return;
+    const snapshot = buildLiveSnapshot(ctx, langRef.current, newsRef.current.data, newsRef.current.state);
     if (snapshot !== lastSnapshotRef.current) {
       lastSnapshotRef.current = snapshot;
       live.pushSnapshot(snapshot);
@@ -374,29 +320,28 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [messages, talkMessages, thinking, liveTranscript]);
+  }, [talkMessages, thinking, liveTranscript]);
 
   // Stop everything on unmount.
   useEffect(() => () => stopAll(), []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function setModeBoth(m: Mode) {
-    modeRef.current = m;
-    setMode(m);
-  }
+  // The app language switcher (topbar) changes the shared provider
+  // language: Genie must restart Talk cleanly in the new language too,
+  // exactly as its own language buttons do — otherwise the old-language
+  // Talk turns would stay visible in the panel (the old Type mode hid
+  // this by re-deriving replies on render; Talk turns are state).
+  const prevAppLangRef = useRef(lang);
+  useEffect(() => {
+    if (prevAppLangRef.current !== lang && open) {
+      prevAppLangRef.current = lang;
+      switchLanguage(lang);
+    } else {
+      prevAppLangRef.current = lang;
+    }
+  }, [lang, open]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function pushMsg(role: Msg["role"], text: string, msgLang: Lang, greeting = false, q?: string) {
-    const id = idRef.current++;
-    setMessages((prev) => [
-      ...prev.slice(-(MAX_MESSAGES - 1)),
-      { id, role, text, lang: msgLang, greeting, q },
-    ]);
-    return id;
-  }
-
-  /** Talk-only counterpart of pushMsg: turns for the current Talk
-   * session, kept in memory and wiped when the session ends. Never
-   * persisted — `messages` (and its localStorage effect) only ever
-   * receives Type-mode messages. */
+  /** Talk turns for the current session, kept in memory and wiped
+   * when the session ends. Never persisted. */
   function pushTalkMsg(role: Msg["role"], text: string, msgLang: Lang) {
     const id = idRef.current++;
     setTalkMessages((prev) => [
@@ -409,9 +354,9 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
   /** Flush accumulated Live transcripts into the current Talk
    * session's in-memory list (user turn first, then Genie's spoken
    * reply) — so the user still sees what was said during the call.
-   * In-memory only: never into the persisted chat. The list is wiped
-   * when the Talk session ends. No-op in browser Talk mode, where
-   * turns already push messages directly. */
+   * In-memory only: never into persisted chat (there is none). The
+   * list is wiped when the Talk session ends. No-op in browser Talk
+   * mode, where turns already push messages directly. */
   function flushLiveTurn() {
     const user = liveUserTextRef.current.trim();
     const model = liveModelTextRef.current.trim();
@@ -425,7 +370,7 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
   function stopAll() {
     // End of a Talk session: discard any un-flushed Live transcript
     // text and wipe the session's in-memory Talk turns. Talk is
-    // ephemeral — nothing from it may survive into the persisted chat
+    // ephemeral — nothing from it may survive into persisted chat
     // or be visible to the next person who opens Genie.
     liveUserTextRef.current = "";
     liveModelTextRef.current = "";
@@ -433,7 +378,7 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
     liveSessionRef.current?.end();
     liveSessionRef.current = null;
     talkEngineRef.current = null;
-    setVoicePath("text");
+    setVoicePath("live");
     setLiveFreeExpanded(false);
     cloudAudioStopRef.current?.();
     cloudAudioStopRef.current = null;
@@ -443,8 +388,6 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
     micDeniedRef.current = false;
     setLangUnsupported(false);
     langUnsupportedRef.current = false;
-    setHearingId(null);
-    setHearNote("");
     setLiveTranscript("");
     setTalkNote(null);
     stickyNoteRef.current = false;
@@ -586,7 +529,7 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
       if (token !== speakTokenRef.current) return; // stopped while waiting
       if (!hasVoiceFor(voices, replyLang)) {
         // No native voice for this language (seen on the user's iPhone:
-        // no gu-IN voice, so a Gujarati Hear reply played nothing).
+        // no gu-IN voice, so a Gujarati reply played nothing).
         // Fall back to the cloud voice — never fail silently.
         speakViaCloud(text, replyLang, onDone, onNoVoice);
         return;
@@ -662,8 +605,9 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
     });
   }
 
-  /** Stop a Hear-reply playback (the Stop label on the same button). */
-  function stopHearing() {
+  /** Stop any reply being spoken right now (used by Clear and by
+   * entering Talk). Does not end the session — stopAll does that. */
+  function cancelSpeech() {
     speakTokenRef.current++; // invalidate any in-flight chunk chain
     utteranceRef.current = null;
     cloudAudioStopRef.current?.();
@@ -677,33 +621,17 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
     }
     setSpeaking(false);
     speakingRef.current = false;
-    setHearingId(null);
   }
 
   /**
-   * Hear reply (Type mode): speak one Genie reply aloud in its own
-   * language — the path for phones that cannot listen in that language
-   * (or at all), and for anyone who typed but wants to hear the answer.
-   * Tapping again stops it. When the device has no voice for the
-   * language, the panel says so honestly in that language instead of
-   * staying silently text-only.
+   * Answer a heard turn (browser-voice Talk path): the rule-based
+   * answer from lib/genie.ts, spoken aloud, then listening resumes.
+   * The Live path answers through the model instead and never calls
+   * this. The 450ms timer keeps the "thinking" beat visible; Clear
+   * cancels it so a reply can never land after the conversation was
+   * cleared.
    */
-  function hearReply(m: Msg) {
-    if (hearingId === m.id) {
-      stopHearing();
-      return;
-    }
-    setHearNote("");
-    setHearingId(m.id);
-    const langName = m.lang === "te" ? "తెలుగు" : m.lang === "gu" ? "ગુજરાતી" : "English";
-    const clear = () => setHearingId((cur) => (cur === m.id ? null : cur));
-    speak(m.text, m.lang, clear, () => {
-      clear();
-      setHearNote(t("genieCloudVoiceUnavailable").replace("{lang}", langName));
-    });
-  }
-
-  function answer(text: string, speakReply: boolean, viaTalk = false) {
+  function answer(text: string, speakReply: boolean) {
     const currentCtx = ctxRef.current;
     setThinking(true);
     timerRef.current = setTimeout(() => {
@@ -711,35 +639,24 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
       setThinking(false);
       finalizingRef.current = false;
       setTalkNote(null); // any stale voice note is done once the reply lands
-      if (viaTalk) pushTalkMsg("genie", reply, outLang);
-      else pushMsg("genie", reply, outLang, false, text);
+      pushTalkMsg("genie", reply, outLang);
       if (speakReply) {
         speak(reply, outLang, () => {
           // Talk loop: once the reply finishes, listen for the next turn.
-          if (modeRef.current === "talk") startListening();
+          startListening();
         });
       }
     }, 450);
   }
 
-  function send(text: string) {
-    const q = text.trim();
-    if (!q || thinking) return;
-    stopHearing();
-    setHearNote("");
-    pushMsg("user", q, detectLang(q, langRef.current));
-    setInput("");
-    answer(q, false);
-  }
-
   /** Start one listening pass in Talk mode. Recognition is paused while Genie speaks. */
   function startListening() {
-    if (modeRef.current !== "talk") return;
     if (recognitionRef.current) return;
     if (micDeniedRef.current) return;
     if (langUnsupportedRef.current) return;
     const Ctor = getRecognitionCtor();
     if (!Ctor) {
+      talkUnsupportedRef.current = true;
       setTalkUnsupported(true);
       setTalkNote({ key: "unsupported" });
       return;
@@ -805,7 +722,7 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
       // no-speech / network / audio-capture: keep Talk alive, retry.
       errCountRef.current += 1;
       setTalkNote({ key: "retry" });
-      if (modeRef.current === "talk" && errCountRef.current < MAX_AUTO_RETRIES) {
+      if (errCountRef.current < MAX_AUTO_RETRIES) {
         scheduleRestart(1000);
       }
     };
@@ -813,13 +730,19 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
       recognitionRef.current = null;
       setListening(false);
       // Chrome ends recognition on its own — restart while Talk is active,
-      // unless we are mid-turn (speaking) or finalizing a turn.
+      // unless we are mid-turn (speaking) or finalizing a turn, the voice
+      // path is terminally unsupported, or the retry budget is spent.
+      // Without the last two guards, onend fires after every onerror and
+      // restarts recognition forever — bypassing MAX_AUTO_RETRIES and
+      // wiping the terminal "not supported" notice (the restart clears
+      // the note while the flag still forces the status to show it).
       if (
-        modeRef.current === "talk" &&
         !speakingRef.current &&
         !finalizingRef.current &&
         !micDeniedRef.current &&
-        !langUnsupportedRef.current
+        !langUnsupportedRef.current &&
+        !talkUnsupportedRef.current &&
+        errCountRef.current < MAX_AUTO_RETRIES
       ) {
         scheduleRestart(RESTART_MS);
       }
@@ -830,7 +753,7 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
       recognitionRef.current = null;
       setListening(false);
       setTalkNote({ key: "retry" });
-      if (modeRef.current === "talk" && errCountRef.current < MAX_AUTO_RETRIES) {
+      if (errCountRef.current < MAX_AUTO_RETRIES) {
         scheduleRestart(1000);
       }
     }
@@ -849,12 +772,12 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
     setLiveTranscript("");
     setTalkNote(null); // a finished turn clears any stale voice note
     stickyNoteRef.current = false;
+    liveFallbackRef.current = null; // the sticky fallback period ends with the turn
     if (!q) {
       // Silence with no speech: just keep listening.
-      if (modeRef.current === "talk" && !speakingRef.current) startListening();
+      if (!speakingRef.current) startListening();
       return;
     }
-    if (modeRef.current !== "talk") return;
     finalizingRef.current = true;
     // Stop recognition before Genie speaks — it must not hear its own voice.
     const rec = recognitionRef.current;
@@ -871,7 +794,7 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
     }
     setListening(false);
     pushTalkMsg("user", q, detectLang(q, langRef.current));
-    answer(q, true, true);
+    answer(q, true);
   }
 
   /** Mint a Live token from the server route. The engine maps the
@@ -896,7 +819,7 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
   /** Live session failed (or the key isn't set up): say so plainly in
    * the current language and fall back to the browser voice — never a
    * silent downgrade. If the browser can't listen either, Talk says
-   * that instead and offers Type mode. */
+   * that instead. There is no typing fallback any more. */
   function handleLiveFailure(kind: LiveFailureKind) {
     liveSessionRef.current = null;
     if (kind === "mic-denied") {
@@ -909,6 +832,7 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
     }
     if (kind === "unsupported") {
       talkEngineRef.current = null;
+      talkUnsupportedRef.current = true;
       setTalkUnsupported(true);
       setTalkNote({ key: "unsupported" });
       return;
@@ -924,12 +848,16 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
     // The fallback notice must survive startListening() below (which
     // clears transient notes) — like the no-voice note, it is sticky
     // until the next finished turn. Without this the user never sees
-    // why Talk is on the browser voice.
+    // why Talk is on the browser voice. Remember which one it is, so
+    // a transient note (e.g. language-not-supported) can cover it for
+    // a while and it still comes back when that detour ends.
     stickyNoteRef.current = true;
+    liveFallbackRef.current = noteKey;
     setTalkNote({ key: noteKey });
     if (getRecognitionCtor()) {
       startListening();
     } else {
+      talkUnsupportedRef.current = true;
       setTalkUnsupported(true);
       setTalkNote({ key: "unsupported" });
     }
@@ -941,7 +869,7 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
     talkEngineRef.current = "live";
     setVoicePath("live");
     const lang = langRef.current;
-    const snapshot = buildLiveSnapshot(ctxRef.current, lang);
+    const snapshot = buildLiveSnapshot(ctxRef.current, lang, newsRef.current.data, newsRef.current.state);
     lastSnapshotRef.current = snapshot;
     const session = new GenieLiveSession({
       fetchToken: fetchLiveToken,
@@ -949,8 +877,59 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
       systemInstruction: buildLiveSystemInstruction(snapshot, lang),
       tools: liveTools(),
       onToolCall: async (name, args) => {
-        if (name !== "getMarketSnapshot") return { error: "unknown_tool" };
-        return executeMarketSnapshot(ctxRef.current, args);
+        const currentCtx = ctxRef.current;
+        try {
+          switch (name) {
+            case "getMarketSnapshot":
+              return executeMarketSnapshot(currentCtx, args);
+            case "getFundamentals": {
+              const ticker = typeof args.ticker === "string" ? args.ticker : "";
+              const stock = findStock(ticker, currentCtx.stocks);
+              if (!stock) return { found: false, ticker, reason: "not_in_universe" };
+              const fund = await fetchFundamentalsCached(stock.yahoo, stock.name);
+              return {
+                found: true,
+                ...stockTechnicals(stock, currentCtx.dataAsOf),
+                fundamentals: formatFundamentals(fund),
+                fundamentalsLoaded: fund !== null,
+              };
+            }
+            case "getComparison": {
+              const a =
+                typeof args.tickerA === "string" ? findStock(args.tickerA, currentCtx.stocks) : null;
+              const b =
+                typeof args.tickerB === "string" ? findStock(args.tickerB, currentCtx.stocks) : null;
+              if (!a || !b) {
+                return {
+                  found: false,
+                  missing: [!a ? args.tickerA : null, !b ? args.tickerB : null].filter(Boolean),
+                };
+              }
+              const [fundA, fundB] = await Promise.all([
+                fetchFundamentalsCached(a.yahoo, a.name),
+                fetchFundamentalsCached(b.yahoo, b.name),
+              ]);
+              return buildComparisonData(currentCtx, a, b, fundA, fundB);
+            }
+            case "screenStocks":
+              return executeScreenStocks(currentCtx, args, listCachedFundamentals());
+            case "getSector": {
+              const sector = typeof args.sector === "string" ? args.sector : "";
+              return executeSector(currentCtx, sector);
+            }
+            case "getPaperPortfolio":
+              return executePaperPortfolio(currentCtx);
+            case "getNews": {
+              const newsData = await fetchMarketNewsCached();
+              if (!newsData) return { state: "unavailable", items: [] };
+              return { state: "ready", items: newsData.items };
+            }
+            default:
+              return { error: "unknown_tool" };
+          }
+        } catch {
+          return { error: "tool failed" };
+        }
       },
       callbacks: {
         onState: (s: LiveVoiceState) => {
@@ -982,13 +961,11 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
           flushLiveTurn();
         },
         onFailure: (kind) => {
-          if (modeRef.current !== "talk") return;
           handleLiveFailure(kind);
         },
         onIdleEnd: () => {
-          // ~60 s of silence: the session ended itself. Return to Type
-          // mode — an open mic bills input, so staying in Talk is not
-          // an option.
+          // ~60 s of silence: the session ended itself. Hang up — an
+          // open mic bills input, so staying in Talk is not an option.
           endTalk();
         },
       },
@@ -999,17 +976,15 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
 
   /** Language toggle. A toggle abandons the old-language Talk turn:
    * every trace of it is dropped, because Talk turns are transcripts
-   * — they cannot be re-derived the way Type replies are (via the
-   * stored question `q`), so they go away instead of showing
-   * stale-language text in the new language's UI. In Live Talk the
-   * session is ended and restarted fresh in the new language (the
-   * model keeps no old-language turns in context). In browser Talk,
-   * recognition restarts in the new language. In Type mode, nothing
-   * extra — replies re-derive. */
+   * — they cannot be re-derived the way text replies could, so they
+   * go away instead of showing stale-language text in the new
+   * language's UI. In Live Talk the session is ended and restarted
+   * fresh in the new language (the model keeps no old-language turns
+   * in context). In browser Talk, recognition restarts in the new
+   * language. */
   function switchLanguage(code: Lang) {
     langRef.current = code; // restarts below read the new language
     setLang(code);
-    if (modeRef.current !== "talk") return;
     // Drop the old-language Talk turn: the live transcript line, the
     // accumulated turn text, the in-memory Talk history, and anything
     // in flight (a reply on its timer, a turn in its silence window,
@@ -1022,6 +997,11 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
     interimRef.current = "";
     heardRef.current = false;
     setTalkMessages([]);
+    // Fresh greeting in the new language — the panel is never left
+    // empty after a toggle (the old-language turns are gone, not
+    // re-derived). translate() takes the language explicitly: the
+    // closure's t() still reads the old language at this point.
+    pushTalkMsg("genie", translate(code, "genieGreeting"), code);
     if (timerRef.current) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
@@ -1077,17 +1057,22 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
       }
       setListening(false);
       setTimeout(() => {
-        if (modeRef.current === "talk" && talkEngineRef.current === "browser") startListening();
+        if (talkEngineRef.current === "browser") startListening();
       }, 300);
     }
   }
 
+  /** Enter Talk: fresh session, greeting shown, Live first (Gemini,
+   * free tier) with the browser voice as fallback. Today's news is
+   * fetched first (bounded at 5s, usually a cache hit) so the Live
+   * session is seeded with the headlines. */
   function enterTalk() {
-    if (mode === "talk") return;
-    stopHearing();
+    if (liveSessionRef.current) return; // already in a Live session
+    cancelSpeech();
     setTalkNote(null);
     stickyNoteRef.current = false;
-    setModeBoth("talk");
+    liveFallbackRef.current = null;
+    talkUnsupportedRef.current = false;
     setTalkUnsupported(false);
     micDeniedRef.current = false;
     setMicDenied(false);
@@ -1100,6 +1085,7 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
     // Every Talk session starts fresh: no trace of any earlier Talk
     // session is ever shown (the list is wiped on session end too).
     setTalkMessages([]);
+    pushTalkMsg("genie", t("genieGreeting"), langRef.current);
     // Lightweight configured check (GET mints no token): the free-tier
     // note shows whenever Live is configured, even before the mic is
     // granted — a mic-denied browser must still see the Live path.
@@ -1107,43 +1093,68 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
     fetch("/api/genie-live-token", { method: "GET" })
       .then((r) => r.json())
       .then((d) => {
-        if (modeRef.current === "talk")
-          setLiveConfigured((d as { configured?: unknown }).configured === true);
+        setLiveConfigured((d as { configured?: unknown }).configured === true);
       })
       .catch(() => undefined);
-    // Live first (Gemini, free tier). If the key isn't set up, the
-    // free tier is busy, or the session fails, Talk falls back to the
-    // browser voice and says so plainly — never a silent downgrade.
-    startLiveTalk();
+    // News for the snapshot: the dashboard fetches the same feed
+    // through the same module-level cache, so this is usually a hit.
+    let newsTimedOut = false;
+    void Promise.race([
+      fetchMarketNewsCached(),
+      new Promise<null>((res) => setTimeout(() => { newsTimedOut = true; res(null); }, 5000)),
+    ]).then((newsData) => {
+      newsRef.current = {
+        data: newsData,
+        state: newsData ? "ready" : newsTimedOut ? "loading" : "unavailable",
+      };
+      // Live first (Gemini, free tier). If the key isn't set up, the
+      // free tier is busy, or the session fails, Talk falls back to the
+      // browser voice and says so plainly — never a silent downgrade.
+      if (!liveSessionRef.current) startLiveTalk();
+    });
   }
 
   /** The phone cannot listen in this language — switch to English Talk. */
   function talkInEnglish() {
     langUnsupportedRef.current = false;
     setLangUnsupported(false);
-    setTalkNote(null);
+    // The language note goes away — but a standing fallback notice
+    // (Live failed, Talk is on the browser voice) comes back: it is
+    // the session's standing explanation, sticky until the next
+    // finished turn, and the language detour must not wipe it (before
+    // this, the note was cleared here while sticky stayed set, so a
+    // later mic-denied error showed no note at all).
+    if (liveFallbackRef.current) {
+      stickyNoteRef.current = true;
+      setTalkNote({ key: liveFallbackRef.current });
+    } else {
+      stickyNoteRef.current = false;
+      setTalkNote(null);
+    }
     errCountRef.current = 0;
     switchLanguage("en");
   }
 
+  /** End the call: hang up and close the panel. The session's
+   * in-memory turns are wiped by stopAll — nothing survives. */
   function endTalk() {
     stopAll();
-    setModeBoth("type");
+    setOpen(false);
+    onOpenChange?.(false);
   }
 
   function openPanel() {
     setOpen(true);
     // The compare tray hides while the Genie panel is open, so the
-    // two fixed layers can never sit on top of each other.
+    // two fixed layers can never sit dimmed under another layer or
+    // cover the Genie panel.
     onOpenChange?.(true);
     setMinimized(false);
-    if (!messages.length) pushMsg("genie", t("genieGreeting"), langRef.current, true);
-    setTimeout(() => inputRef.current?.focus(), 100);
+    enterTalk();
   }
 
   function closePanel() {
     stopAll();
-    setModeBoth("type");
     setOpen(false);
     onOpenChange?.(false);
   }
@@ -1198,14 +1209,64 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
           <div className="genie-header">
             <span className="genie-header-title">
               <GenieLamp /> {t("genieTitle")}
-              {mode === "talk" && <span className="badge bg-danger ms-2">{t("genieTalk")}</span>}
             </span>
             <span className="d-flex align-items-center gap-1">
               <button
                 type="button"
                 className="btn btn-sm btn-outline-secondary"
+                data-testid="genie-clear"
+                onClick={() => {
+                  // Clear chat: remove the conversation — and stop any
+                  // reply or turn still in flight, or it lands after
+                  // the clear and the conversation visibly comes back.
+                  // (The pending reply timer, a Talk turn in its 1.8s
+                  // silence window, and un-flushed Live transcript
+                  // text are all cancelled here.) A fresh greeting is
+                  // shown so the panel is never empty. This does NOT
+                  // end the session: Talk keeps listening. End does
+                  // that, and also wipes the session's Talk turns.
+                  // (In browser Talk, a reply cancelled by Clear would
+                  // otherwise leave Talk silent — recognition was
+                  // aborted when the turn finalized and only the
+                  // reply's end would have restarted it — so Clear
+                  // restarts listening itself. In Live Talk the session
+                  // keeps running and its own state machine owns
+                  // listening. Clearing mid-turn needs no restart:
+                  // recognition is still live and startListening is a
+                  // no-op while it is.)
+                  cancelSpeech();
+                  if (timerRef.current) {
+                    clearTimeout(timerRef.current);
+                    timerRef.current = null;
+                  }
+                  if (silenceTimerRef.current) {
+                    clearTimeout(silenceTimerRef.current);
+                    silenceTimerRef.current = null;
+                  }
+                  setThinking(false);
+                  finalizingRef.current = false;
+                  finalRef.current = "";
+                  interimRef.current = "";
+                  heardRef.current = false;
+                  setLiveTranscript("");
+                  liveUserTextRef.current = "";
+                  liveModelTextRef.current = "";
+                  setTalkMessages([]);
+                  pushTalkMsg("genie", t("genieGreeting"), langRef.current);
+                  if (talkEngineRef.current === "browser" && !micDeniedRef.current && !langUnsupportedRef.current) {
+                    startListening();
+                  }
+                }}
+                aria-label={t("genieClear")}
+                title={t("genieClear")}
+              >
+                ⟲
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary"
                 onClick={() => setMinimized((m) => !m)}
-                aria-label={t("genieMinimize")}
+                aria-label={minimized ? t("genieExpand") : t("genieMinimize")}
                 data-testid="genie-minimize"
               >
                 {minimized ? "▢" : "—"}
@@ -1224,76 +1285,6 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
 
           {!minimized && (
             <>
-              <div className="genie-mode-row">
-                <div className="btn-group genie-mode-switch" role="group" aria-label={t("genieTitle")}>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${mode === "type" ? "btn-success active" : "btn-outline-secondary"}`}
-                    onClick={() => {
-                      if (mode === "talk") endTalk();
-                    }}
-                    aria-pressed={mode === "type"}
-                    data-testid="genie-mode-type"
-                  >
-                    {t("genieType")}
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${mode === "talk" ? "btn-success active" : "btn-outline-secondary"}`}
-                    onClick={enterTalk}
-                    aria-pressed={mode === "talk"}
-                    data-testid="genie-mode-talk"
-                  >
-                    {t("genieTalk")}
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-secondary"
-                  onClick={() => {
-                    stopHearing();
-                    setHearNote("");
-                    // Cancel anything in flight so it cannot land after
-                    // the clear: a reply still on its 450ms timer, a Talk
-                    // turn waiting out its silence window, and un-flushed
-                    // Live transcript text (flushed on endTalk otherwise).
-                    // Clearing only the list left those to re-appear.
-                    if (timerRef.current) {
-                      clearTimeout(timerRef.current);
-                      timerRef.current = null;
-                    }
-                    if (silenceTimerRef.current) {
-                      clearTimeout(silenceTimerRef.current);
-                      silenceTimerRef.current = null;
-                    }
-                    setThinking(false);
-                    finalizingRef.current = false;
-                    finalRef.current = "";
-                    interimRef.current = "";
-                    heardRef.current = false;
-                    setLiveTranscript("");
-                    liveUserTextRef.current = "";
-                    liveModelTextRef.current = "";
-                    try {
-                      localStorage.removeItem(STORAGE_KEY);
-                    } catch {
-                      /* ignore */
-                    }
-                    setMessages([]);
-                    setTalkMessages([]);
-                    // The greeting goes to the list that is visible: in
-                    // Talk mode the panel shows the in-memory Talk list,
-                    // so a greeting pushed only to the persisted list
-                    // would leave the Talk view empty after a clear.
-                    if (modeRef.current === "talk") pushTalkMsg("genie", t("genieGreeting"), langRef.current);
-                    else pushMsg("genie", t("genieGreeting"), langRef.current, true);
-                  }}
-                  data-testid="genie-clear"
-                >
-                  {t("genieClear")}
-                </button>
-              </div>
-
               <div className="genie-lang-row">
                 <span className="small text-secondary">{t("genieLanguage")}</span>
                 <div className="btn-group btn-group-sm" role="group" aria-label={t("genieLanguage")}>
@@ -1301,10 +1292,9 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
                     <button
                       key={l.code}
                       type="button"
+                      data-testid="genie-lang"
                       className={`btn ${lang === l.code ? "btn-success active" : "btn-outline-secondary"}`}
                       onClick={() => switchLanguage(l.code)}
-                      aria-pressed={lang === l.code}
-                      data-testid="genie-lang"
                     >
                       {l.native}
                     </button>
@@ -1312,115 +1302,105 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
                 </div>
               </div>
 
-              {mode === "talk" && (
-                <div className="genie-talk-status" data-testid="genie-talk-status">
-                  <div className="genie-voice-path" data-testid="genie-voice-path">
-                    {voicePath === "live"
-                      ? t("genieVoicePathLive")
-                      : voicePath === "browser"
-                        ? t("genieVoicePathBrowser")
-                        : t("genieVoicePathText")}
+              <div className="genie-talk-status" data-testid="genie-talk-status">
+                <div className="genie-voice-path" data-testid="genie-voice-path">
+                  {voicePath === "live" ? t("genieVoicePathLive") : t("genieVoicePathBrowser")}
+                </div>
+                {liveConfigured && (
+                  <div className="genie-live-note" data-testid="genie-live-free-note">
+                    {t("genieLiveFreeNote")}{" "}
+                    <button
+                      type="button"
+                      className="genie-live-more"
+                      onClick={() => setLiveFreeExpanded((v) => !v)}
+                      aria-expanded={liveFreeExpanded}
+                      data-testid="genie-live-free-more"
+                    >
+                      {t("genieLiveFreeMore")}
+                    </button>
+                    {liveFreeExpanded && (
+                      <div className="genie-live-details" data-testid="genie-live-free-detail">
+                        {t("genieLiveFreeDetails")}
+                      </div>
+                    )}
                   </div>
-                  {liveConfigured && (
-                    <div className="genie-live-note" data-testid="genie-live-free-note">
-                      {t("genieLiveFreeNote")}{" "}
-                      <button
-                        type="button"
-                        className="genie-live-more"
-                        onClick={() => setLiveFreeExpanded((v) => !v)}
-                        aria-expanded={liveFreeExpanded}
-                        data-testid="genie-live-free-more"
-                      >
-                        {t("genieLiveFreeMore")}
-                      </button>
-                      {liveFreeExpanded && (
-                        <div className="genie-live-details">{t("genieLiveFreeDetails")}</div>
-                      )}
-                    </div>
-                  )}
+                )}
+                <button
+                  type="button"
+                  className={`genie-listen-circle ${listening ? "genie-listening-on" : speaking ? "genie-speaking-on" : micDenied ? "genie-mic-denied" : ""}`}
+                  onClick={() => {
+                    if (speaking) return;
+                    if (micDeniedRef.current || langUnsupportedRef.current) {
+                      // Tapping the circle retries the mic: clear the
+                      // denied / unsupported flags and start listening
+                      // again. If the browser still refuses, onerror
+                      // fires and the state comes back with its note.
+                      // In Live mode the retry re-starts the Live
+                      // session; after a Live fallback it restarts
+                      // browser recognition.
+                      micDeniedRef.current = false;
+                      setMicDenied(false);
+                      langUnsupportedRef.current = false;
+                      setLangUnsupported(false);
+                      errCountRef.current = 0;
+                      if (talkEngineRef.current === "live") {
+                        startLiveTalk();
+                      } else {
+                        startListening();
+                      }
+                      return;
+                    }
+                    if (talkUnsupportedRef.current) {
+                      // Deliberate retry after a terminal failure: clear
+                      // the flag first, or the status would go blank
+                      // (startListening clears the note while the flag
+                      // still forces the status to show it). If the
+                      // browser has no voice path either, startListening
+                      // puts the notice straight back — and the onend
+                      // guard refuses to restart once it is set again,
+                      // so this cannot loop.
+                      talkUnsupportedRef.current = false;
+                      setTalkUnsupported(false);
+                      errCountRef.current = 0;
+                      startListening();
+                      return;
+                    }
+                    if (talkEngineRef.current === "live") {
+                      if (!liveSessionRef.current) startLiveTalk();
+                      return;
+                    }
+                    if (!listening) startListening();
+                  }}
+                  aria-label={talkStatus}
+                  data-testid="genie-listen-circle"
+                >
+                  🎙️
+                </button>
+                <div className="genie-talk-state">{talkStatus}</div>
+                <div className="genie-transcript" data-testid="genie-transcript">
+                  {liveTranscript ? `“${liveTranscript}”` : " "}
+                </div>
+                {talkNoteText && !talkUnsupported && (
+                  <div className="genie-talk-note" data-testid="genie-talk-note">
+                    {talkNoteText}
+                  </div>
+                )}
+                {langUnsupported && (
                   <button
                     type="button"
-                    className={`genie-listen-circle ${listening ? "genie-listening-on" : speaking ? "genie-speaking-on" : micDenied ? "genie-mic-denied" : ""}`}
-                    onClick={() => {
-                      if (speaking) return;
-                      if (micDeniedRef.current || langUnsupportedRef.current) {
-                        // Tapping the circle retries the mic: clear the
-                        // denied / unsupported flags and start listening
-                        // again. If the browser still refuses, onerror
-                        // fires and the state comes back with its note.
-                        // In Live mode the retry re-starts the Live
-                        // session; after a Live fallback it restarts
-                        // browser recognition.
-                        micDeniedRef.current = false;
-                        setMicDenied(false);
-                        langUnsupportedRef.current = false;
-                        setLangUnsupported(false);
-                        errCountRef.current = 0;
-                        if (talkEngineRef.current === "live") {
-                          startLiveTalk();
-                        } else {
-                          startListening();
-                        }
-                        return;
-                      }
-                      if (talkEngineRef.current === "live") {
-                        if (!liveSessionRef.current) startLiveTalk();
-                        return;
-                      }
-                      if (!listening) startListening();
-                    }}
-                    aria-label={talkStatus}
-                    data-testid="genie-listen-circle"
+                    className="btn btn-sm btn-outline-primary"
+                    onClick={talkInEnglish}
+                    data-testid="genie-talk-english"
                   >
-                    🎙️
+                    {t("genieTalkInEnglish")}
                   </button>
-                  <div className="genie-talk-state">{talkStatus}</div>
-                  <div className="genie-transcript" data-testid="genie-transcript">
-                    {liveTranscript ? `“${liveTranscript}”` : " "}
-                  </div>
-                  {talkNoteText && !talkUnsupported && (
-                    <div className="genie-talk-note" data-testid="genie-talk-note">
-                      {talkNoteText}
-                    </div>
-                  )}
-                  {langUnsupported && (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-outline-primary"
-                      onClick={talkInEnglish}
-                      data-testid="genie-talk-english"
-                    >
-                      {t("genieTalkInEnglish")}
-                    </button>
-                  )}
-                  {talkUnsupported && (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-outline-primary"
-                      onClick={() => endTalk()}
-                      data-testid="genie-use-type"
-                    >
-                      {t("genieSwitchToType")}
-                    </button>
-                  )}
-                </div>
-              )}
+                )}
+              </div>
 
               <div className="genie-messages" data-testid="genie-messages">
-                {(mode === "talk" ? talkMessages : messages).map((m) => (
+                {talkMessages.map((m) => (
                   <div key={m.id} className={`genie-msg ${m.role === "user" ? "genie-msg-user" : "genie-msg-genie"}`}>
                     <div className="genie-msg-text">{m.text}</div>
-                    {m.role === "genie" && mode === "type" && (
-                      <button
-                        type="button"
-                        className="genie-hear"
-                        onClick={() => hearReply(m)}
-                        data-testid="genie-hear"
-                        aria-label={hearingId === m.id ? t("genieStopHearing") : t("genieHearReply")}
-                      >
-                        {hearingId === m.id ? `■ ${t("genieStopHearing")}` : `🔊 ${t("genieHearReply")}`}
-                      </button>
-                    )}
                   </div>
                 ))}
                 {thinking && (
@@ -1438,62 +1418,14 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
                 <div ref={messagesEndRef} />
               </div>
 
-              {mode === "type" && (
-                <>
-                  {hearNote && (
-                    <div className="genie-talk-note px-2" data-testid="genie-hear-note">
-                      {hearNote}
-                    </div>
-                  )}
-                  <div className="genie-chips">
-                    {SUGGESTIONS.map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        className="btn btn-sm btn-outline-success genie-chip"
-                        onClick={() => send(s.q[lang])}
-                        disabled={thinking}
-                        data-testid="genie-chip"
-                      >
-                        {s.label[lang]}
-                      </button>
-                    ))}
-                  </div>
-
-                  <form
-                    className="genie-input-row d-flex gap-1"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      send(input);
-                    }}
-                  >
-                    <input
-                      ref={inputRef}
-                      type="text"
-                      className="form-control form-control-sm"
-                      value={input}
-                      onChange={(e) => setInput(e.target.value)}
-                      placeholder={t("geniePlaceholder")}
-                      aria-label={t("geniePlaceholder")}
-                      data-testid="genie-input"
-                    />
-                    <button type="submit" className="btn btn-sm btn-success" disabled={!input.trim() || thinking} data-testid="genie-send">
-                      ➤
-                    </button>
-                  </form>
-                </>
-              )}
-
-              {mode === "talk" && (
-                <button
-                  type="button"
-                  className="btn btn-danger w-100 genie-end"
-                  onClick={endTalk}
-                  data-testid="genie-end"
-                >
-                  ■ {t("genieEndCall")}
-                </button>
-              )}
+              <button
+                type="button"
+                className="btn btn-danger w-100 genie-end"
+                onClick={endTalk}
+                data-testid="genie-end"
+              >
+                ■ {t("genieEndCall")}
+              </button>
             </>
           )}
         </section>

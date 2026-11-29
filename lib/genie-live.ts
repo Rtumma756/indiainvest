@@ -582,8 +582,22 @@ export class GenieLiveSession {
     try {
       const blob = new Blob([CAPTURE_WORKLET], { type: "application/javascript" });
       const url = URL.createObjectURL(blob);
-      await ctx.audioWorklet.addModule(url);
-      URL.revokeObjectURL(url);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        // AudioWorklet.addModule can hang forever in headless Chromium
+        // (and on some devices): race it against a 5s timeout so a hung
+        // load falls through to the ScriptProcessor path below instead
+        // of stalling the Live session before it ever connects.
+        await Promise.race([
+          ctx.audioWorklet.addModule(url),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error("AudioWorklet addModule timed out")), 5000);
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+        URL.revokeObjectURL(url);
+      }
       const worklet = new AudioWorkletNode(ctx, "genie-capture");
       worklet.port.onmessage = (e: MessageEvent) => {
         if (this.ended || !this.session) return;
@@ -787,8 +801,87 @@ export const MARKET_SNAPSHOT_TOOL: FunctionDeclaration = {
 };
 
 export function liveTools(): Tool[] {
-  return [{ functionDeclarations: [MARKET_SNAPSHOT_TOOL] }];
+  return [{ functionDeclarations: [MARKET_SNAPSHOT_TOOL, FUNDAMENTALS_TOOL, COMPARISON_TOOL, SCREEN_TOOL, SECTOR_TOOL, PAPER_TOOL, NEWS_TOOL] }];
 }
+
+/** Fundamentals for one stock, from the app's Screener.in data. */
+export const FUNDAMENTALS_TOOL: FunctionDeclaration = {
+  name: "getFundamentals",
+  description:
+    "Get the fundamentals for one Indian stock from the app's own data (Screener.in: P/E, P/B, ROE, ROCE, dividend yield, market cap, sales/profit growth, margins, debt, free cash flow, promoter holding) plus its technicals (price, score, trend, zone, RSI, price vs moving averages). Call this when the user asks about a stock's fundamentals or its financials. If the fundamentals are not loaded, the result says so — never invent them. The result carries the source (Screener.in) and the as-of date — cite both when you answer.",
+  parametersJsonSchema: {
+    type: "object",
+    properties: {
+      ticker: { type: "string", description: "NSE symbol, e.g. RELIANCE, TCS." },
+    },
+    required: ["ticker"],
+  },
+};
+
+/** Two stocks side by side on the same fields. */
+export const COMPARISON_TOOL: FunctionDeclaration = {
+  name: "getComparison",
+  description:
+    "Compare two Indian stocks side by side on the same fields: technicals (price, score, trend, zone, RSI, price vs moving averages) and fundamentals (P/E, P/B, ROE, ROCE, growth, margins, debt, cash flow, promoter holding) when loaded. Call this when the user asks to compare two stocks. Each side carries its source and as-of date — cite both stocks' numbers with their sources.",
+  parametersJsonSchema: {
+    type: "object",
+    properties: {
+      tickerA: { type: "string", description: "First NSE symbol, e.g. RELIANCE." },
+      tickerB: { type: "string", description: "Second NSE symbol, e.g. TCS." },
+    },
+    required: ["tickerA", "tickerB"],
+  },
+};
+
+/** A screen run over the app's real computed data. */
+export const SCREEN_TOOL: FunctionDeclaration = {
+  name: "screenStocks",
+  description:
+    "Run a screen over the app's real data and return the matching stocks. Technical filters (RSI, score, trend, zone, sector) cover all 200 stocks. P/E and ROE filters cover ONLY the stocks whose fundamentals the app has actually loaded — the result states how many that is, so say it honestly. Never present a screen result for a stock outside the returned matches. The result states its sources and coverage — cite them.",
+  parametersJsonSchema: {
+    type: "object",
+    properties: {
+      maxPe: { type: "number", description: "Maximum P/E, e.g. 20." },
+      minRoe: { type: "number", description: "Minimum ROE %, e.g. 15." },
+      maxRsi: { type: "number", description: "Maximum RSI, e.g. 30." },
+      minScore: { type: "number", description: "Minimum composite score, e.g. 70." },
+      trend: { type: "string", enum: ["up", "flat", "down"] },
+      zone: { type: "string", enum: ["demand", "supply", "mid"] },
+      sector: { type: "string", description: "Sector name to limit the screen to." },
+      maxResults: { type: "number", description: "How many matches to return (default 10, max 20)." },
+    },
+  },
+};
+
+/** One sector's detail. */
+export const SECTOR_TOOL: FunctionDeclaration = {
+  name: "getSector",
+  description:
+    "Get one sector's detail from the app's live data: day change, how many stocks are up/down, average score, and its best and weakest stocks. Call this when the user asks about a sector or why it moved. The result carries its source and as-of date — cite them.",
+  parametersJsonSchema: {
+    type: "object",
+    properties: {
+      sector: { type: "string", description: "Sector name, e.g. Defence, Banking, IT." },
+    },
+    required: ["sector"],
+  },
+};
+
+/** The paper-trading account in detail. */
+export const PAPER_TOOL: FunctionDeclaration = {
+  name: "getPaperPortfolio",
+  description:
+    "Get the paper-trading account in detail: cash, open positions with live prices and profit/loss, armed GTT triggers, and recent paper trades. Call this when the user asks how their paper portfolio is doing. Paper only — virtual money, no live orders. The result carries its source — cite it.",
+  parametersJsonSchema: { type: "object", properties: {} },
+};
+
+/** Today's key market news headlines. */
+export const NEWS_TOOL: FunctionDeclaration = {
+  name: "getNews",
+  description:
+    "Get today's key market news headlines (quoted as published, with source and time). Call this when the user asks what news is driving the market, a stock or a sector. Quote headlines verbatim — do not translate them. Each headline carries its outlet and IST time — cite both.",
+  parametersJsonSchema: { type: "object", properties: {} },
+};
 
 export function liveLangName(lang: Lang): string {
   return LANG_NAME[lang];
