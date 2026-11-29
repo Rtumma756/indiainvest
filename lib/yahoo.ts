@@ -16,6 +16,9 @@ export interface ChartData {
   bars: { date: string; open: number; high: number; low: number; close: number; volume: number }[];
   meta: {
     price: number;
+    /** Yahoo chartPreviousClose = the close BEFORE the requested range
+     * (~6 months back for a 6mo fetch). It is NOT the previous trading
+     * day's close — never use it as the day-change base. */
     prevClose: number;
     currency: string;
     volume: number;
@@ -75,6 +78,29 @@ export async function fetchChart(symbol: string, range: "6mo" | "2y" | "5d" = "6
         });
       }
       const numOrNull = (k: string): number | null => (typeof meta[k] === "number" ? (meta[k] as number) : null);
+      // Corporate-action adjustment: Yahoo returns split/bonus-ADJUSTED
+      // bars but an UNADJUSTED regularMarketPrice. E.g. TECHM's 1:1 bonus
+      // (ex Nov 30, 2026): the bars were already halved (last close
+      // 906.95) while regularMarketPrice stayed 1813.90 — mixing the two
+      // bases produced a +149% "day change". Rescale the bars onto the
+      // live-price basis so price, previous close, SMAs, zones and the
+      // 52-week bounds share one basis. Uniform scaling preserves every
+      // percentage-based calculation (returns, RSI, ATR/price, zones).
+      // Only rescale on a clear gap (>2%), so ordinary intraday lag
+      // between the live price and the last bar never triggers it.
+      const lastClose = bars[bars.length - 1]?.close ?? 0;
+      const livePrice = typeof meta.regularMarketPrice === "number" ? (meta.regularMarketPrice as number) : 0;
+      if (lastClose > 0 && livePrice > 0) {
+        const factor = livePrice / lastClose;
+        if (Math.abs(factor - 1) > 0.02) {
+          for (const b of bars) {
+            b.open *= factor;
+            b.high *= factor;
+            b.low *= factor;
+            b.close *= factor;
+          }
+        }
+      }
       const data: ChartData = {
         symbol,
         bars,

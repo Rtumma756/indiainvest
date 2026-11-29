@@ -278,7 +278,11 @@ function App() {
         if (bars.length < 30) continue;
         const meta = j.meta ?? {};
         const price = meta.price ?? bars[bars.length - 1].close;
-        const prevClose = meta.prevClose ?? bars[bars.length - 2]?.close ?? price;
+        // Day change is strictly last close vs the previous trading day's close.
+        // meta.prevClose (Yahoo chartPreviousClose) is the close BEFORE the
+        // requested range — ~6 months back for a 6mo fetch — so it must never
+        // be used as the day-change base (it once produced +149% "day" moves).
+        const prevClose = bars[bars.length - 2]?.close ?? price;
         const extras: QuoteExtras = {
           trailingPE: null, dividendYield: null, marketCap: null,
           fiftyTwoWeekHigh: meta.fiftyTwoWeekHigh ?? null,
@@ -384,7 +388,11 @@ function App() {
       if (bars.length < 30) throw new Error("not found");
       const meta = j.meta ?? {};
       const price = meta.price ?? bars[bars.length - 1].close;
-      const prevClose = meta.prevClose ?? bars[bars.length - 2]?.close ?? price;
+      // Day change is strictly last close vs the previous trading day's close.
+      // meta.prevClose (Yahoo chartPreviousClose) is the close BEFORE the
+      // requested range — ~6 months back for a 6mo fetch — so it must never
+      // be used as the day-change base (it once produced +149% "day" moves).
+      const prevClose = bars[bars.length - 2]?.close ?? price;
       const uni = findUniverse(raw.replace(".NS", "").replace(".BO", ""));
       const extras: QuoteExtras = {
         trailingPE: null, dividendYield: null, marketCap: null,
@@ -422,7 +430,11 @@ function App() {
       if (bars.length < 30) return null;
       const meta = j.meta ?? {};
       const price = meta.price ?? bars[bars.length - 1].close;
-      const prevClose = meta.prevClose ?? bars[bars.length - 2]?.close ?? price;
+      // Day change is strictly last close vs the previous trading day's close.
+      // meta.prevClose (Yahoo chartPreviousClose) is the close BEFORE the
+      // requested range — ~6 months back for a 6mo fetch — so it must never
+      // be used as the day-change base (it once produced +149% "day" moves).
+      const prevClose = bars[bars.length - 2]?.close ?? price;
       const uni = findUniverse(sym);
       const extras: QuoteExtras = {
         trailingPE: null, dividendYield: null, marketCap: null,
@@ -1173,10 +1185,14 @@ function SectorsView(props: {
                   <strong>{t("sectorLeaders")}:</strong>{" "}
                   {s.leaders.map((st) => `${st.symbol} ${pct(st.changePct)}`).join(" · ")}
                 </div>
-                <div className="small">
-                  <strong>{t("sectorLaggards")}:</strong>{" "}
-                  {s.laggards.map((st) => `${st.symbol} ${pct(st.changePct)}`).join(" · ")}
-                </div>
+                {s.laggards.length > 0 ? (
+                  <div className="small">
+                    <strong>{t("sectorLaggards")}:</strong>{" "}
+                    {s.laggards.map((st) => `${st.symbol} ${pct(st.changePct)}`).join(" · ")}
+                  </div>
+                ) : (
+                  <div className="small text-secondary">{t("sectorOnlyStock")}</div>
+                )}
               </div>
               <div className="card-footer">
                 <button className="btn btn-sm btn-outline-success" onClick={() => props.onCompareSector(s.sector)}>

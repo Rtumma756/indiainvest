@@ -82,7 +82,9 @@ export function sectorStats(stocks: Stock[]): SectorStats[] {
       avgSdSetup: Math.round(avg(list.map((s) => s.sdSetup))),
       top: sortedByScore.slice(0, 3),
       leaders: sortedByChange.slice(0, 2),
-      laggards: sortedByChange.slice(-2).reverse(),
+      // A single-stock sector has no laggard — listing the same stock as
+      // both leader and laggard is wrong. The UI shows "only stock" instead.
+      laggards: list.length > 1 ? sortedByChange.slice(-2).reverse() : [],
     });
   }
   return out.sort((a, b) => b.avgChange - a.avgChange);

@@ -72,7 +72,8 @@ export function buildAnalystTake(
   const watch: WatchItem[] = [];
   const vixIx = indices.find((i) => i.symbol === "^INDIAVIX");
   if (vixIx && vixIx.price) {
-    const v = Math.round(vixIx.price * 10) / 10;
+    // Whole-number rounding, same as the index card (inr0) — "17", not "16.5".
+    const v = Math.round(vixIx.price);
     watch.push({ kind: "vix", vix: v, level: v < 14 ? "calm" : v < 20 ? "elevated" : "high" });
   }
   const oversold = stocks.filter((s) => s.rsi < 30).sort((a, b) => a.rsi - b.rsi);
