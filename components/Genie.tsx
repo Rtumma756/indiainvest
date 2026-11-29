@@ -133,6 +133,24 @@ function GenieLamp() {
 
 type Mode = "type" | "talk";
 
+/** Keys for the Talk state messages. The note is stored as a key, never as
+ * a rendered string — like Genie replies, it is re-derived from the
+ * current language on every render, so switching language mid-Talk
+ * re-translates it instead of leaving the old language behind. */
+type TalkNoteKey = "micDenied" | "langNotSupported" | "retry" | "unsupported" | "noVoice";
+const TALK_NOTE_KEYS: Record<TalkNoteKey, string> = {
+  micDenied: "genieMicDenied",
+  langNotSupported: "genieLangNotSupported",
+  retry: "genieTalkRetry",
+  unsupported: "genieTalkUnsupported",
+  noVoice: "genieNoVoice",
+};
+
+/** Native name of a language, for the "{lang}" slot in the no-voice note. */
+function nativeLangName(code: Lang): string {
+  return code === "te" ? "తెలుగు" : code === "gu" ? "ગુજરાતી" : "English";
+}
+
 export default function Genie({ ctx }: { ctx: GenieContext }) {
   const { lang, setLang, t } = useLang();
   const [open, setOpen] = useState(false);
@@ -145,7 +163,10 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
   const [speaking, setSpeaking] = useState(false);
   const [liveTranscript, setLiveTranscript] = useState("");
   const [talkUnsupported, setTalkUnsupported] = useState(false);
-  const [talkNote, setTalkNote] = useState("");
+  // `lang` records which language a no-voice note is about (the reply
+  // language), so the "{lang}" slot still names the right language after
+  // a switch. All other keys need no extra data.
+  const [talkNote, setTalkNote] = useState<{ key: TalkNoteKey; lang?: Lang } | null>(null);
   const [micDenied, setMicDenied] = useState(false);
   const [langUnsupported, setLangUnsupported] = useState(false);
   const [hearingId, setHearingId] = useState<number | null>(null);
@@ -291,7 +312,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     setHearingId(null);
     setHearNote("");
     setLiveTranscript("");
-    setTalkNote("");
+    setTalkNote(null);
     stickyNoteRef.current = false;
     finalRef.current = "";
     interimRef.current = "";
@@ -372,9 +393,8 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     void getVoicesReady().then((voices) => {
       if (token !== speakTokenRef.current) return; // stopped while waiting
       if (!hasVoiceFor(voices, replyLang)) {
-        const langName = replyLang === "te" ? "తెలుగు" : replyLang === "gu" ? "ગુજરાતી" : "English";
         stickyNoteRef.current = true;
-        setTalkNote(t("genieNoVoice").replace("{lang}", langName));
+        setTalkNote({ key: "noVoice", lang: replyLang });
         onNoVoice?.();
         onDone?.();
         return;
@@ -496,7 +516,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
       const { text: reply, lang: outLang } = answerQuestion(text, currentCtx, langRef.current);
       setThinking(false);
       finalizingRef.current = false;
-      setTalkNote(""); // any stale voice note is done once the reply lands
+      setTalkNote(null); // any stale voice note is done once the reply lands
       pushMsg("genie", reply, outLang, false, text);
       if (speakReply) {
         speak(reply, outLang, () => {
@@ -526,7 +546,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     const Ctor = getRecognitionCtor();
     if (!Ctor) {
       setTalkUnsupported(true);
-      setTalkNote(t("genieTalkUnsupported"));
+      setTalkNote({ key: "unsupported" });
       return;
     }
     const rec: RecognitionLike = new Ctor();
@@ -539,7 +559,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     // A sticky note (no voice for this language) survives the resume;
     // a transient note (e.g. the retry note) clears once listening is
     // live again.
-    if (!stickyNoteRef.current) setTalkNote("");
+    if (!stickyNoteRef.current) setTalkNote(null);
     rec.onresult = (e) => {
       let newFinal = "";
       let newInterim = "";
@@ -572,7 +592,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
       if (e.error === "not-allowed" || e.error === "service-not-allowed") {
         micDeniedRef.current = true;
         setMicDenied(true);
-        setTalkNote(t("genieMicDenied"));
+        setTalkNote({ key: "micDenied" });
         return;
       }
       if (e.error === "language-not-supported") {
@@ -581,12 +601,12 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
         // Talk in English instead of retrying a dead end.
         langUnsupportedRef.current = true;
         setLangUnsupported(true);
-        setTalkNote(t("genieLangNotSupported"));
+        setTalkNote({ key: "langNotSupported" });
         return;
       }
       // no-speech / network / audio-capture: keep Talk alive, retry.
       errCountRef.current += 1;
-      setTalkNote(t("genieTalkRetry"));
+      setTalkNote({ key: "retry" });
       if (modeRef.current === "talk" && errCountRef.current < MAX_AUTO_RETRIES) {
         scheduleRestart(1000);
       }
@@ -611,7 +631,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     } catch {
       recognitionRef.current = null;
       setListening(false);
-      setTalkNote(t("genieTalkRetry"));
+      setTalkNote({ key: "retry" });
       if (modeRef.current === "talk" && errCountRef.current < MAX_AUTO_RETRIES) {
         scheduleRestart(1000);
       }
@@ -629,7 +649,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     interimRef.current = "";
     heardRef.current = false;
     setLiveTranscript("");
-    setTalkNote(""); // a finished turn clears any stale voice note
+    setTalkNote(null); // a finished turn clears any stale voice note
     stickyNoteRef.current = false;
     if (!q) {
       // Silence with no speech: just keep listening.
@@ -660,12 +680,12 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     if (mode === "talk") return;
     stopHearing();
     const Ctor = getRecognitionCtor();
-    setTalkNote("");
+    setTalkNote(null);
     stickyNoteRef.current = false;
     setModeBoth("talk");
     if (!Ctor) {
       setTalkUnsupported(true);
-      setTalkNote(t("genieTalkUnsupported"));
+      setTalkNote({ key: "unsupported" });
       return;
     }
     setTalkUnsupported(false);
@@ -681,7 +701,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
   function talkInEnglish() {
     langUnsupportedRef.current = false;
     setLangUnsupported(false);
-    setTalkNote("");
+    setTalkNote(null);
     errCountRef.current = 0;
     setLang("en");
     // setLang re-renders first; start listening once the language ref
@@ -710,11 +730,20 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
   }
 
   const langNative = LANGS.find((l) => l.code === lang)?.native ?? "English";
+  // The Talk note is derived from the current language on every render:
+  // switching language while a note is showing re-translates it. The
+  // no-voice note names the language it is about (the reply language),
+  // not the UI language.
+  const talkNoteText = !talkNote
+    ? ""
+    : talkNote.key === "noVoice"
+      ? t("genieNoVoice").replace("{lang}", nativeLangName(talkNote.lang ?? lang))
+      : t(TALK_NOTE_KEYS[talkNote.key]);
   // When the mic is denied, or the phone cannot recognise the current
   // language, the status must say so — it used to keep saying
   // "Listening…" while the red banner said otherwise.
   const talkStatus = talkUnsupported
-    ? talkNote
+    ? talkNoteText
     : micDenied
       ? t("genieMicDeniedStatus")
       : langUnsupported
@@ -868,9 +897,9 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
                   <div className="genie-transcript" data-testid="genie-transcript">
                     {liveTranscript ? `“${liveTranscript}”` : " "}
                   </div>
-                  {talkNote && !talkUnsupported && (
+                  {talkNoteText && !talkUnsupported && (
                     <div className="genie-talk-note" data-testid="genie-talk-note">
-                      {talkNote}
+                      {talkNoteText}
                     </div>
                   )}
                   {langUnsupported && (
