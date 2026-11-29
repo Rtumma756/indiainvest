@@ -17,6 +17,20 @@ import { sectorStats } from "./sectors";
 
 export type RegimeKey = "regimeRiskOn" | "regimeRiskOff" | "regimeMixed";
 
+/**
+ * Breadth band — the plain-language reading of breadthPct, by fixed rules:
+ * under 40% of the universe in an uptrend = narrow (few stocks rising);
+ * 40–60% = mixed; over 60% = broad strength (most stocks rising).
+ * The panel headline leads with this reading, not the regime label.
+ */
+export type BreadthBand = "narrow" | "mixed" | "broad";
+
+export function breadthBand(pct: number): BreadthBand {
+  if (pct < 40) return "narrow";
+  if (pct <= 60) return "mixed";
+  return "broad";
+}
+
 export interface WatchItem {
   kind: "vix" | "oversold" | "overbought" | "demandSetups";
   count?: number;
@@ -30,6 +44,7 @@ export interface AnalystTake {
   asOfDate: string; // data date (YYYY-MM-DD) or ""
   regimeKey: RegimeKey;
   breadthPct: number; // % of universe in an uptrend
+  breadthBand: BreadthBand; // plain reading of breadthPct by fixed rules
   avgScore: number;
   leaders: { sector: string; changePct: number }[];
   laggards: { sector: string; changePct: number }[];
@@ -49,7 +64,7 @@ export function buildAnalystTake(
   minRR = 2.5,
 ): AnalystTake {
   const empty: AnalystTake = {
-    hasData: false, asOfDate: dataAsOf, regimeKey: "regimeMixed", breadthPct: 0, avgScore: 0,
+    hasData: false, asOfDate: dataAsOf, regimeKey: "regimeMixed", breadthPct: 0, breadthBand: breadthBand(0), avgScore: 0,
     leaders: [], laggards: [], topSignals: [], watch: [], noSignals: true, minRR,
   };
   if (!stocks.length || stocks.length < 20 || sampleMode) return empty;
@@ -91,6 +106,7 @@ export function buildAnalystTake(
     asOfDate: dataAsOf,
     regimeKey,
     breadthPct,
+    breadthBand: breadthBand(breadthPct),
     avgScore,
     leaders,
     laggards,

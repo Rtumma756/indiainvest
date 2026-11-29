@@ -256,9 +256,9 @@ const INTENTS: Intent[] = [
     },
     answer: (lang, ctx) => {
       const expl = fixed({
-        en: "The Analyst Take is a daily, rule-based summary built from today's data — no AI writes it. It shows the market regime, what share of stocks are in an uptrend, the average score, the best and weakest sectors, the top signals, and things to watch like India VIX, oversold or overbought stocks, and demand-zone setups. It is information and education only.",
-        te: "విశ్లేషకుల అభిప్రాయం అనేది నేటి డేటా నుండి నియమాల ఆధారంగా తయారైన రోజువారీ సారాంశం — దీన్ని ఏ AI రాయదు. మార్కెట్ పరిస్థితి, ఎంత శాతం స్టాక్‌లు పైకి వెళ్తున్న ధోరణిలో ఉన్నాయి, సగటు స్కోరు, ఉత్తమ మరియు బలహీన రంగాలు, అగ్ర సిగ్నల్స్, India VIX, ఓవర్‌సోల్డ్ లేదా ఓవర్‌బాట్ స్టాక్‌లు, డిమాండ్-జోన్ సెటప్‌లు వంటి గమనించదగ్గ విషయాలు కనిపిస్తాయి. ఇది సమాచారం మరియు విద్య కోసం మాత్రమే.",
-        gu: "વિશ્લેષકનો અભિપ્રાય આજના ડેટા પરથી બનેલો રોજનો સારાંશ છે. તે કોઈ AI લખતું નથી. તેમાં બજારની સ્થિતિ, કેટલા શેર ઉપર જઈ રહ્યા છે, સરેરાશ સ્કોર, સારા અને નબળા ક્ષેત્રો, ટોચના સિગ્નલ અને India VIX જેવી ધ્યાન આપવા જેવી વાતો હોય છે. આ માત્ર માહિતી માટે છે.",
+        en: "The Analyst Take is a daily, rule-based summary built from today's data — no AI writes it. It leads with the key news moving the market today, then the indicators — market breadth first (what share of stocks are in an uptrend), the average score, the best and weakest sectors, the top signals, and things to watch like India VIX, oversold or overbought stocks, and demand-zone setups. It is information and education only.",
+        te: "విశ్లేషకుల అభిప్రాయం అనేది నేటి డేటా నుండి నియమాల ఆధారంగా తయారైన రోజువారీ సారాంశం — దీన్ని ఏ AI రాయదు. ఇది మొదట నేడు మార్కెట్‌ను కదిలిస్తున్న ముఖ్య వార్తలను చూపిస్తుంది, తర్వాత సూచికలు — మొదట మార్కెట్ బ్రెడ్త్ (ఎంత శాతం స్టాక్‌లు పైకి వెళ్తున్న ధోరణిలో ఉన్నాయో), సగటు స్కోరు, ఉత్తమ మరియు బలహీన రంగాలు, అగ్ర సిగ్నల్స్, India VIX, ఓవర్‌సోల్డ్ లేదా ఓవర్‌బాట్ స్టాక్‌లు, డిమాండ్-జోన్ సెటప్‌లు వంటి గమనించదగ్గ విషయాలు కనిపిస్తాయి. ఇది సమాచారం మరియు విద్య కోసం మాత్రమే.",
+        gu: "વિશ્લેષકનો અભિપ્રાય આજના ડેટા પરથી બનેલો રોજનો સારાંશ છે. તે કોઈ AI લખતું નથી. તે પહેલા આજે બજારને હલાવતા મુખ્ય સમાચાર બતાવે છે, પછી સૂચકાંકો — પહેલા બજારની બ્રેડ્થ (કેટલા શેર ઉપર જઈ રહ્યા છે), સરેરાશ સ્કોર, સારા અને નબળા ક્ષેત્રો, ટોચના સિગ્નલ અને India VIX જેવી ધ્યાન આપવા જેવી વાતો હોય છે. આ માત્ર માહિતી માટે છે.",
       })(lang);
       return `${todayAnswer(lang, ctx)}\n\n${expl}`;
     },

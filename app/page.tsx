@@ -17,6 +17,8 @@ import { capCategory, displaySector, sectorStats, type CapCategory, type SectorS
 import type { Fundamentals } from "../lib/fundamentals";
 import { fetchFundamentalsCached, warmFundamentals } from "../lib/fundamentals-client";
 import { buildAnalystTake, type AnalystTake } from "../lib/analyst";
+import { fetchMarketNewsCached } from "../lib/market-news-client";
+import type { MarketNewsResult } from "../lib/market-news";
 import Genie from "../components/Genie";
 import { marketStatus, MARKET_HOURS, NSE_HOLIDAYS_2026, NSE_WEEKEND_FESTIVALS_2026 } from "../lib/holidays";
 import { inr, inr0, mcapCr, pct, num } from "../lib/format";
@@ -149,6 +151,17 @@ function capLabelKey(c: CapCategory): string {
 function App() {
   const { lang, setLang, t } = useLang();
   const [view, setView] = useState<View>("dashboard");
+  // Compare remembers where it was opened from, so its Back button
+  // returns there (dashboard, sector, rankings…) instead of always
+  // dropping the user on the dashboard.
+  const [prevView, setPrevView] = useState<View>("dashboard");
+  // Whether the Genie panel is open — the compare tray hides while it
+  // is, so the two fixed layers can never overlap (see tray below).
+  const [genieOpen, setGenieOpen] = useState(false);
+  const goCompare = useCallback(() => {
+    setPrevView((p) => (view === "compare" ? p : view));
+    setView("compare");
+  }, [view]);
   const [dark, setDark] = useState(false);
   const [stocks, setStocks] = useState<Stock[]>([]);
   const [indices, setIndices] = useState<IndexQuote[]>([]);
@@ -166,6 +179,18 @@ function App() {
   const [lookupError, setLookupError] = useState("");
   const [lookupLoading, setLookupLoading] = useState(false);
   const [detail, setDetail] = useState<Stock | null>(null);
+
+  // Escape closes the stock detail popup — the same way its ✕ and a
+  // backdrop tap do. (The buy/sell popups in PaperView have their own
+  // identical handler.)
+  useEffect(() => {
+    if (!detail) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDetail(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [detail]);
   const [compareSyms, setCompareSyms] = useState<string[]>([]);
   // Bumped at the end of every data refresh (loadData) so the Compare
   // view can tell a refresh happened and re-pull fresh data for its
@@ -215,8 +240,8 @@ function App() {
     if (!top.length) return;
     setCompareSyms(top.map((s) => s.symbol));
     pushToast(t("compareAdded"));
-    setView("compare");
-  }, [stocks, pushToast, t]);
+    goCompare();
+  }, [stocks, pushToast, t, goCompare]);
 
   useEffect(() => {
     try {
@@ -545,6 +570,7 @@ function App() {
               dataVersion={dataVersion}
               compareSyms={compareSyms} onAdd={addToCompare} onRemove={removeFromCompare} onClear={clearCompare}
               onEnsureStock={ensureStock} onSelect={setDetail} pushToast={pushToast}
+              onBack={() => setView(prevView)}
             />
           )}
           {view === "sectors" && (
@@ -561,26 +587,32 @@ function App() {
             <p>{t("aboutBody")}</p>
             <p className="mb-0">{t("universeNote")}</p>
           </footer>
+          {compareSyms.length > 0 && !detail && !genieOpen && (
+            <div className="compare-spacer" aria-hidden="true" />
+          )}
         </main>
       </div>
 
       {detail && <StockDetailModal t={t} stock={detail} indices={indices} onClose={() => setDetail(null)} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} />}
 
-      {compareSyms.length > 0 && (
+      {/* The tray hides while a modal or the Genie panel is open — it
+        * must never sit dimmed under another layer or cover the Genie
+        * button. Its contents live in state, so hiding loses nothing. */}
+      {compareSyms.length > 0 && !detail && !genieOpen && (
         <div className="compare-tray no-print" role="region" aria-label={t("compareTray")}>
           <span className="fw-semibold">{t("compareTray")} ({compareSyms.length}/{COMPARE_MAX}):</span>
           {compareSyms.map((sym) => (
             <span key={sym} className="badge bg-secondary d-inline-flex align-items-center gap-1">
               {sym}
-              <button type="button" className="btn-close btn-close-white" style={{ fontSize: "0.6rem" }} aria-label={`${t("compareRemove")} ${sym}`} onClick={() => removeFromCompare(sym)} />
+              <button type="button" className="btn-close btn-close-white" aria-label={`${t("compareRemove")} ${sym}`} onClick={() => removeFromCompare(sym)} />
             </span>
           ))}
-          <button className="btn btn-sm btn-success" onClick={() => setView("compare")} disabled={compareSyms.length < 2}>{t("compareNow")}</button>
+          <button className="btn btn-sm btn-success" onClick={goCompare} disabled={compareSyms.length < 2}>{t("compareNow")}</button>
           <button className="btn btn-sm btn-outline-secondary" onClick={clearCompare}>{t("compareClear")}</button>
         </div>
       )}
 
-      <div className="toast-container position-fixed bottom-0 end-0 p-3 no-print" style={{ zIndex: 1060 }}>
+      <div className="toast-container toast-dock no-print">
         {toasts.map((toast) => (
           <Toast key={toast.id} msg={toast.msg} onClose={() => setToasts((p) => p.filter((x) => x.id !== toast.id))} />
         ))}
@@ -591,6 +623,7 @@ function App() {
           stocks, signals, indices, loading, sampleMode, dataAsOf,
           regimeLabel: regime.label, minRR, compareSyms, paper,
         }}
+        onOpenChange={setGenieOpen}
       />
     </div>
   );
@@ -664,6 +697,41 @@ function DashboardView(props: {
           </div>
         ))}
       </div>
+      <div className="card mb-3">
+        <div className="card-header d-flex justify-content-between align-items-center">
+          <span className="fw-semibold">{t("top20")}</span>
+          <button className="btn btn-sm btn-outline-primary" onClick={props.onViewSignals}>{t("viewAll")}</button>
+        </div>
+        <div className="table-responsive">
+          <table className="table table-hover align-middle mb-0">
+            <thead>
+              <tr>
+                <th>#</th><th>{t("symbol")}</th><th>{t("company")}</th><th>{t("price")}</th><th>{t("score")}</th><th>{t("demandZone")}</th><th>{t("riskReward")}</th><th>{t("compareTray")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {props.signals.slice(0, 10).map((s, i) => (
+                <tr key={s.symbol} onClick={() => { const st = props.stocks.find((x) => x.symbol === s.symbol); if (st) props.onSelect(st); }} style={{ cursor: "pointer" }}>
+                  <td>{i + 1}</td>
+                  <td className="fw-semibold">{s.symbol}</td>
+                  <td>{s.name}</td>
+                  <td>{inr(s.price)}</td>
+                  <td>{s.score}/100</td>
+                  <td>{inr(s.demandLow, 0)}–{inr(s.demandHigh, 0)}</td>
+                  <td>{s.rr}:1</td>
+                  <td><CompareButton t={t} symbol={s.symbol} inCompare={props.compareSyms.includes(s.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} /></td>
+                </tr>
+              ))}
+              {!props.signals.length && (
+                <tr><td colSpan={8} className="text-secondary">{props.loading ? t("loading") : t("noSignals")}</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="card-footer">
+          <button className="btn btn-sm btn-outline-secondary" onClick={props.onViewRankings}>{t("rankedList")}</button>
+        </div>
+      </div>
       <div className="row g-3 mb-3">
         <div className="col-md-6">
           <div className="card h-100">
@@ -715,41 +783,6 @@ function DashboardView(props: {
               <LookupCard t={t} stock={props.lookupResult} onSelect={props.onSelect} compareSyms={props.compareSyms} onAddToCompare={props.onAddToCompare} onRemoveFromCompare={props.onRemoveFromCompare} />
             </div>
           )}
-        </div>
-      </div>
-      <div className="card">
-        <div className="card-header d-flex justify-content-between align-items-center">
-          <span className="fw-semibold">{t("top20")}</span>
-          <button className="btn btn-sm btn-outline-primary" onClick={props.onViewSignals}>{t("viewAll")}</button>
-        </div>
-        <div className="table-responsive">
-          <table className="table table-hover align-middle mb-0">
-            <thead>
-              <tr>
-                <th>#</th><th>{t("symbol")}</th><th>{t("company")}</th><th>{t("price")}</th><th>{t("score")}</th><th>{t("demandZone")}</th><th>{t("riskReward")}</th><th>{t("compareTray")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {props.signals.slice(0, 10).map((s, i) => (
-                <tr key={s.symbol} onClick={() => { const st = props.stocks.find((x) => x.symbol === s.symbol); if (st) props.onSelect(st); }} style={{ cursor: "pointer" }}>
-                  <td>{i + 1}</td>
-                  <td className="fw-semibold">{s.symbol}</td>
-                  <td>{s.name}</td>
-                  <td>{inr(s.price)}</td>
-                  <td>{s.score}/100</td>
-                  <td>{inr(s.demandLow, 0)}–{inr(s.demandHigh, 0)}</td>
-                  <td>{s.rr}:1</td>
-                  <td><CompareButton t={t} symbol={s.symbol} inCompare={props.compareSyms.includes(s.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} /></td>
-                </tr>
-              ))}
-              {!props.signals.length && (
-                <tr><td colSpan={8} className="text-secondary">{props.loading ? t("loading") : t("noSignals")}</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-        <div className="card-footer">
-          <button className="btn btn-sm btn-outline-secondary" onClick={props.onViewRankings}>{t("rankedList")}</button>
         </div>
       </div>
     </div>
@@ -1270,6 +1303,33 @@ function AnalystTakePanel(props: {
     }
   }, [take.asOfDate, locale, now]);
 
+  // Market news — the headline of the snapshot. Fetched once on mount
+  // (client-cached 15 min); independent of the stock data load, so it
+  // shows even while quotes are still loading. A failed feed shows an
+  // honest line, never filler.
+  const [news, setNews] = useState<MarketNewsResult | null>(null);
+  const [newsState, setNewsState] = useState<"loading" | "ready" | "unavailable">("loading");
+  useEffect(() => {
+    let alive = true;
+    fetchMarketNewsCached().then((data) => {
+      if (!alive) return;
+      if (data) { setNews(data); setNewsState("ready"); }
+      else setNewsState("unavailable");
+    });
+    return () => { alive = false; };
+  }, []);
+
+  const newsTime = (pubDate: string) => {
+    if (!pubDate) return "";
+    try {
+      const d = new Date(pubDate);
+      if (Number.isNaN(d.getTime())) return "";
+      return new Intl.DateTimeFormat(locale, { timeZone: "Asia/Kolkata", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(d);
+    } catch {
+      return "";
+    }
+  };
+
   const watchLine = (w: NonNullable<AnalystTake["watch"][number]>) => {
     if (w.kind === "vix") {
       const levelKey = w.level === "calm" ? "atVixCalm" : w.level === "elevated" ? "atVixElevated" : "atVixHigh";
@@ -1287,13 +1347,52 @@ function AnalystTakePanel(props: {
         <span className="small text-secondary">{stamp ? `${t("atAsOf")} ${stamp}` : ""}</span>
       </div>
       <div className="card-body">
+        <div className="mb-2">
+          <p className="mb-1">
+            <strong>{t("atNewsTitle")}</strong>
+          </p>
+          {newsState === "loading" && <p className="small text-secondary mb-0">{t("atNewsLoading")}</p>}
+          {newsState === "unavailable" && <p className="small text-secondary mb-0">{t("atNewsUnavailable")}</p>}
+          {newsState === "ready" && news && (
+            <div className="small">
+              {news.items.map((item) => {
+                const ts = newsTime(item.pubDate);
+                return (
+                  <p className="mb-1" key={item.link || item.title}>
+                    {item.link ? (
+                      <a href={item.link} target="_blank" rel="noopener noreferrer">{item.title}</a>
+                    ) : (
+                      item.title
+                    )}{" "}
+                    <span className="text-secondary">— {item.source}{ts ? ` · ${ts} IST` : ""}</span>
+                  </p>
+                );
+              })}
+              <p className="small text-secondary mb-0">{t("atNewsNote")}</p>
+            </div>
+          )}
+        </div>
+        <hr className="my-2" />
         {props.loading && <p className="small text-secondary mb-0">{t("loading")}…</p>}
         {!props.loading && !take.hasData && <p className="small mb-0">{t("atNoData")}</p>}
         {!props.loading && take.hasData && (
           <div className="small">
             <p className="mb-1">
-              <strong>{t(take.regimeKey)}</strong> — {take.breadthPct}% {t("atBreadth")} · {t("atAvgScore")} {take.avgScore}/100
+              <strong>{t("atBreadthHeadline").replace("{n}", String(take.breadthPct))}</strong> —{" "}
+              {t(take.breadthBand === "narrow" ? "atBreadthNarrow" : take.breadthBand === "broad" ? "atBreadthBroad" : "atBreadthMixed")}
             </p>
+            <p className="mb-1 text-secondary">
+              {t(take.regimeKey)} · {t("atAvgScore")} {take.avgScore}/100
+            </p>
+            {take.topSignals.length > 0 && (
+              <p className="mb-1">
+                <strong>{t("atTopSignals")}:</strong>{" "}
+                {take.topSignals.map((s) => `${s.symbol} ${s.score}/100`).join(" · ")}
+              </p>
+            )}
+            {take.noSignals && (
+              <p className="mb-1">{t("atWatchNoSignals").replace("{rr}", String(take.minRR))}</p>
+            )}
             {take.leaders.length > 0 && (
               <p className="mb-1">
                 <strong>{t("atLeaders")}:</strong>{" "}
@@ -1305,15 +1404,6 @@ function AnalystTakePanel(props: {
                 <strong>{t("atLaggards")}:</strong>{" "}
                 {take.laggards.map((l) => `${l.sector} ${pct(l.changePct)}`).join(" · ")}
               </p>
-            )}
-            {take.topSignals.length > 0 && (
-              <p className="mb-1">
-                <strong>{t("atTopSignals")}:</strong>{" "}
-                {take.topSignals.map((s) => `${s.symbol} ${s.score}/100`).join(" · ")}
-              </p>
-            )}
-            {take.noSignals && (
-              <p className="mb-1">{t("atWatchNoSignals").replace("{rr}", String(take.minRR))}</p>
             )}
             {take.watch.length > 0 && (
               <p className="mb-0">
@@ -1395,6 +1485,8 @@ function CompareView(props: {
   onEnsureStock: (sym: string) => Promise<Stock | null>;
   onSelect: (s: Stock) => void;
   pushToast: (m: string) => void;
+  /** Return to the view Compare was opened from (dashboard, sector…). */
+  onBack: () => void;
 }) {
   const { t } = props;
   const [statsMap, setStatsMap] = useState<Record<string, CompareStats>>({});
@@ -1553,6 +1645,7 @@ function CompareView(props: {
 
   return (
     <div>
+      <button type="button" className="btn btn-sm btn-outline-secondary mb-2" onClick={props.onBack}>{t("compareBack")}</button>
       <h1 className="h4">{t("compareTitle")}</h1>
       <p className="text-secondary">{t("compareIntro")}</p>
       <div className="alert alert-warning disclaimer" role="alert">{t("disclaimerCompare")}</div>
@@ -1827,6 +1920,19 @@ function PaperView(props: {
   const [buySymbol, setBuySymbol] = useState("");
   const [buyAmount, setBuyAmount] = useState(10000);
   const [sellPos, setSellPos] = useState<PaperPosition | null>(null);
+
+  // Escape closes the buy/sell popups — same as their ✕ and backdrop tap.
+  useEffect(() => {
+    if (!buyOpen && !sellPos) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setBuyOpen(false);
+        setSellPos(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [buyOpen, sellPos]);
   const [sellQty, setSellQty] = useState(0);
   const [basketAmount, setBasketAmount] = useState(50000);
   const [gttSymbol, setGttSymbol] = useState("");
