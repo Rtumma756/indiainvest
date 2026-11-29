@@ -181,7 +181,7 @@ function nativeLangName(code: Lang): string {
   return code === "te" ? "తెలుగు" : code === "gu" ? "ગુજરાતી" : "English";
 }
 
-export default function Genie({ ctx }: { ctx: GenieContext }) {
+export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpenChange?: (open: boolean) => void }) {
   const { lang, setLang, t } = useLang();
   const [open, setOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
@@ -1027,6 +1027,9 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
 
   function openPanel() {
     setOpen(true);
+    // The compare tray hides while the Genie panel is open, so the
+    // two fixed layers can never sit on top of each other.
+    onOpenChange?.(true);
     setMinimized(false);
     if (!messages.length) pushMsg("genie", t("genieGreeting"), langRef.current, true);
     setTimeout(() => inputRef.current?.focus(), 100);
@@ -1036,6 +1039,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     stopAll();
     setModeBoth("type");
     setOpen(false);
+    onOpenChange?.(false);
   }
 
   const langNative = LANGS.find((l) => l.code === lang)?.native ?? "English";

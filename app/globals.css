@@ -192,7 +192,11 @@ body, .card, .table, .btn, .nav-link, .sidebar-link, .form-control, .form-select
   border-color: rgba(26, 107, 60, 0.35);
 }
 
-/* ---------------- Modal (custom, no Bootstrap JS) ---------------- */
+/* ---------------- Modal (custom, no Bootstrap JS) ----------------
+ * The modal is the topmost layer below toasts: nothing floating
+ * (tray, Genie button/panel) may paint over it while it is open.
+ * Top padding leaves room for the top-docked toasts (see .toast-dock)
+ * so a toast can never cover the dialog's ✕ close button. */
 
 .modal-backdrop-custom {
   position: fixed;
@@ -201,8 +205,8 @@ body, .card, .table, .btn, .nav-link, .sidebar-link, .form-control, .form-select
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 4vh 1rem 1rem;
-  z-index: 1055;
+  padding: 132px 1rem 1rem;
+  z-index: 1050;
   overflow-y: auto;
 }
 
@@ -232,24 +236,70 @@ body, .card, .table, .btn, .nav-link, .sidebar-link, .form-control, .form-select
   .hero { background: #fff !important; color: #000 !important; border: 1px solid #bbb; }
 }
 
-/* ---------------- Compare tray & highlights ---------------- */
+/* ---------------- Compare tray & highlights ----------------
+ * Fixed-layer order (bottom → top): page < topbar 1020 < tray 1030
+ * < Genie button/panel 1040 < modal 1050 < toasts 1060.
+ * The tray never reaches the Genie button's corner: on desktop it
+ * stops 140px short of the right edge; on phones (≤640px) it goes
+ * full-width ABOVE the Genie button instead. It is also hidden
+ * while the Genie panel or a modal is open (see App) — never dimmed
+ * underneath another layer. */
 
 .compare-tray {
   position: fixed;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 16px;
+  right: 140px;
   bottom: 16px;
-  z-index: 1050;
+  z-index: 1030;
   display: flex;
   align-items: center;
   gap: 0.5rem;
   flex-wrap: wrap;
-  max-width: min(94vw, 720px);
+  max-width: 720px;
   padding: 0.5rem 0.75rem;
   border-radius: 0.75rem;
   border: 1px solid var(--bs-border-color);
   background: var(--bs-body-bg);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+/* The per-stock × in the tray was 0.6rem — too small to tap on a
+ * phone, and it is the "cancel" control the user reaches for. */
+.compare-tray .btn-close {
+  width: 1.5rem;
+  height: 1.5rem;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .compare-tray {
+    left: 12px;
+    right: 12px;
+    bottom: 76px;
+    max-width: none;
+  }
+}
+
+/* Spacer so the fixed tray never permanently hides page content. */
+.compare-spacer { height: 88px; }
+@media (max-width: 640px) {
+  .compare-spacer { height: 136px; }
+}
+
+/* Toasts dock at the top, below the sticky topbar — never at the
+ * bottom, where they used to cover the Genie button and the tray. */
+.toast-dock {
+  position: fixed;
+  top: 56px;
+  right: 12px;
+  z-index: 1060;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: min(350px, calc(100vw - 24px));
 }
 
 .compare-best {
@@ -272,7 +322,7 @@ body, .card, .table, .btn, .nav-link, .sidebar-link, .form-control, .form-select
   position: fixed;
   right: 16px;
   bottom: 16px;
-  z-index: 1070;
+  z-index: 1040;
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
@@ -293,7 +343,7 @@ body, .card, .table, .btn, .nav-link, .sidebar-link, .form-control, .form-select
   position: fixed;
   right: 16px;
   bottom: 76px;
-  z-index: 1070;
+  z-index: 1040;
   width: min(400px, calc(100vw - 32px));
   max-height: min(72vh, 640px);
   display: flex;
