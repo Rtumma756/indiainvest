@@ -244,6 +244,7 @@ export const INDEX_TICKERS = [
   { symbol: "^BSESN", name: "SENSEX" },
   { symbol: "^NSEBANK", name: "NIFTY Bank" },
   { symbol: "^CNXIT", name: "NIFTY IT" },
+  { symbol: "^INDIAVIX", name: "India VIX" },
 ];
 
 export function findUniverse(symbol: string): UniverseEntry | undefined {

@@ -9,16 +9,24 @@ import {
   runScreens, flagStock, scoreStock, backtestOnBars, walkForward, autoTune,
   TAX_NOTE, type QuoteExtras,
 } from "../lib/engine";
+import {
+  buildCompareStats, suggestPick, factorCell, FACTOR_DEFS, FACTOR_GROUPS, COMPARE_WEIGHTS,
+  type CompareStats, type FactorDef, type ConfluenceCheck,
+} from "../lib/compare";
+import { capCategory, displaySector, sectorStats, type CapCategory, type SectorStats } from "../lib/sectors";
+import { buildAnalystTake, type AnalystTake } from "../lib/analyst";
 import { marketStatus, MARKET_HOURS, NSE_HOLIDAYS_2026, NSE_WEEKEND_FESTIVALS_2026 } from "../lib/holidays";
 import { inr, inr0, mcapCr, pct, num } from "../lib/format";
 import type { Bar, GttTrigger, IndexQuote, PaperPosition, PaperState, PaperTrade, RuleCondition, SavedRule, Signal, Stock } from "../lib/types";
 
-type View = "dashboard" | "signals" | "rankings" | "screens" | "backtest" | "paper" | "rules" | "learn";
+type View = "dashboard" | "signals" | "rankings" | "compare" | "sectors" | "screens" | "backtest" | "paper" | "rules" | "learn";
 type StrategyId = "trend" | "mean-reversion" | "sd-breakout" | "momentum";
 
 const PAPER_KEY = "indiainvest-paper";
 const RULES_KEY = "indiainvest-rules";
 const THEME_KEY = "indiainvest-theme";
+const COMPARE_KEY = "indiainvest-compare";
+const COMPARE_MAX = 4;
 
 const STRATEGIES: { id: StrategyId; labelKey: string }[] = [
   { id: "trend", labelKey: "strategyTrend" },
@@ -105,6 +113,36 @@ function FlagChips({ flags }: { flags: string[] }) {
   );
 }
 
+function CompareButton({ t, symbol, inCompare, onAdd, onRemove }: {
+  t: (k: string) => string;
+  symbol: string;
+  inCompare: boolean;
+  onAdd: (sym: string) => void;
+  onRemove: (sym: string) => void;
+}) {
+  return inCompare ? (
+    <button
+      type="button" className="btn btn-sm btn-outline-success"
+      onClick={(e) => { e.stopPropagation(); onRemove(symbol); }}
+      aria-label={`${t("compareRemove")} ${symbol}`}
+    >
+      ✓ {t("compareTray")}
+    </button>
+  ) : (
+    <button
+      type="button" className="btn btn-sm btn-outline-secondary"
+      onClick={(e) => { e.stopPropagation(); onAdd(symbol); }}
+      aria-label={`${t("addToCompare")} ${symbol}`}
+    >
+      + {t("compareTray")}
+    </button>
+  );
+}
+
+function capLabelKey(c: CapCategory): string {
+  return c === "Large" ? "capLarge" : c === "Mid" ? "capMid" : c === "Small" ? "capSmall" : "unclassified";
+}
+
 function App() {
   const { lang, setLang, t } = useLang();
   const [view, setView] = useState<View>("dashboard");
@@ -125,6 +163,7 @@ function App() {
   const [lookupError, setLookupError] = useState("");
   const [lookupLoading, setLookupLoading] = useState(false);
   const [detail, setDetail] = useState<Stock | null>(null);
+  const [compareSyms, setCompareSyms] = useState<string[]>([]);
   const toastId = useRef(0);
   const priceMap = useMemo(() => new Map(stocks.map((s) => [s.symbol, s.price])), [stocks]);
 
@@ -132,6 +171,54 @@ function App() {
     const id = ++toastId.current;
     setToasts((prev) => [...prev, { id, msg }]);
   }, []);
+
+  const addToCompare = useCallback((rawSym: string) => {
+    const sym = rawSym.trim().toUpperCase();
+    if (!sym) return;
+    setCompareSyms((prev) => {
+      if (prev.includes(sym)) return prev;
+      if (prev.length >= COMPARE_MAX) {
+        pushToast(t("compareFull"));
+        return prev;
+      }
+      pushToast(t("compareAdded"));
+      return [...prev, sym];
+    });
+  }, [pushToast, t]);
+
+  const removeFromCompare = useCallback((rawSym: string) => {
+    const sym = rawSym.trim().toUpperCase();
+    setCompareSyms((prev) => prev.filter((s) => s !== sym));
+    pushToast(t("compareRemoved"));
+  }, [pushToast, t]);
+
+  const clearCompare = useCallback(() => setCompareSyms([]), []);
+
+  // "Compare within sector" quick path: top 3 stocks of one sector, straight into the Compare view.
+  const compareSectorTop = useCallback((sector: string) => {
+    const top = [...stocks]
+      .filter((s) => displaySector(s) === sector)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3);
+    if (!top.length) return;
+    setCompareSyms(top.map((s) => s.symbol));
+    pushToast(t("compareAdded"));
+    setView("compare");
+  }, [stocks, pushToast, t]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(COMPARE_KEY);
+      if (raw) {
+        const arr = JSON.parse(raw) as string[];
+        if (Array.isArray(arr)) setCompareSyms(arr.filter((s) => typeof s === "string").slice(0, COMPARE_MAX));
+      }
+    } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => {
+    try { localStorage.setItem(COMPARE_KEY, JSON.stringify(compareSyms)); } catch { /* ignore */ }
+  }, [compareSyms]);
 
   useEffect(() => {
     setPaper(loadPaper());
@@ -273,6 +360,8 @@ function App() {
     { id: "dashboard", labelKey: "navDashboard" },
     { id: "signals", labelKey: "navSignals" },
     { id: "rankings", labelKey: "navRankings" },
+    { id: "compare", labelKey: "navCompare" },
+    { id: "sectors", labelKey: "navSectors" },
     { id: "screens", labelKey: "navScreens" },
     { id: "backtest", labelKey: "navBacktest" },
     { id: "paper", labelKey: "navPaper" },
@@ -315,6 +404,44 @@ function App() {
       setLookupLoading(false);
     }
   };
+
+  // Resolve a symbol to a scored Stock, fetching + scoring it when it is
+  // not in the loaded universe yet (used by the Compare picker).
+  const ensureStock = useCallback(async (rawSym: string): Promise<Stock | null> => {
+    const q = rawSym.trim().toUpperCase();
+    if (!q) return null;
+    const sym = q.replace(/\.NS$|\.BO$/i, "");
+    const found = stocks.find((s) => s.symbol === sym || s.yahoo.toUpperCase() === q);
+    if (found) return found;
+    const yahoo = q.includes(".") ? q : `${sym}.NS`;
+    try {
+      const r = await fetch(`/api/history?symbol=${encodeURIComponent(yahoo)}&range=6mo`);
+      if (!r.ok) return null;
+      const j = await r.json();
+      const bars: Bar[] = j.bars ?? [];
+      if (bars.length < 30) return null;
+      const meta = j.meta ?? {};
+      const price = meta.price ?? bars[bars.length - 1].close;
+      const prevClose = meta.prevClose ?? bars[bars.length - 2]?.close ?? price;
+      const uni = findUniverse(sym);
+      const extras: QuoteExtras = {
+        trailingPE: null, dividendYield: null, marketCap: null,
+        fiftyTwoWeekHigh: meta.fiftyTwoWeekHigh ?? null,
+        fiftyTwoWeekLow: meta.fiftyTwoWeekLow ?? null,
+      };
+      const s = scoreStock(sym, bars, extras, price, prevClose);
+      const stock: Stock = {
+        ...s, symbol: sym, yahoo,
+        name: uni?.name ?? meta.longName ?? `${sym} — ${yahoo.endsWith(".BO") ? "BSE" : "NSE"}`,
+        sector: uni?.sector ?? "—", group: uni?.group ?? "Midcap / Liquid",
+        volume: meta.volume ?? s.volume,
+      };
+      setStocks((prev) => (prev.some((p) => p.symbol === sym) ? prev : [...prev, stock]));
+      return stock;
+    } catch {
+      return null;
+    }
+  }, [stocks]);
 
   return (
     <div className="app-shell">
@@ -376,16 +503,28 @@ function App() {
               onViewSignals={() => setView("signals")} onViewRankings={() => setView("rankings")}
               onSelect={setDetail} lookupSymbol={lookupSymbol} setLookupSymbol={setLookupSymbol}
               onLookup={doLookup} lookupResult={lookupResult} lookupError={lookupError} lookupLoading={lookupLoading}
+              compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare}
+              lang={lang} minRR={minRR}
             />
           )}
           {view === "signals" && (
             <SignalsView t={t} signals={signals} minRR={minRR} setMinRR={setMinRR} onSelect={(s) => {
               const st = stocks.find((x) => x.symbol === s.symbol);
               if (st) setDetail(st);
-            }} />
+            }} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} />
           )}
-          {view === "rankings" && <RankingsView t={t} stocks={stocks} loading={loading} onSelect={setDetail} />}
-          {view === "screens" && <ScreensView t={t} screens={screens} stocks={stocks} onSelect={setDetail} />}
+          {view === "rankings" && <RankingsView t={t} stocks={stocks} loading={loading} onSelect={setDetail} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} />}
+          {view === "compare" && (
+            <CompareView
+              t={t} stocks={stocks} indices={indices} regimeLabel={regime.label} minRR={minRR}
+              compareSyms={compareSyms} onAdd={addToCompare} onRemove={removeFromCompare} onClear={clearCompare}
+              onEnsureStock={ensureStock} onSelect={setDetail} pushToast={pushToast}
+            />
+          )}
+          {view === "sectors" && (
+            <SectorsView t={t} stocks={stocks} loading={loading} onSelect={setDetail} onCompareSector={compareSectorTop} />
+          )}
+          {view === "screens" && <ScreensView t={t} screens={screens} stocks={stocks} onSelect={setDetail} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} />}
           {view === "backtest" && <BacktestView t={t} stocks={stocks} />}
           {view === "paper" && (
             <PaperView t={t} paper={paper} setPaper={setPaper} stocks={stocks} signals={signals} pushToast={pushToast} />
@@ -399,7 +538,21 @@ function App() {
         </main>
       </div>
 
-      {detail && <StockDetailModal t={t} stock={detail} indices={indices} onClose={() => setDetail(null)} />}
+      {detail && <StockDetailModal t={t} stock={detail} indices={indices} onClose={() => setDetail(null)} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} />}
+
+      {compareSyms.length > 0 && (
+        <div className="compare-tray no-print" role="region" aria-label={t("compareTray")}>
+          <span className="fw-semibold">{t("compareTray")} ({compareSyms.length}/{COMPARE_MAX}):</span>
+          {compareSyms.map((sym) => (
+            <span key={sym} className="badge bg-secondary d-inline-flex align-items-center gap-1">
+              {sym}
+              <button type="button" className="btn-close btn-close-white" style={{ fontSize: "0.6rem" }} aria-label={`${t("compareRemove")} ${sym}`} onClick={() => removeFromCompare(sym)} />
+            </span>
+          ))}
+          <button className="btn btn-sm btn-success" onClick={() => setView("compare")} disabled={compareSyms.length < 2}>{t("compareNow")}</button>
+          <button className="btn btn-sm btn-outline-secondary" onClick={clearCompare}>{t("compareClear")}</button>
+        </div>
+      )}
 
       <div className="toast-container position-fixed bottom-0 end-0 p-3 no-print" style={{ zIndex: 1060 }}>
         {toasts.map((toast) => (
@@ -442,6 +595,11 @@ function DashboardView(props: {
   lookupResult: Stock | null;
   lookupError: string;
   lookupLoading: boolean;
+  compareSyms: string[];
+  onAddToCompare: (sym: string) => void;
+  onRemoveFromCompare: (sym: string) => void;
+  lang: Lang;
+  minRR: number;
 }) {
   const { t } = props;
   const regimeKey = props.regime.label.startsWith("Risk-on") ? "regimeRiskOn" : props.regime.label.startsWith("Risk-off") ? "regimeRiskOff" : "regimeMixed";
@@ -455,6 +613,11 @@ function DashboardView(props: {
       {props.sampleMode && (
         <div className="alert alert-info disclaimer" role="alert">{t("sampleData")}</div>
       )}
+      <AnalystTakePanel
+        t={t} lang={props.lang} stocks={props.stocks} indices={props.indices} signals={props.signals}
+        regimeLabel={props.regime.label} dataAsOf={props.dataAsOf} sampleMode={props.sampleMode}
+        loading={props.loading} minRR={props.minRR}
+      />
       <div className="row g-3 mb-3">
         {(props.indices.length ? props.indices : INDEX_TICKERS.map((ix) => ({ symbol: ix.symbol, name: ix.name, price: 0, changePct: 0, asOf: "" })) as IndexQuote[]).map((ix) => (
           <div className="col-6 col-lg-3" key={ix.symbol}>
@@ -516,7 +679,7 @@ function DashboardView(props: {
           {props.lookupError && <div className="alert alert-danger mt-2 mb-0 py-2 small">{props.lookupError}</div>}
           {props.lookupResult && (
             <div className="mt-3">
-              <LookupCard t={t} stock={props.lookupResult} onSelect={props.onSelect} />
+              <LookupCard t={t} stock={props.lookupResult} onSelect={props.onSelect} compareSyms={props.compareSyms} onAddToCompare={props.onAddToCompare} onRemoveFromCompare={props.onRemoveFromCompare} />
             </div>
           )}
         </div>
@@ -530,7 +693,7 @@ function DashboardView(props: {
           <table className="table table-hover align-middle mb-0">
             <thead>
               <tr>
-                <th>#</th><th>{t("symbol")}</th><th>{t("company")}</th><th>{t("price")}</th><th>{t("score")}</th><th>{t("demandZone")}</th><th>{t("riskReward")}</th>
+                <th>#</th><th>{t("symbol")}</th><th>{t("company")}</th><th>{t("price")}</th><th>{t("score")}</th><th>{t("demandZone")}</th><th>{t("riskReward")}</th><th>{t("compareTray")}</th>
               </tr>
             </thead>
             <tbody>
@@ -543,10 +706,11 @@ function DashboardView(props: {
                   <td>{s.score}/100</td>
                   <td>{inr(s.demandLow, 0)}–{inr(s.demandHigh, 0)}</td>
                   <td>{s.rr}:1</td>
+                  <td><CompareButton t={t} symbol={s.symbol} inCompare={props.compareSyms.includes(s.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} /></td>
                 </tr>
               ))}
               {!props.signals.length && (
-                <tr><td colSpan={7} className="text-secondary">{props.loading ? t("loading") : t("noSignals")}</td></tr>
+                <tr><td colSpan={8} className="text-secondary">{props.loading ? t("loading") : t("noSignals")}</td></tr>
               )}
             </tbody>
           </table>
@@ -559,7 +723,7 @@ function DashboardView(props: {
   );
 }
 
-function LookupCard({ t, stock, onSelect }: { t: (k: string) => string; stock: Stock; onSelect: (s: Stock) => void }) {
+function LookupCard({ t, stock, onSelect, compareSyms, onAddToCompare, onRemoveFromCompare }: { t: (k: string) => string; stock: Stock; onSelect: (s: Stock) => void; compareSyms: string[]; onAddToCompare: (sym: string) => void; onRemoveFromCompare: (sym: string) => void }) {
   return (
     <div className="border rounded p-3">
       <div className="d-flex justify-content-between flex-wrap gap-2">
@@ -577,7 +741,8 @@ function LookupCard({ t, stock, onSelect }: { t: (k: string) => string; stock: S
       <ScoreBar value={stock.value} label={t("valueFactor")} />
       <ScoreBar value={stock.quality} label={t("quality")} />
       <ScoreBar value={stock.sdSetup} label={t("sdSetup")} />
-      <button className="btn btn-sm btn-outline-primary mt-2" onClick={() => onSelect(stock)}>{t("viewAll")}</button>
+      <button className="btn btn-sm btn-outline-primary mt-2 me-2" onClick={() => onSelect(stock)}>{t("viewAll")}</button>
+      <CompareButton t={t} symbol={stock.symbol} inCompare={compareSyms.includes(stock.symbol)} onAdd={onAddToCompare} onRemove={onRemoveFromCompare} />
     </div>
   );
 }
@@ -590,6 +755,9 @@ function SignalsView(props: {
   minRR: number;
   setMinRR: (v: number) => void;
   onSelect: (s: Signal) => void;
+  compareSyms: string[];
+  onAddToCompare: (sym: string) => void;
+  onRemoveFromCompare: (sym: string) => void;
 }) {
   const { t } = props;
   return (
@@ -638,7 +806,8 @@ function SignalsView(props: {
                 <p className="small mb-1"><strong>{t("linkage")}:</strong> {s.linkageNote}</p>
                 <p className="small text-secondary mb-2"><strong>{t("caution")}:</strong> {s.caution}</p>
                 <FlagChips flags={s.flags} />
-                <button className="btn btn-sm btn-outline-primary mt-2" onClick={() => props.onSelect(s)}>{t("viewAll")}</button>
+                <button className="btn btn-sm btn-outline-primary mt-2 me-2" onClick={() => props.onSelect(s)}>{t("viewAll")}</button>
+                <span className="d-inline-block mt-2"><CompareButton t={t} symbol={s.symbol} inCompare={props.compareSyms.includes(s.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} /></span>
               </div>
             </div>
           </div>
@@ -650,11 +819,12 @@ function SignalsView(props: {
 
 /* ---------------- Rankings ---------------- */
 
-function RankingsView(props: { t: (k: string) => string; stocks: Stock[]; loading: boolean; onSelect: (s: Stock) => void }) {
+function RankingsView(props: { t: (k: string) => string; stocks: Stock[]; loading: boolean; onSelect: (s: Stock) => void; compareSyms: string[]; onAddToCompare: (sym: string) => void; onRemoveFromCompare: (sym: string) => void }) {
   const { t } = props;
   const [query, setQuery] = useState("");
   const [sector, setSector] = useState("");
   const [group, setGroup] = useState("");
+  const [cap, setCap] = useState("");
   const [sortKey, setSortKey] = useState<"score" | "price" | "changePct" | "rsi">("score");
   const [showN, setShowN] = useState(50);
   const filtered = useMemo(() => {
@@ -663,10 +833,11 @@ function RankingsView(props: { t: (k: string) => string; stocks: Stock[]; loadin
       const q = query.toLowerCase();
       list = list.filter((s) => s.symbol.toLowerCase().includes(q) || s.name.toLowerCase().includes(q));
     }
-    if (sector) list = list.filter((s) => s.sector === sector);
+    if (sector) list = list.filter((s) => displaySector(s) === sector);
     if (group) list = list.filter((s) => s.group === group);
+    if (cap) list = list.filter((s) => capCategory(s) === cap);
     return [...list].sort((a, b) => b[sortKey] - a[sortKey]);
-  }, [props.stocks, query, sector, group, sortKey]);
+  }, [props.stocks, query, sector, group, cap, sortKey]);
   return (
     <div>
       <h1 className="h4">{t("rankedList")}</h1>
@@ -684,6 +855,12 @@ function RankingsView(props: { t: (k: string) => string; stocks: Stock[]; loadin
             <option value="NIFTY Next 50">NIFTY Next 50</option>
             <option value="Midcap / Liquid">Midcap / Liquid</option>
           </select>
+          <select className="form-select w-auto" value={cap} onChange={(e) => setCap(e.target.value)} aria-label={t("capCategory")} title={t("capNote")}>
+            <option value="">{t("capCategory")}</option>
+            <option value="Large">{t("capLarge")}</option>
+            <option value="Mid">{t("capMid")}</option>
+            <option value="Small">{t("capSmall")}</option>
+          </select>
           <select className="form-select w-auto" value={sortKey} onChange={(e) => setSortKey(e.target.value as typeof sortKey)} aria-label={t("score")}>
             <option value="score">{t("score")}</option>
             <option value="price">{t("price")}</option>
@@ -696,9 +873,9 @@ function RankingsView(props: { t: (k: string) => string; stocks: Stock[]; loadin
         <table className="table table-hover align-middle">
           <thead>
             <tr>
-              <th>#</th><th>{t("symbol")}</th><th>{t("company")}</th><th>{t("sector")}</th>
+              <th>#</th><th>{t("symbol")}</th><th>{t("company")}</th><th>{t("sector")}</th><th>{t("capCategory")}</th>
               <th className="text-end">{t("price")}</th><th className="text-end">{t("change")}</th>
-              <th className="text-end">{t("score")}</th><th className="text-end">{t("rsi")}</th><th>{t("zone")}</th><th className="text-end">{t("divYield")}</th>
+              <th className="text-end">{t("score")}</th><th className="text-end">{t("rsi")}</th><th>{t("zone")}</th><th className="text-end">{t("divYield")}</th><th>{t("compareTray")}</th>
             </tr>
           </thead>
           <tbody>
@@ -707,17 +884,19 @@ function RankingsView(props: { t: (k: string) => string; stocks: Stock[]; loadin
                 <td>{i + 1}</td>
                 <td className="fw-semibold">{s.symbol}</td>
                 <td>{s.name}</td>
-                <td>{s.sector}</td>
+                <td>{displaySector(s)}</td>
+                <td>{t(capLabelKey(capCategory(s)))}</td>
                 <td className="text-end">{inr(s.price)}</td>
                 <td className={`text-end ${s.changePct >= 0 ? "text-success" : "text-danger"}`}>{pct(s.changePct)}</td>
                 <td className="text-end fw-semibold">{s.score}</td>
                 <td className="text-end">{s.rsi}</td>
                 <td><span className={`badge ${s.zone === "demand" ? "bg-success" : s.zone === "supply" ? "bg-danger" : "bg-secondary"}`}>{t(s.zone === "demand" ? "demandZone" : s.zone === "supply" ? "supplyZone" : "zone")}</span></td>
                 <td className="text-end">{s.divYield}%</td>
+                <td><CompareButton t={t} symbol={s.symbol} inCompare={props.compareSyms.includes(s.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} /></td>
               </tr>
             ))}
             {!filtered.length && (
-              <tr><td colSpan={10} className="text-secondary">{props.loading ? t("loading") : t("noMatches")}</td></tr>
+              <tr><td colSpan={12} className="text-secondary">{props.loading ? t("loading") : t("noMatches")}</td></tr>
             )}
           </tbody>
         </table>
@@ -736,6 +915,9 @@ function ScreensView(props: {
   screens: Record<string, { symbol: string; name: string; sector: string; price: number; score: number; detail: string }[]>;
   stocks: Stock[];
   onSelect: (s: Stock) => void;
+  compareSyms: string[];
+  onAddToCompare: (sym: string) => void;
+  onRemoveFromCompare: (sym: string) => void;
 }) {
   const { t } = props;
   const screenDefs = [
@@ -755,7 +937,7 @@ function ScreensView(props: {
               <div className="card-header fw-semibold">{t(sd.labelKey)}</div>
               <div className="table-responsive">
                 <table className="table table-sm table-hover mb-0">
-                  <thead><tr><th>{t("symbol")}</th><th>{t("price")}</th><th>{t("score")}</th><th>{t("reason")}</th></tr></thead>
+                  <thead><tr><th>{t("symbol")}</th><th>{t("price")}</th><th>{t("score")}</th><th>{t("reason")}</th><th>{t("compareTray")}</th></tr></thead>
                   <tbody>
                     {(props.screens[sd.key] ?? []).slice(0, 10).map((row) => (
                       <tr key={row.symbol} style={{ cursor: "pointer" }} onClick={() => { const st = props.stocks.find((x) => x.symbol === row.symbol); if (st) props.onSelect(st); }}>
@@ -763,10 +945,11 @@ function ScreensView(props: {
                         <td>{inr(row.price)}</td>
                         <td>{row.score}</td>
                         <td className="small">{row.detail}</td>
+                        <td><CompareButton t={t} symbol={row.symbol} inCompare={props.compareSyms.includes(row.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} /></td>
                       </tr>
                     ))}
                     {!(props.screens[sd.key] ?? []).length && (
-                      <tr><td colSpan={4} className="text-secondary small">{t("noMatches")}</td></tr>
+                      <tr><td colSpan={5} className="text-secondary small">{t("noMatches")}</td></tr>
                     )}
                   </tbody>
                 </table>
@@ -781,7 +964,7 @@ function ScreensView(props: {
           <p className="small text-secondary">{t("screensIntro")}</p>
           <div className="table-responsive">
             <table className="table table-sm table-hover mb-0">
-              <thead><tr><th>{t("symbol")}</th><th>{t("price")}</th><th>{t("flags")}</th></tr></thead>
+              <thead><tr><th>{t("symbol")}</th><th>{t("price")}</th><th>{t("flags")}</th><th>{t("compareTray")}</th></tr></thead>
               <tbody>
                 {props.stocks.slice(0, 30).map((s) => {
                   const f = flagStock(s);
@@ -791,6 +974,7 @@ function ScreensView(props: {
                       <td className="fw-semibold">{s.symbol}</td>
                       <td>{inr(s.price)}</td>
                       <td><FlagChips flags={f} /></td>
+                      <td><CompareButton t={t} symbol={s.symbol} inCompare={props.compareSyms.includes(s.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} /></td>
                     </tr>
                   );
                 })}
@@ -929,7 +1113,480 @@ function BacktestView(props: { t: (k: string) => string; stocks: Stock[] }) {
 
 /* ---------------- Stock detail modal ---------------- */
 
-function StockDetailModal(props: { t: (k: string) => string; stock: Stock; indices: IndexQuote[]; onClose: () => void }) {
+/* ---------------- Sectors ---------------- */
+
+function SectorsView(props: {
+  t: (k: string) => string;
+  stocks: Stock[];
+  loading: boolean;
+  onSelect: (s: Stock) => void;
+  onCompareSector: (sector: string) => void;
+}) {
+  const { t } = props;
+  const stats = useMemo(() => sectorStats(props.stocks), [props.stocks]);
+  return (
+    <div>
+      <h1 className="h4">{t("sectorsTitle")}</h1>
+      <p className="text-secondary">{t("sectorsIntro")}</p>
+      <p className="small text-secondary">{t("capNote")}</p>
+      {!stats.length && (
+        <div className="alert alert-info">{props.loading ? t("loading") : t("noMatches")}</div>
+      )}
+      <div className="row g-3">
+        {stats.map((s) => (
+          <div className="col-md-6 col-lg-4" key={s.sector}>
+            <div className="card card-lift h-100">
+              <div className="card-header d-flex justify-content-between align-items-center">
+                <span className="fw-semibold">{s.sector}</span>
+                <span className="badge bg-secondary">{t("sectorStocks").replace("{n}", String(s.count))}</span>
+              </div>
+              <div className="card-body">
+                <div className="d-flex justify-content-between align-items-baseline">
+                  <div>
+                    <div className="small text-secondary">{t("sectorChange")}</div>
+                    <div className={`h5 mb-0 ${s.avgChange >= 0 ? "text-success" : "text-danger"}`}>{pct(s.avgChange)}</div>
+                  </div>
+                  <div className="text-end">
+                    <div className="small text-secondary">{t("sectorScore")}</div>
+                    <div className="h5 mb-0">{s.avgScore}/100</div>
+                  </div>
+                </div>
+                <div className="small mt-2">
+                  {t("sectorBreadth")}: {s.advancers} {t("advancers")} · {s.decliners} {t("decliners")}
+                </div>
+                <div className="mt-2">
+                  <ScoreBar value={s.avgValue} label={t("valueFactor")} />
+                  <ScoreBar value={s.avgQuality} label={t("quality")} />
+                  <ScoreBar value={s.avgMomentum} label={t("momentum")} />
+                  <ScoreBar value={s.avgSdSetup} label={t("sdSetup")} />
+                </div>
+                <div className="small mt-2">
+                  <strong>{t("sectorTop")}:</strong>{" "}
+                  {s.top.map((st, i) => (
+                    <span key={st.symbol}>
+                      {i > 0 && " · "}
+                      <button className="btn btn-link p-0 small" onClick={() => props.onSelect(st)}>{st.symbol} {st.score}/100</button>
+                    </span>
+                  ))}
+                </div>
+                <div className="small mt-1">
+                  <strong>{t("sectorLeaders")}:</strong>{" "}
+                  {s.leaders.map((st) => `${st.symbol} ${pct(st.changePct)}`).join(" · ")}
+                </div>
+                <div className="small">
+                  <strong>{t("sectorLaggards")}:</strong>{" "}
+                  {s.laggards.map((st) => `${st.symbol} ${pct(st.changePct)}`).join(" · ")}
+                </div>
+              </div>
+              <div className="card-footer">
+                <button className="btn btn-sm btn-outline-success" onClick={() => props.onCompareSector(s.sector)}>
+                  {t("compareTop3")} — {s.sector}
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Analyst Take ---------------- */
+
+function AnalystTakePanel(props: {
+  t: (k: string) => string;
+  lang: Lang;
+  stocks: Stock[];
+  indices: IndexQuote[];
+  signals: Signal[];
+  regimeLabel: string;
+  dataAsOf: string;
+  sampleMode: boolean;
+  loading: boolean;
+  minRR: number;
+}) {
+  const { t } = props;
+  const take = useMemo(
+    () => buildAnalystTake(props.stocks, props.indices, props.signals, props.regimeLabel, props.dataAsOf, props.sampleMode, props.minRR),
+    [props.stocks, props.indices, props.signals, props.regimeLabel, props.dataAsOf, props.sampleMode, props.minRR],
+  );
+  const locale = props.lang === "te" ? "te-IN" : props.lang === "gu" ? "gu-IN" : "en-CA";
+  // The time stamp is client-only: it is set in an effect after mount, so the
+  // server-prerendered HTML and the first client render agree (no hydration
+  // mismatch). Before mount, only the stable data date is shown.
+  const [now, setNow] = useState<Date | null>(null);
+  useEffect(() => { setNow(new Date()); }, []);
+  const stamp = useMemo(() => {
+    if (!take.asOfDate) return "";
+    try {
+      const d = new Date(`${take.asOfDate}T12:00:00`);
+      const datePart = new Intl.DateTimeFormat(locale, { timeZone: "Asia/Kolkata", dateStyle: "medium" }).format(d);
+      if (!now) return datePart;
+      const timePart = new Intl.DateTimeFormat(locale, { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" }).format(now);
+      return `${datePart} · ${timePart} IST`;
+    } catch {
+      return take.asOfDate;
+    }
+  }, [take.asOfDate, locale, now]);
+
+  const watchLine = (w: NonNullable<AnalystTake["watch"][number]>) => {
+    if (w.kind === "vix") {
+      const levelKey = w.level === "calm" ? "atVixCalm" : w.level === "elevated" ? "atVixElevated" : "atVixHigh";
+      return t("atWatchVix").replace("{v}", String(w.vix ?? "—")).replace("{level}", t(levelKey));
+    }
+    if (w.kind === "oversold") return t("atWatchOversold").replace("{n}", String(w.count ?? 0)).replace("{names}", (w.names ?? []).join(", "));
+    if (w.kind === "overbought") return t("atWatchOverbought").replace("{n}", String(w.count ?? 0)).replace("{names}", (w.names ?? []).join(", "));
+    return t("atWatchDemand").replace("{n}", String(w.count ?? 0)).replace("{names}", (w.names ?? []).join(", "));
+  };
+
+  return (
+    <div className="card mb-3 border-primary">
+      <div className="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <span className="fw-semibold">{t("atTitle")}</span>
+        <span className="small text-secondary">{stamp ? `${t("atAsOf")} ${stamp}` : ""}</span>
+      </div>
+      <div className="card-body">
+        {props.loading && <p className="small text-secondary mb-0">{t("loading")}…</p>}
+        {!props.loading && !take.hasData && <p className="small mb-0">{t("atNoData")}</p>}
+        {!props.loading && take.hasData && (
+          <div className="small">
+            <p className="mb-1">
+              <strong>{t(take.regimeKey)}</strong> — {take.breadthPct}% {t("atBreadth")} · {t("atAvgScore")} {take.avgScore}/100
+            </p>
+            {take.leaders.length > 0 && (
+              <p className="mb-1">
+                <strong>{t("atLeaders")}:</strong>{" "}
+                {take.leaders.map((l) => `${l.sector} ${pct(l.changePct)}`).join(" · ")}
+              </p>
+            )}
+            {take.laggards.length > 0 && (
+              <p className="mb-1">
+                <strong>{t("atLaggards")}:</strong>{" "}
+                {take.laggards.map((l) => `${l.sector} ${pct(l.changePct)}`).join(" · ")}
+              </p>
+            )}
+            {take.topSignals.length > 0 && (
+              <p className="mb-1">
+                <strong>{t("atTopSignals")}:</strong>{" "}
+                {take.topSignals.map((s) => `${s.symbol} ${s.score}/100`).join(" · ")}
+              </p>
+            )}
+            {take.noSignals && (
+              <p className="mb-1">{t("atWatchNoSignals").replace("{rr}", String(take.minRR))}</p>
+            )}
+            {take.watch.length > 0 && (
+              <p className="mb-0">
+                <strong>{t("atWatch")}:</strong>{" "}
+                {take.watch.map((w) => watchLine(w)).join(" · ")}
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="card-footer small text-secondary">{t("atDisclaimer")}</div>
+    </div>
+  );
+}
+
+/* ---------------- Compare ---------------- */
+
+const CONF_LABEL: Record<ConfluenceCheck["id"], string> = {
+  cheap: "cmpConfCheap",
+  growing: "cmpConfGrowing",
+  uptrend: "cmpConfUptrend",
+  sector: "cmpConfSector",
+  demand: "cmpConfDemand",
+  notOverbought: "cmpConfRSI",
+};
+
+const BREAKDOWN_LABEL: Record<"value" | "quality" | "momentum" | "sdSetup", string> = {
+  value: "valueFactor",
+  quality: "quality",
+  momentum: "momentum",
+  sdSetup: "sdSetup",
+};
+
+function CompareView(props: {
+  t: (k: string) => string;
+  stocks: Stock[];
+  indices: IndexQuote[];
+  regimeLabel: string;
+  minRR: number;
+  compareSyms: string[];
+  onAdd: (sym: string) => void;
+  onRemove: (sym: string) => void;
+  onClear: () => void;
+  onEnsureStock: (sym: string) => Promise<Stock | null>;
+  onSelect: (s: Stock) => void;
+  pushToast: (m: string) => void;
+}) {
+  const { t } = props;
+  const [statsMap, setStatsMap] = useState<Record<string, CompareStats>>({});
+  const [failedSyms, setFailedSyms] = useState<string[]>([]);
+  const [loadingSyms, setLoadingSyms] = useState<string[]>([]);
+  const [query, setQuery] = useState("");
+  const [sectorFilter, setSectorFilter] = useState("");
+  const barsCache = useRef(new Map<string, Bar[]>());
+  const busyRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    for (const sym of props.compareSyms) {
+      if (statsMap[sym] || failedSyms.includes(sym) || busyRef.current.has(sym)) continue;
+      busyRef.current.add(sym);
+      setLoadingSyms((p) => (p.includes(sym) ? p : [...p, sym]));
+      (async () => {
+        try {
+          const stock = await props.onEnsureStock(sym);
+          if (!stock) throw new Error("no stock");
+          let bars = barsCache.current.get(stock.yahoo);
+          if (!bars) {
+            const r = await fetch(`/api/history?symbol=${encodeURIComponent(stock.yahoo)}&range=2y`);
+            if (!r.ok) throw new Error("no bars");
+            const j = await r.json();
+            bars = (j.bars ?? []) as Bar[];
+            if (bars.length < 30) throw new Error("short bars");
+            barsCache.current.set(stock.yahoo, bars);
+          }
+          const cs = buildCompareStats(stock, bars, props.indices, props.regimeLabel, props.minRR);
+          setStatsMap((p) => ({ ...p, [sym]: cs }));
+        } catch {
+          setFailedSyms((p) => (p.includes(sym) ? p : [...p, sym]));
+        } finally {
+          busyRef.current.delete(sym);
+          setLoadingSyms((p) => p.filter((s) => s !== sym));
+        }
+      })();
+    }
+    setStatsMap((p) => {
+      const next: Record<string, CompareStats> = {};
+      for (const sym of props.compareSyms) if (p[sym]) next[sym] = p[sym];
+      return next;
+    });
+    setFailedSyms((p) => p.filter((s) => props.compareSyms.includes(s)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.compareSyms, props.stocks]);
+
+  const ordered = props.compareSyms.map((s) => statsMap[s]).filter((x): x is CompareStats => Boolean(x));
+  const pick = suggestPick(ordered);
+  const sectorsInPlay = Array.from(new Set(ordered.map((cs) => displaySector(cs.stock))));
+
+  const bestFor = (def: FactorDef): number | null => {
+    if (def.better == null) return null;
+    const nums = ordered
+      .map((cs) => factorCell(def, cs))
+      .filter((c) => c.available && c.numeric != null)
+      .map((c) => c.numeric as number);
+    if (!nums.length) return null;
+    return def.better === "high" ? Math.max(...nums) : Math.min(...nums);
+  };
+
+  const addFromQuery = async () => {
+    const q = query.trim().toUpperCase();
+    if (!q) return;
+    const stock = await props.onEnsureStock(q);
+    if (!stock) { props.pushToast(t("unknownSymbol")); return; }
+    props.onAdd(stock.symbol);
+    setQuery("");
+  };
+
+  const compareTopInSector = () => {
+    if (!sectorFilter) return;
+    const top = [...props.stocks]
+      .filter((s) => displaySector(s) === sectorFilter)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3);
+    if (!top.length) { props.pushToast(t("noMatches")); return; }
+    for (const s of top) props.onAdd(s.symbol);
+  };
+
+  const pickerOptions = UNIVERSE.filter((u) => !sectorFilter || u.sector === sectorFilter);
+
+  return (
+    <div>
+      <h1 className="h4">{t("compareTitle")}</h1>
+      <p className="text-secondary">{t("compareIntro")}</p>
+      <div className="alert alert-warning disclaimer" role="alert">{t("disclaimerCompare")}</div>
+
+      <div className="card mb-3">
+        <div className="card-body">
+          <div className="d-flex gap-2 flex-wrap align-items-end">
+            <div>
+              <label className="form-label" htmlFor="cmp-sector">{t("sectorFilter")}</label>
+              <select id="cmp-sector" className="form-select" value={sectorFilter} onChange={(e) => setSectorFilter(e.target.value)}>
+                <option value="">{t("all")}</option>
+                {SECTORS.map((s) => (<option key={s} value={s}>{s}</option>))}
+              </select>
+            </div>
+            <div className="flex-grow-1" style={{ minWidth: 220 }}>
+              <label className="form-label" htmlFor="cmp-query">{t("compareSearchPlaceholder")}</label>
+              <input
+                id="cmp-query" className="form-control" list="compare-universe"
+                value={query} onChange={(e) => setQuery(e.target.value.toUpperCase())}
+                onKeyDown={(e) => { if (e.key === "Enter") void addFromQuery(); }}
+                placeholder="RELIANCE" aria-label={t("compareSearchPlaceholder")}
+              />
+              <datalist id="compare-universe">
+                {pickerOptions.map((u) => (<option key={u.symbol} value={u.symbol}>{u.name}</option>))}
+              </datalist>
+            </div>
+            <button className="btn btn-primary" onClick={() => void addFromQuery()}>{t("compareAdd")}</button>
+            {sectorFilter && (
+              <button className="btn btn-outline-success" onClick={compareTopInSector}>
+                {t("compareWithinSector")}
+              </button>
+            )}
+          </div>
+          <p className="small text-secondary mt-2 mb-0">{t("comparePickHint")}</p>
+          {props.compareSyms.length > 0 && (
+            <div className="mt-2 d-flex gap-2 flex-wrap align-items-center">
+              <span className="small fw-semibold">{t("compareSelected")} ({props.compareSyms.length}/{COMPARE_MAX}):</span>
+              {props.compareSyms.map((sym) => (
+                <span key={sym} className="badge bg-secondary d-inline-flex align-items-center gap-1">
+                  {sym}
+                  <button type="button" className="btn-close btn-close-white" style={{ fontSize: "0.6rem" }} aria-label={`${t("compareRemove")} ${sym}`} onClick={() => props.onRemove(sym)} />
+                </span>
+              ))}
+              <button className="btn btn-sm btn-outline-secondary" onClick={props.onClear}>{t("compareClear")}</button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {props.compareSyms.length < 2 && (
+        <div className="alert alert-info">{t("compareNeedTwo")}</div>
+      )}
+      {loadingSyms.length > 0 && (
+        <div className="alert alert-info">{t("loading")} {loadingSyms.join(", ")}…</div>
+      )}
+      {failedSyms.length > 0 && (
+        <div className="alert alert-danger">
+          {t("unknownSymbol")} — {failedSyms.join(", ")}
+          {failedSyms.map((sym) => (
+            <button key={sym} className="btn btn-sm btn-outline-danger ms-2" onClick={() => props.onRemove(sym)}>{t("compareRemove")} {sym}</button>
+          ))}
+        </div>
+      )}
+      {sectorsInPlay.length > 1 && (
+        <div className="alert alert-info">{t("compareSectorNote").replace("{sectors}", sectorsInPlay.join(", "))}</div>
+      )}
+
+      {ordered.length >= 2 && (
+        <div>
+          {pick ? (
+            <div className="card mb-3 border-success">
+              <div className="card-header bg-success text-white fw-semibold">{t("compareSuggested")}: {pick.stock.symbol} — {pick.stock.name}</div>
+              <div className="card-body">
+                <div className="small text-secondary">{t("compareComposite")}: {pick.composite}/100</div>
+                <p className="mb-1 mt-2"><strong>{t("compareWhy")}:</strong></p>
+                <ul className="small mb-2">
+                  {pick.confluence.map((c) => (<li key={c.id}>✓ {t(CONF_LABEL[c.id])}</li>))}
+                </ul>
+                <div className="small">
+                  {t("entry")}: {inr(pick.entry)} · {t("stopLoss")}: {inr(pick.stop)} · {t("target")}: {inr(pick.target)} · {t("riskReward")}: {pick.rr}:1
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="alert alert-info">{t("compareNoPick")}</div>
+          )}
+
+          <div className="card mb-3">
+            <div className="card-header fw-semibold">{t("compareComposite")}</div>
+            <div className="table-responsive">
+              <table className="table table-sm align-middle mb-0">
+                <thead>
+                  <tr>
+                    <th style={{ minWidth: 200 }}>{t("compareFactor")}</th>
+                    {ordered.map((cs) => (<th key={cs.stock.symbol} style={{ minWidth: 140 }}>{cs.stock.symbol}</th>))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {(["value", "quality", "momentum", "sdSetup"] as const).map((key) => (
+                    <tr key={key}>
+                      <td>
+                        <div className="fw-semibold">{t(BREAKDOWN_LABEL[key])}</div>
+                        <div className="small text-secondary">{t("compareWeight")}: {Math.round(COMPARE_WEIGHTS[key] * 100)}%</div>
+                      </td>
+                      {ordered.map((cs) => {
+                        const b = cs.breakdown.find((x) => x.key === key)!;
+                        return <td key={cs.stock.symbol}>{b.score}/100 → {b.contribution}</td>;
+                      })}
+                    </tr>
+                  ))}
+                  <tr>
+                    <td className="fw-semibold">{t("compareComposite")}</td>
+                    {ordered.map((cs) => {
+                      const best = Math.max(...ordered.map((o) => o.composite));
+                      return (
+                        <td key={cs.stock.symbol} className={cs.composite === best ? "compare-best" : ""}>
+                          <strong>{cs.composite}/100</strong>
+                          {cs.composite === best && <span className="badge bg-success ms-1">{t("compareBest")}</span>}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div className="card-footer small text-secondary">{t("compareScoreNote")}</div>
+          </div>
+
+          {FACTOR_GROUPS.map((g) => (
+            <div className="card mb-3" key={g.id}>
+              <div className="card-header fw-semibold">{t(g.labelKey)}</div>
+              <div className="table-responsive">
+                <table className="table table-sm align-middle mb-0">
+                  <thead>
+                    <tr>
+                      <th style={{ minWidth: 220 }}>{t("compareFactor")}</th>
+                      {ordered.map((cs) => (
+                        <th key={cs.stock.symbol} style={{ minWidth: 160 }}>
+                          <button className="btn btn-link p-0 fw-semibold text-decoration-none" onClick={() => props.onSelect(cs.stock)}>{cs.stock.symbol}</button>
+                          <div className="small fw-normal text-secondary">{cs.stock.name}</div>
+                          <div className="small fw-normal">{inr(cs.stock.price)} · {displaySector(cs.stock)} · {t(capLabelKey(capCategory(cs.stock)))}</div>
+                          <div className="small fw-normal text-secondary">{t("asOf")} {cs.dataAsOf || "—"}</div>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {FACTOR_DEFS.filter((d) => d.group === g.id).map((def) => {
+                      const best = bestFor(def);
+                      return (
+                        <tr key={def.id}>
+                          <td>
+                            <div className="fw-semibold">{t(def.labelKey)}</div>
+                            <div className="small text-secondary">{t(def.explKey)}</div>
+                          </td>
+                          {ordered.map((cs) => {
+                            const cell = factorCell(def, cs);
+                            const isBest = cell.available && cell.numeric != null && best != null && cell.numeric === best;
+                            return (
+                              <td key={cs.stock.symbol} className={isBest ? "compare-best" : ""}>
+                                {cell.available ? cell.display : <span className="text-secondary">{t("compareNotAvailable")}</span>}
+                                {isBest && <span className="badge bg-success ms-1">{t("compareBest")}</span>}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {g.id === "sentiment" && (
+                <div className="card-footer small text-secondary">{t("compareNotAvailableNote")}</div>
+              )}
+            </div>
+          ))}
+          <p className="small text-secondary">{t("dataNote")}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StockDetailModal(props: { t: (k: string) => string; stock: Stock; indices: IndexQuote[]; onClose: () => void; compareSyms: string[]; onAddToCompare: (sym: string) => void; onRemoveFromCompare: (sym: string) => void }) {
   const { t, stock: s } = props;
   return (
     <div className="modal-backdrop-custom" onClick={props.onClose}>
@@ -971,6 +1628,10 @@ function StockDetailModal(props: { t: (k: string) => string; stock: Stock; indic
             <div className="mt-3">
               <div className="small fw-semibold mb-1">{t("flags")}</div>
               {flagStock(s).length ? <FlagChips flags={flagStock(s)} /> : <span className="small text-secondary">{t("noFlags")}</span>}
+            </div>
+            <div className="mt-3 d-flex gap-2 flex-wrap align-items-center">
+              <CompareButton t={t} symbol={s.symbol} inCompare={props.compareSyms.includes(s.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} />
+              <span className="small text-secondary">{displaySector(s)} · {t(capLabelKey(capCategory(s)))}</span>
             </div>
             {s.sample && <div className="alert alert-info small mt-3 mb-0">{t("sampleData")}</div>}
           </div>
