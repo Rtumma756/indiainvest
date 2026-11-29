@@ -1,0 +1,534 @@
+/**
+ * IndiaInvest "Genie" — a floating helper built on the app's own data.
+ *
+ * Client-side only: keyword/intent matching over a fixed knowledge base
+ * in English, Telugu and Gujarati. No API key, no backend call, no cost,
+ * no LLM — Genie answers from the app's live state (stocks, signals,
+ * Analyst Take, compare tray, paper account) and from fixed guidance
+ * text about how each feature works.
+ *
+ * Compliance: guidance answers that touch suggestions always carry the
+ * short disclaimer in the user's language. Signals are screening results,
+ * never recommendations. Genie never invents values: when the live data
+ * is still loading or unavailable it says so.
+ */
+import { buildAnalystTake } from "./analyst";
+import { inr0, mcapCr, pct } from "./format";
+import type { Lang } from "./i18n";
+import { sectorStats } from "./sectors";
+import type { IndexQuote, PaperState, Signal, Stock } from "./types";
+
+export interface GenieContext {
+  stocks: Stock[];
+  signals: Signal[];
+  indices: IndexQuote[];
+  loading: boolean;
+  sampleMode: boolean;
+  dataAsOf: string;
+  regimeLabel: string;
+  minRR: number;
+  compareSyms: string[];
+  paper: PaperState;
+}
+
+/** Detect the question's language from its script; fall back to the app language. */
+export function detectLang(text: string, fallback: Lang): Lang {
+  let te = 0;
+  let gu = 0;
+  for (const ch of text) {
+    const c = ch.codePointAt(0) ?? 0;
+    if (c >= 0x0c00 && c <= 0x0c7f) te++;
+    else if (c >= 0x0a80 && c <= 0x0aff) gu++;
+  }
+  if (te > 0 && te >= gu) return "te";
+  if (gu > 0) return "gu";
+  return fallback;
+}
+
+export const DISCLAIMER: Record<Lang, string> = {
+  en: "Signals only — not investment advice. Paper trading only; the app never places a live order.",
+  te: "సిగ్నల్స్ మాత్రమే — ఇది పెట్టుబడి సలహా కాదు. పేపర్ ట్రేడింగ్ మాత్రమే; ఈ యాప్ నిజమైన ఆర్డర్ వేయదు.",
+  gu: "ફક્ત સિગ્નલ — રોકાણ સલાહ નથી. ફક્ત પેપર ટ્રેડિંગ; એપ ક્યારેય લાઇવ ઓર્ડર મૂકતી નથી.",
+};
+
+/** Suggestion chips, in each language. `q` is the question the chip asks. */
+export interface Suggestion {
+  id: string;
+  label: Record<Lang, string>;
+  q: Record<Lang, string>;
+}
+
+export const SUGGESTIONS: Suggestion[] = [
+  {
+    id: "today",
+    label: { en: "What should I look at today?", te: "ఈరోజు నేను ఏమి చూడాలి?", gu: "આજે મારે શું જોવું જોઈએ?" },
+    q: { en: "What should I look at today?", te: "ఈరోజు నేను ఏమి చూడాలి?", gu: "આજે મારે શું જોવું જોઈએ?" },
+  },
+  {
+    id: "compare",
+    label: { en: "How do I compare stocks?", te: "స్టాక్‌లను ఎలా పోల్చాలి?", gu: "શેરની સરખામણી કેવી રીતે કરવી?" },
+    q: { en: "How do I compare stocks?", te: "స్టాక్‌లను ఎలా పోల్చాలి?", gu: "શેરની સરખામણી કેવી રીતે કરવી?" },
+  },
+  {
+    id: "gtt",
+    label: { en: "What is a GTT order?", te: "GTT ఆర్డర్ అంటే ఏమిటి?", gu: "GTT ઓર્ડર એટલે શું?" },
+    q: { en: "What is a GTT order?", te: "GTT ఆర్డర్ అంటే ఏమిటి?", gu: "GTT ઓર્ડર એટલે શું?" },
+  },
+  {
+    id: "paper",
+    label: { en: "How does paper trading work?", te: "పేపర్ ట్రేడింగ్ ఎలా పనిచేస్తుంది?", gu: "પેપર ટ્રેડિંગ કેવી રીતે કામ કરે છે?" },
+    q: { en: "How does paper trading work?", te: "పేపర్ ట్రేడింగ్ ఎలా పనిచేస్తుంది?", gu: "પેપર ટ્રેડિંગ કેવી રીતે કામ કરે છે?" },
+  },
+  {
+    id: "analyst",
+    label: { en: "What does the Analyst Take say?", te: "విశ్లేషకుల అభిప్రాయం ఏమి చెబుతోంది?", gu: "વિશ્લેષકનો અભિપ્રાય શું કહે છે?" },
+    q: { en: "What does the Analyst Take say?", te: "విశ్లేషకుల అభిప్రాయం ఏమి చెబుతోంది?", gu: "વિશ્લેષકનો અભિપ્રાય શું કહે છે?" },
+  },
+];
+
+const ZONE_LABEL: Record<Lang, Record<string, string>> = {
+  en: { demand: "demand", mid: "mid", supply: "supply", up: "up", flat: "flat", down: "down" },
+  te: { demand: "డిమాండ్", mid: "మధ్య", supply: "సరఫరా", up: "పైకి", flat: "సమతలం", down: "కిందికి" },
+  gu: { demand: "ડિમાન્ડ", mid: "વચ્ચે", supply: "સપ્લાય", up: "ઉપર", flat: "સપાટ", down: "નીચે" },
+};
+
+const REGIME_LABEL: Record<Lang, Record<string, string>> = {
+  en: { on: "Risk-on", off: "Risk-off", mixed: "Mixed" },
+  te: { on: "రిస్క్-ఆన్", off: "రిస్క్-ఆఫ్", mixed: "మిశ్రమం" },
+  gu: { on: "રિસ્ક-ઓન", off: "રિસ્ક-ઓફ", mixed: "મિશ્ર" },
+};
+
+type AnswerFn = (lang: Lang, ctx: GenieContext) => string;
+
+interface Intent {
+  id: string;
+  keywords: Record<Lang, string[]>;
+  answer: AnswerFn | Record<Lang, string>;
+}
+
+function fixed(text: Record<Lang, string>): (lang: Lang) => string {
+  return (lang) => text[lang];
+}
+
+function withDisclaimer(lang: Lang, body: string): string {
+  return `${body}\n\n${DISCLAIMER[lang]}`;
+}
+
+/* ---------------- Contextual answers (from live app state) ---------------- */
+
+function todayAnswer(lang: Lang, ctx: GenieContext): string {
+  if (ctx.loading || !ctx.stocks.length) {
+    return {
+      en: "The market data is still loading — give it a few seconds, then ask me again and I'll read out today's picture.",
+      te: "మార్కెట్ డేటా ఇంకా లోడ్ అవుతోంది — కొన్ని సెకన్లు ఆగి మళ్లీ అడగండి, నేటి పరిస్థితిని చెబుతాను.",
+      gu: "માર્કેટ ડેટા હજુ લોડ થઈ રહ્યો છે — થોડી સેકન્ડ રાહ જુઓ અને ફરી પૂછો, હું આજની સ્થિતિ કહીશ.",
+    }[lang];
+  }
+  const take = buildAnalystTake(ctx.stocks, ctx.indices, ctx.signals, ctx.regimeLabel, ctx.dataAsOf, ctx.sampleMode, ctx.minRR);
+  if (!take.hasData) {
+    return {
+      en: "Today's live data didn't load, so I can't read out a picture right now. Try the Refresh data button at the top, then ask me again.",
+      te: "నేటి లైవ్ డేటా లోడ్ కాలేదు, కాబట్టి ఇప్పుడు పరిస్థితి చెప్పలేను. పైన ఉన్న Refresh data బటన్ నొక్కి మళ్లీ అడగండి.",
+      gu: "આજનો લાઇવ ડેટા લોડ થયો નથી, તેથી હું અત્યારે સ્થિતિ કહી શકતો નથી. ઉપરનું Refresh data બટન દબાવીને ફરી પૂછો.",
+    }[lang];
+  }
+  const regimeKey = take.regimeKey === "regimeRiskOn" ? "on" : take.regimeKey === "regimeRiskOff" ? "off" : "mixed";
+  const regime = REGIME_LABEL[lang][regimeKey];
+  const top = take.topSignals.map((s) => `${s.symbol} ${s.score}`).join(", ") || "—";
+  const leaders = take.leaders.map((l) => `${l.sector} ${pct(l.changePct, 1)}`).join(", ") || "—";
+  const laggards = take.laggards.map((l) => `${l.sector} ${pct(l.changePct, 1)}`).join(", ") || "—";
+  const vix = take.watch.find((w) => w.kind === "vix");
+  const vixPart = vix
+    ? { en: `India VIX ${vix.vix} (${vix.level}).`, te: `India VIX ${vix.vix} (${vix.level}).`, gu: `India VIX ${vix.vix} (${vix.level}).` }[lang]
+    : "";
+  const body = {
+    en: `Here's today's picture (${take.asOfDate}). Market: ${regime}. ${take.breadthPct}% of the 200 stocks are in an uptrend; average score ${take.avgScore}/100. Top signals: ${top}. Best sectors: ${leaders}. Weakest: ${laggards}. ${vixPart}`,
+    te: `నేటి పరిస్థితి (${take.asOfDate}). మార్కెట్: ${regime}. 200 స్టాక్‌లలో ${take.breadthPct}% పైకి వెళ్తున్న ధోరణిలో ఉన్నాయి; సగటు స్కోరు ${take.avgScore}/100. అగ్ర సిగ్నల్స్: ${top}. ఉత్తమ రంగాలు: ${leaders}. బలహీనమైనవి: ${laggards}. ${vixPart}`,
+    gu: `આજની સ્થિતિ (${take.asOfDate}). માર્કેટ: ${regime}. 200 શેરમાંથી ${take.breadthPct}% ઉપરના વલણમાં છે; સરેરાશ સ્કોર ${take.avgScore}/100. ટોચના સિગ્નલ: ${top}. શ્રેષ્ઠ ક્ષેત્રો: ${leaders}. નબળા: ${laggards}. ${vixPart}`,
+  }[lang];
+  return withDisclaimer(lang, body);
+}
+
+function suggestAnswer(lang: Lang, ctx: GenieContext): string {
+  if (ctx.loading || !ctx.stocks.length) {
+    return {
+      en: "The data is still loading — ask me again in a few seconds and I'll read out the top signals.",
+      te: "డేటా ఇంకా లోడ్ అవుతోంది — కొన్ని సెకన్లు ఆగి మళ్లీ అడగండి, అగ్ర సిగ్నల్స్ చెబుతాను.",
+      gu: "ડેટા હજુ લોડ થઈ રહ્યો છે — થોડી સેકન્ડ પછી ફરી પૂછો, હું ટોચના સિગ્નલ કહીશ.",
+    }[lang];
+  }
+  const top = ctx.signals.slice(0, 3);
+  const lines = top.map(
+    (s) =>
+      ({
+        en: `${s.symbol} — score ${s.score}, entry ${inr0(s.entry)}, stop ${inr0(s.stop)}, target ${inr0(s.target)} (R:R ${s.rr.toFixed(1)})`,
+        te: `${s.symbol} — స్కోరు ${s.score}, ఎంట్రీ ${inr0(s.entry)}, స్టాప్ ${inr0(s.stop)}, లక్ష్యం ${inr0(s.target)} (R:R ${s.rr.toFixed(1)})`,
+        gu: `${s.symbol} — સ્કોર ${s.score}, એન્ટ્રી ${inr0(s.entry)}, સ્ટોપ ${inr0(s.stop)}, લક્ષ્ય ${inr0(s.target)} (R:R ${s.rr.toFixed(1)})`,
+      })[lang],
+  );
+  const compareNote =
+    ctx.compareSyms.length >= 2
+      ? {
+          en: `You have ${ctx.compareSyms.join(", ")} in Compare — open Compare to see the 29-factor table and the suggested pick.`,
+          te: `మీరు ${ctx.compareSyms.join(", ")} ను పోలికలో ఉంచారు — 29 అంశాల పట్టిక, సూచించిన ఎంపిక చూడటానికి Compare తెరవండి.`,
+          gu: `તમે ${ctx.compareSyms.join(", ")} સરખામણીમાં રાખ્યા છે — 29 પરિબળોનું ટેબલ અને સૂચવેલ પસંદગી જોવા Compare ખોલો.`,
+        }[lang]
+      : {
+          en: "To weigh a few names against each other, add 2 to 4 stocks to Compare.",
+          te: "కొన్ని పేర్లను ఒకదానితో ఒకటి పోల్చడానికి, 2 నుండి 4 స్టాక్‌లను Compareకు జోడించండి.",
+          gu: "થોડા નામોને એકબીજા સામે તોલવા, 2 થી 4 શેર Compareમાં ઉમેરો.",
+        }[lang];
+  const head = {
+    en: top.length ? "The screen's top signals today are:" : `No signal cleared the R:R ${ctx.minRR} bar today — the screen found nothing that passes every check.`,
+    te: top.length ? "ఈరోజు స్క్రీన్ అగ్ర సిగ్నల్స్:" : `నేడు ఏ సిగ్నల్ R:R ${ctx.minRR} గీతను దాటలేదు — ప్రతి పరీక్షలో పాస్ అయ్యేది స్క్రీన్‌కు ఏదీ దొరకలేదు.`,
+    gu: top.length ? "આજે સ્ક્રીનના ટોચના સિગ્નલ:" : `આજે કોઈ સિગ્નલ R:R ${ctx.minRR} રેખા પાર કરતું નથી — દરેક તપાસમાં પાસ થાય એવું સ્ક્રીનને કંઈ મળ્યું નથી.`,
+  }[lang];
+  return withDisclaimer(lang, [head, ...lines, compareNote].filter(Boolean).join("\n"));
+}
+
+function stockAnswer(stock: Stock, lang: Lang): string {
+  const z = ZONE_LABEL[lang];
+  const body = {
+    en: `${stock.name} (${stock.symbol}, ${stock.sector}) — ${inr0(stock.price)}, ${pct(stock.changePct, 2)} today. Score ${stock.score}/100. Trend: ${z[stock.trend]}. RSI ${Math.round(stock.rsi)}. Price is in the ${z[stock.zone]} zone — demand ${inr0(stock.demandLow)}–${inr0(stock.demandHigh)}, supply ${inr0(stock.supplyLow)}–${inr0(stock.supplyHigh)}. Dividend yield ${stock.divYield ? stock.divYield.toFixed(1) + "%" : "—"}, market cap ${stock.marketCapCr ? mcapCr(stock.marketCapCr) : "—"}.`,
+    te: `${stock.name} (${stock.symbol}, ${stock.sector}) — ${inr0(stock.price)}, ఈరోజు ${pct(stock.changePct, 2)}. స్కోరు ${stock.score}/100. ధోరణి: ${z[stock.trend]}. RSI ${Math.round(stock.rsi)}. ధర ${z[stock.zone]} జోన్‌లో ఉంది — డిమాండ్ ${inr0(stock.demandLow)}–${inr0(stock.demandHigh)}, సరఫరా ${inr0(stock.supplyLow)}–${inr0(stock.supplyHigh)}. డివిడెండ్ యీల్డ్ ${stock.divYield ? stock.divYield.toFixed(1) + "%" : "—"}, మార్కెట్ క్యాప్ ${stock.marketCapCr ? mcapCr(stock.marketCapCr) : "—"}.`,
+    gu: `${stock.name} (${stock.symbol}, ${stock.sector}) — ${inr0(stock.price)}, આજે ${pct(stock.changePct, 2)}. સ્કોર ${stock.score}/100. વલણ: ${z[stock.trend]}. RSI ${Math.round(stock.rsi)}. ભાવ ${z[stock.zone]} ઝોનમાં છે — ડિમાન્ડ ${inr0(stock.demandLow)}–${inr0(stock.demandHigh)}, સપ્લાય ${inr0(stock.supplyLow)}–${inr0(stock.supplyHigh)}. ડિવિડન્ડ યીલ્ડ ${stock.divYield ? stock.divYield.toFixed(1) + "%" : "—"}, માર્કેટ કેપ ${stock.marketCapCr ? mcapCr(stock.marketCapCr) : "—"}.`,
+  }[lang];
+  return withDisclaimer(lang, body);
+}
+
+/** Find a stock the user is asking about — by symbol, or by a word in its name. */
+export function findStock(text: string, stocks: Stock[]): Stock | null {
+  const upper = text.toUpperCase();
+  const tokens = upper.split(/[^A-Z0-9]+/).filter((t) => t.length >= 3);
+  for (const t of tokens) {
+    const hit = stocks.find((s) => s.symbol === t);
+    if (hit) return hit;
+  }
+  const lower = text.toLowerCase();
+  const byName = stocks.find((s) => {
+    const words = s.name.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4);
+    return words.some((w) => lower.includes(w));
+  });
+  return byName ?? null;
+}
+
+/* ---------------- Knowledge base ---------------- */
+
+const INTENTS: Intent[] = [
+  {
+    id: "greeting",
+    keywords: {
+      en: ["hello", "hi", "hey", "namaste", "good morning", "good afternoon", "good evening"],
+      te: ["నమస్కారం", "హలో", "హాయ్"],
+      gu: ["નમસ્તે", "હેલો", "હાય"],
+    },
+    answer: fixed({
+      en: "Hello! I'm Genie, your helper for IndiaInvest. Ask me how to use any part of the app — signals, Compare, sectors, paper trading, GTT orders — or ask what to look at today. What would you like to know?",
+      te: "నమస్కారం! నేను జీనీ, IndiaInvest వాడటంలో మీకు సహాయం చేస్తాను. సిగ్నల్స్, పోలిక, రంగాలు, పేపర్ ట్రేడింగ్, GTT ఆర్డర్లు — ఏదైనా అడగండి, లేదా ఈరోజు ఏమి చూడాలో అడగండి. మీకు ఏమి తెలుసుకోవాలి?",
+      gu: "નમસ્તે! હું જીની છું, IndiaInvest વાપરવામાં તમારી મદદ કરીશ. સિગ્નલ, સરખામણી, ક્ષેત્રો, પેપર ટ્રેડિંગ, GTT ઓર્ડર — કંઈ પણ પૂછો, અથવા આજે શું જોવું તે પૂછો. તમે શું જાણવા માંગો છો?",
+    }),
+  },
+  {
+    id: "today",
+    keywords: {
+      en: ["today", "look at", "what should i", "what to look", "what to do today", "market today"],
+      te: ["ఈరోజు", "ఇవాళ", "నేడు", "ఏమి చూడాలి"],
+      gu: ["આજે", "આજ", "શું જોવું"],
+    },
+    answer: todayAnswer,
+  },
+  {
+    id: "analyst",
+    keywords: {
+      en: ["analyst", "analyst take", "summary", "market view"],
+      te: ["విశ్లేషక", "విశ్లేషకుల", "అభిప్రాయం"],
+      gu: ["વિશ્લેષક", "અભિપ્રાય"],
+    },
+    answer: (lang, ctx) => {
+      const expl = fixed({
+        en: "The Analyst Take is a daily, rule-based summary built from today's data — no AI writes it. It shows the market regime, what share of stocks are in an uptrend, the average score, the best and weakest sectors, the top signals, and things to watch like India VIX, oversold or overbought stocks, and demand-zone setups. It is information and education only.",
+        te: "విశ్లేషకుల అభిప్రాయం అనేది నేటి డేటా నుండి నియమాల ఆధారంగా తయారైన రోజువారీ సారాంశం — దీన్ని ఏ AI రాయదు. మార్కెట్ పరిస్థితి, ఎంత శాతం స్టాక్‌లు పైకి వెళ్తున్న ధోరణిలో ఉన్నాయి, సగటు స్కోరు, ఉత్తమ మరియు బలహీన రంగాలు, అగ్ర సిగ్నల్స్, India VIX, ఓవర్‌సోల్డ్ లేదా ఓవర్‌బాట్ స్టాక్‌లు, డిమాండ్-జోన్ సెటప్‌లు వంటి గమనించదగ్గ విషయాలు కనిపిస్తాయి. ఇది సమాచారం మరియు విద్య కోసం మాత్రమే.",
+        gu: "વિશ્લેષકનો અભિપ્રાય એ આજના ડેટા પરથી નિયમોના આધારે બનેલો દૈનિક સારાંશ છે — તે કોઈ AI લખતું નથી. બજારની સ્થિતિ, કેટલા ટકા શેર ઉપરના વલણમાં છે, સરેરાશ સ્કોર, શ્રેષ્ઠ અને નબળા ક્ષેત્રો, ટોચના સિગ્નલ, અને India VIX, ઓવરસોલ્ડ કે ઓવરબોટ શેર, ડિમાન્ડ-ઝોન સેટઅપ જેવી ધ્યાન આપવા જેવી બાબતો દેખાય છે. તે માત્ર માહિતી અને શિક્ષણ માટે છે.",
+      })(lang);
+      return `${todayAnswer(lang, ctx)}\n\n${expl}`;
+    },
+  },
+  {
+    id: "suggest",
+    keywords: {
+      en: ["suggest", "recommend", "what should i buy", "which stock", "best stock", "should i invest", "pick one"],
+      te: ["సూచించు", "సిఫార్సు", "ఏ స్టాక్", "ఏది కొనాలి"],
+      gu: ["સૂચવો", "ભલામણ", "કયો શેર", "શું ખરીદવું"],
+    },
+    answer: suggestAnswer,
+  },
+  {
+    id: "compare",
+    keywords: {
+      en: ["compare", "comparison", "versus", "side by side"],
+      te: ["పోల్చు", "పోలిక", "సరిపోల్చు", "కంపేర్"],
+      gu: ["સરખાવો", "સરખામણી"],
+    },
+    answer: (lang, ctx) =>
+      withDisclaimer(
+        lang,
+        fixed({
+          en: "Compare lets you place 2 to 4 stocks side by side on 29 factors. Tap '+ Compare' on any stock row, or 'Add to compare' in a stock's detail card, then tap 'Compare now'. The table highlights the best value in each row. The composite score blends value (30%), quality (25%), momentum (25%) and supply & demand (20%). The suggested pick is the highest score that also passes every check — cheap, growing, in an uptrend, its sector not falling, not in a supply zone, and RSI below 70. If no stock passes everything, the app says so honestly instead of picking one. Compare always pulls the latest data when it opens, and each column shows its as-of time.",
+          te: "పోలికలో 2 నుండి 4 స్టాక్‌లను 29 అంశాలపై పక్కపక్కనే చూడవచ్చు. ఏ స్టాక్ వరుసలోనైనా '+ పోలిక' నొక్కండి, లేదా స్టాక్ వివరాల్లో 'పోలికకు జోడించండి' నొక్కి, తర్వాత 'ఇప్పుడు పోల్చండి' నొక్కండి. ప్రతి వరుసలో ఉత్తమ విలువను హైలైట్ చేస్తారు. మొత్తం స్కోరులో విలువ (30%), నాణ్యత (25%), మొమెంటం (25%), సరఫరా & డిమాండ్ (20%) కలుస్తాయి. సూచించిన ఎంపిక అంటే అత్యధిక స్కోరు ఉన్నది, అది ప్రతి పరీక్షలోనూ పాస్ కావాలి — చౌకగా, పెరుగుతూ, పైకి వెళ్తున్న ధోరణిలో, దాని రంగం పడకుండా, సరఫరా జోన్‌లో లేకుండా, RSI 70 కంటే తక్కువగా ఉండాలి. ఏ స్టాక్ అన్ని పరీక్షలు పాస్ కాకపోతే, యాప్ నిజాయితీగా అదే చెబుతుంది. పోలిక తెరిచిన ప్రతిసారీ తాజా డేటా వస్తుంది, ప్రతి నిలువు వరుసలో సమయం కనిపిస్తుంది.",
+          gu: "સરખામણીમાં 2 થી 4 શેરને 29 પરિબળો પર બાજુબાજુ જોઈ શકો છો. કોઈપણ શેરની હરોળમાં '+ સરખામણી' દબાવો, અથવા શેરની વિગતોમાં 'સરખામણીમાં ઉમેરો' દબાવીને પછી 'હવે સરખાવો' દબાવો. દરેક હરોળમાં શ્રેષ્ઠ મૂલ્ય હાઇલાઇટ થાય છે. કુલ સ્કોરમાં મૂલ્ય (30%), ગુણવત્તા (25%), મોમેન્ટમ (25%) અને સપ્લાય અને ડિમાન્ડ (20%) ભળે છે. સૂચવેલ પસંદગી એટલે સૌથી વધુ સ્કોર ધરાવતો શેર, જે દરેક તપાસમાં પાસ થાય — સસ્તો, વધતો, ઉપરના વલણમાં, તેનું ક્ષેત્ર ઘટતું ન હોય, સપ્લાય ઝોનમાં ન હોય, અને RSI 70થી ઓછો હોય. કોઈ શેર બધી તપાસ પાસ ન કરે તો એપ પ્રામાણિકપણે એ જ કહે છે. સરખામણી ખૂલે ત્યારે હંમેશા તાજો ડેટા આવે છે, અને દરેક કૉલમમાં સમય દેખાય છે.",
+        })(lang),
+      ),
+  },
+  {
+    id: "signals",
+    keywords: {
+      en: ["signal", "top 20", "buy signal", "buy signals", "setup"],
+      te: ["సిగ్నల్", "సిగ్నల్స్", "టాప్ 20"],
+      gu: ["સિગ્નલ", "ટોપ 20"],
+    },
+    answer: (lang, ctx) =>
+      withDisclaimer(
+        lang,
+        fixed({
+          en: `Today's Buy Signals lists the setups the screen found today. Each signal shows its entry price, stop-loss, target and risk-to-reward — the app only shows setups with R:R of ${ctx.minRR} or more (you can change that minimum on the Signals page). It also shows why it flagged the stock and any caution flags, like overbought or downtrend. A signal is a screening result, not a buy order — the app never places a live order.`,
+          te: `నేటి కొనుగోలు సిగ్నల్స్‌లో ఈరోజు స్క్రీన్ కనుగొన్న సెటప్‌లు ఉంటాయి. ప్రతి సిగ్నల్‌లో ఎంట్రీ ధర, స్టాప్-లాస్, లక్ష్యం, రిస్క్:రివార్డ్ ఉంటాయి — యాప్ R:R ${ctx.minRR} లేదా అంతకంటే ఎక్కువ ఉన్న సెటప్‌లను మాత్రమే చూపిస్తుంది (Signals పేజీలో ఈ కనీసాన్ని మార్చవచ్చు). స్టాక్‌ను ఎందుకు గుర్తించిందో, ఓవర్‌బాట్ లేదా డౌన్‌ట్రెండ్ వంటి హెచ్చరికలు కూడా కనిపిస్తాయి. సిగ్నల్ అంటే స్క్రీనింగ్ ఫలితం, కొనుగోలు ఆర్డర్ కాదు — యాప్ నిజమైన ఆర్డర్ వేయదు.`,
+          gu: `આજના ખરીદી સિગ્નલમાં આજે સ્ક્રીને શોધેલા સેટઅપ છે. દરેક સિગ્નલમાં એન્ટ્રી કિંમત, સ્ટોપ-લોસ, લક્ષ્ય અને રિસ્ક:રિવોર્ડ હોય છે — એપ ફક્ત R:R ${ctx.minRR} કે તેથી વધુ ધરાવતા સેટઅપ જ બતાવે છે (Signals પેજ પર આ લઘુત્તમ બદલી શકો છો). શેર કેમ પસંદ થયો અને ઓવરબોટ કે ડાઉનટ્રેન્ડ જેવી ચેતવણીઓ પણ દેખાય છે. સિગ્નલ એટલે સ્ક્રીનિંગ પરિણામ, ખરીદી ઓર્ડર નહીં — એપ ક્યારેય લાઇવ ઓર્ડર મૂકતી નથી.`,
+        })(lang),
+      ),
+  },
+  {
+    id: "zones",
+    keywords: {
+      en: ["demand", "supply", "zone", "zones"],
+      te: ["డిమాండ్", "సరఫరా", "జోన్"],
+      gu: ["ડિમાન્ડ", "સપ્લાય", "ઝોન"],
+    },
+    answer: (lang, ctx) =>
+      withDisclaimer(
+        lang,
+        fixed({
+          en: "Supply and demand zones are price ranges where buyers or sellers were strong before. A demand zone is a range near recent lows where buyers stepped in — the app looks for entries there. A supply zone is a range near recent highs where sellers stepped in — price often struggles there. On each stock you will see its demand zone, supply zone, and which zone the price is in now: demand, mid, or supply. Buying in a demand zone with a stop below it is the app's core setup.",
+          te: "సరఫరా మరియు డిమాండ్ జోన్‌లు అంటే ఇంతకు ముందు కొనుగోలుదారులు లేదా అమ్మకందారులు బలంగా ఉన్న ధరల పరిధులు. డిమాండ్ జోన్ అంటే ఇటీవలి కనిష్ఠాల దగ్గర కొనుగోలుదారులు వచ్చిన పరిధి — యాప్ అక్కడ ఎంట్రీలు వెతుకుతుంది. సరఫరా జోన్ అంటే ఇటీవలి గరిష్ఠాల దగ్గర అమ్మకందారులు వచ్చిన పరిధి — ధర అక్కడ తరచూ ఇబ్బంది పడుతుంది. ప్రతి స్టాక్‌లో దాని డిమాండ్ జోన్, సరఫరా జోన్, ప్రస్తుత ధర ఏ జోన్‌లో ఉందో (డిమాండ్, మధ్య, సరఫరా) కనిపిస్తుంది. డిమాండ్ జోన్‌లో కొని, దాని కింద స్టాప్ పెట్టడం యాప్ ప్రధాన సెటప్.",
+          gu: "સપ્લાય અને ડિમાન્ડ ઝોન એટલે એવી કિંમતની શ્રેણી જ્યાં પહેલાં ખરીદદારો કે વેચનારાઓ મજબૂત હતા. ડિમાન્ડ ઝોન એટલે તાજેતરના નીચા ભાવ પાસે ખરીદદારો આવ્યા હોય તેવી શ્રેણી — એપ ત્યાં એન્ટ્રી શોધે છે. સપ્લાય ઝોન એટલે તાજેતરના ઊંચા ભાવ પાસે વેચનારાઓ આવ્યા હોય તેવી શ્રેણી — ભાવ ત્યાં ઘણીવાર અટકે છે. દરેક શેરમાં તેનો ડિમાન્ડ ઝોન, સપ્લાય ઝોન અને હાલનો ભાવ કયા ઝોનમાં છે (ડિમાન્ડ, વચ્ચે, સપ્લાય) તે દેખાય છે. ડિમાન્ડ ઝોનમાં ખરીદીને તેની નીચે સ્ટોપ મૂકવો એ એપનો મુખ્ય સેટઅપ છે.",
+        })(lang),
+      ),
+  },
+  {
+    id: "sectors",
+    keywords: {
+      en: ["sector", "sectors", "industry"],
+      te: ["రంగం", "రంగాలు", "సెక్టార్"],
+      gu: ["ક્ષેત્ર", "સેક્ટર"],
+    },
+    answer: (lang, ctx) => {
+      const stats = sectorStats(ctx.stocks);
+      const top = stats.slice(0, 2).map((s) => `${s.sector} ${pct(s.avgChange, 1)}`).join(", ");
+      const bottom = stats.slice(-2).reverse().map((s) => `${s.sector} ${pct(s.avgChange, 1)}`).join(", ");
+      const live =
+        stats.length > 0
+          ? {
+              en: ` Right now the strongest sectors are ${top}; the weakest are ${bottom}.`,
+              te: ` ప్రస్తుతం బలమైన రంగాలు ${top}; బలహీనమైనవి ${bottom}.`,
+              gu: ` અત્યારે સૌથી મજબૂત ક્ષેત્રો ${top} છે; નબળા ${bottom} છે.`,
+            }[lang]
+          : "";
+      return withDisclaimer(
+        lang,
+        fixed({
+          en: `The Sectors view groups all 200 stocks into 21 sectors and shows each sector's day change, how many stocks are up or down (breadth), and its leaders and laggards. Tap a sector to see its stocks, or tap 'Compare top 3 in this sector' to compare its three best stocks side by side. Sectors help you see whether a move is one stock's story or the whole sector moving.${live}`,
+          te: `రంగాల పేజీలో 200 స్టాక్‌లను 21 రంగాలుగా విభజించి, ప్రతి రంగం రోజు మార్పు, ఎన్ని స్టాక్‌లు పైకి/కిందికి వెళ్లాయి (బ్రెడ్త్), అగ్రస్థానంలో ఉన్నవి, వెనుకబడినవి చూపిస్తారు. ఒక రంగాన్ని నొక్కితే దాని స్టాక్‌లు కనిపిస్తాయి, లేదా 'ఈ రంగంలో అగ్ర 3 పోల్చండి' నొక్కితే దాని మూడు ఉత్తమ స్టాక్‌లను పక్కపక్కనే పోల్చవచ్చు. ఒక కదలిక ఒక్క స్టాక్ కథో, మొత్తం రంగం కదులుతోందో రంగాలు చూపిస్తాయి.${live}`,
+          gu: `ક્ષેત્રો પેજમાં 200 શેરને 21 ક્ષેત્રોમાં વહેંચીને દરેક ક્ષેત્રનો દિવસનો ફેરફાર, કેટલા શેર ઉપર કે નીચે ગયા (બ્રેડ્થ), અને તેના આગેવાનો તથા પાછળ રહેલા શેર બતાવે છે. ક્ષેત્ર દબાવો તો તેના શેર દેખાય છે, અથવા 'આ ક્ષેત્રના ટોચના 3 સરખાવો' દબાવો તો તેના ત્રણ શ્રેષ્ઠ શેરની સરખામણી થાય છે. કોઈ હલચલ એક શેરની વાત છે કે આખું ક્ષેત્ર હલી રહ્યું છે તે ક્ષેત્રો બતાવે છે.${live}`,
+        })(lang),
+      );
+    },
+  },
+  {
+    id: "backtest",
+    keywords: {
+      en: ["backtest", "back test", "backtesting", "history test"],
+      te: ["బ్యాక్‌టెస్ట్", "బ్యాక్‌టెస్టింగ్"],
+      gu: ["બેકટેસ્ટ", "બેકટેસ્ટિંગ"],
+    },
+    answer: (lang, ctx) =>
+      withDisclaimer(
+        lang,
+        fixed({
+          en: "Backtesting checks a strategy against real past prices. Pick a stock and a strategy, and the app runs it over 2 years of real daily bars and shows total return, maximum fall (drawdown), win rate, number of trades, and whether the strategy passes, needs watching, or fails. It also has a walk-forward check and an auto-tune that tries nearby settings. Past results never promise future results — a backtest is a history check, not a guarantee.",
+          te: "బ్యాక్‌టెస్టింగ్ అంటే ఒక వ్యూహాన్ని నిజమైన గత ధరలపై పరీక్షించడం. ఒక స్టాక్, ఒక వ్యూహం ఎంచుకుంటే, యాప్ 2 సంవత్సరాల నిజమైన రోజువారీ డేటాపై నడిపి మొత్తం రాబడి, గరిష్ఠ పతనం (డ్రాడౌన్), గెలుపు శాతం, ట్రేడ్‌ల సంఖ్య, వ్యూహం పాస్ అయిందో, గమనించాలో, ఫెయిల్ అయిందో చూపిస్తుంది. వాక్-ఫార్వర్డ్ పరీక్ష, ఆటో-ట్యూన్ కూడా ఉన్నాయి. గత ఫలితాలు భవిష్యత్తుకు హామీ ఇవ్వవు — బ్యాక్‌టెస్ట్ అనేది చరిత్ర పరీక్ష, హామీ కాదు.",
+          gu: "બેકટેસ્ટિંગ એટલે કોઈ વ્યૂહરચનાને સાચા ભૂતકાળના ભાવ પર ચકાસવી. શેર અને વ્યૂહરચના પસંદ કરો તો એપ 2 વર્ષના સાચા દૈનિક ડેટા પર ચલાવીને કુલ વળતર, મહત્તમ ઘટાડો (ડ્રોડાઉન), જીતનો દર, ટ્રેડની સંખ્યા અને વ્યૂહરચના પાસ થઈ કે ધ્યાન રાખવું કે નિષ્ફળ તે બતાવે છે. વોક-ફોરવર્ડ તપાસ અને ઓટો-ટ્યૂન પણ છે. ભૂતકાળના પરિણામો ભવિષ્યની ખાતરી આપતા નથી — બેકટેસ્ટ એ ઇતિહાસની તપાસ છે, ખાતરી નહીં.",
+        })(lang),
+      ),
+  },
+  {
+    id: "paper",
+    keywords: {
+      en: ["paper trading", "paper trade", "virtual", "practice", "practice trading"],
+      te: ["పేపర్ ట్రేడింగ్", "పేపర్", "వర్చువల్"],
+      gu: ["પેપર ટ્રેડિંગ", "પેપર", "વર્ચ્યુઅલ"],
+    },
+    answer: (lang, ctx) => {
+      const cash = inr0(ctx.paper.cash);
+      const pos = ctx.paper.positions.length;
+      const live = {
+        en: ` Your paper account now has ${cash} cash and ${pos} open position${pos === 1 ? "" : "s"}.`,
+        te: ` మీ పేపర్ ఖాతాలో ఇప్పుడు ${cash} నగదు, ${pos} తెరిచిన స్థానాలు ఉన్నాయి.`,
+        gu: ` તમારા પેપર ખાતામાં અત્યારે ${cash} રોકડ અને ${pos} ખુલ્લી પોઝિશન છે.`,
+      }[lang];
+      return withDisclaimer(
+        lang,
+        fixed({
+          en: `Paper trading lets you practise with a virtual ₹10,00,000 — no real money, no broker, no live orders. Go to Paper Trading, pick a stock, choose a quantity and buy. Your cash, positions and trade journal update as prices move. You can sell a position, set a GTT trigger, or buy a basket of the top signals. Use 'Reset' to start over with ₹10,00,000 again.${live}`,
+          te: `పేపర్ ట్రేడింగ్‌లో వర్చువల్ ₹10,00,000తో అభ్యాసం చేయవచ్చు — నిజమైన డబ్బు లేదు, బ్రోకర్ లేదు, నిజమైన ఆర్డర్లు లేవు. Paper Trading పేజీకి వెళ్లి, ఒక స్టాక్ ఎంచుకుని, పరిమాణం ఎంచుకుని కొనండి. ధరలు మారేకొద్దీ మీ నగదు, స్థానాలు, ట్రేడ్ జర్నల్ మారుతాయి. స్థానాన్ని అమ్మవచ్చు, GTT ట్రిగ్గర్ పెట్టవచ్చు, లేదా అగ్ర సిగ్నల్స్ బాస్కెట్ కొనవచ్చు. 'Reset' నొక్కితే ₹10,00,000తో మళ్లీ మొదలుపెట్టవచ్చు.${live}`,
+          gu: `પેપર ટ્રેડિંગમાં વર્ચ્યુઅલ ₹10,00,000થી પ્રેક્ટિસ કરી શકો છો — સાચા પૈસા નહીં, બ્રોકર નહીં, લાઇવ ઓર્ડર નહીં. Paper Trading પેજ પર જઈને શેર પસંદ કરો, જથ્થો પસંદ કરો અને ખરીદો. ભાવ બદલાય તેમ તમારી રોકડ, પોઝિશન અને ટ્રેડ જર્નલ બદલાય છે. પોઝિશન વેચી શકો છો, GTT ટ્રિગર મૂકી શકો છો, અથવા ટોચના સિગ્નલની બાસ્કેટ ખરીદી શકો છો. 'Reset' દબાવો તો ₹10,00,000થી ફરી શરૂ કરી શકો છો.${live}`,
+        })(lang),
+      );
+    },
+  },
+  {
+    id: "gtt",
+    keywords: {
+      en: ["gtt", "good till triggered", "trigger order"],
+      te: ["gtt", "జిటిటి"],
+      gu: ["gtt", "જીટીટી"],
+    },
+    answer: (lang, ctx) =>
+      withDisclaimer(
+        lang,
+        fixed({
+          en: "A GTT (Good Till Triggered) order is an instruction that waits for a price. In Paper Trading, pick a stock, set a target price or a stop price, a quantity, and arm it. When the live price touches your trigger, the GTT fires and the paper trade happens automatically. It stays armed until it fires — it is how you plan an exit without watching the screen all day. This is paper-only; it never places a real order.",
+          te: "GTT (Good Till Triggered) ఆర్డర్ అంటే ఒక ధర కోసం వేచి ఉండే సూచన. Paper Tradingలో ఒక స్టాక్ ఎంచుకుని, లక్ష్య ధర లేదా స్టాప్ ధర, పరిమాణం పెట్టి ఆర్మ్ చేయండి. నిజమైన ధర మీ ట్రిగ్గర్‌ను తాకినప్పుడు GTT పనిచేసి పేపర్ ట్రేడ్ జరుగుతుంది. అది పనిచేసేవరకు ఆర్మ్‌లోనే ఉంటుంది — రోజంతా స్క్రీన్ చూడకుండా నిష్క్రమణ ప్లాన్ చేసే మార్గం ఇది. ఇది పేపర్ మాత్రమే; నిజమైన ఆర్డర్ వేయదు.",
+          gu: "GTT (Good Till Triggered) ઓર્ડર એટલે કોઈ કિંમતની રાહ જોતી સૂચના. Paper Tradingમાં શેર પસંદ કરો, લક્ષ્ય કિંમત કે સ્ટોપ કિંમત અને જથ્થો નાખીને તેને આર્મ કરો. જ્યારે લાઇવ ભાવ તમારા ટ્રિગરને સ્પર્શે ત્યારે GTT ચાલુ થાય છે અને પેપર ટ્રેડ થાય છે. તે ચાલુ થાય ત્યાં સુધી આર્મ રહે છે — આખો દિવસ સ્ક્રીન જોયા વિના બહાર નીકળવાનું આયોજન કરવાનો આ રસ્તો છે. આ ફક્ત પેપર છે; સાચો ઓર્ડર ક્યારેય મૂકતો નથી.",
+        })(lang),
+      ),
+  },
+  {
+    id: "basket",
+    keywords: {
+      en: ["basket", "basket buy"],
+      te: ["బాస్కెట్"],
+      gu: ["બાસ્કેટ"],
+    },
+    answer: (lang, ctx) =>
+      withDisclaimer(
+        lang,
+        fixed({
+          en: "A basket buy splits one amount across the top signals in one go. In Paper Trading, set your basket amount (default ₹50,000) and tap Buy basket — the app divides it equally among the top 5 signals and buys them as paper trades. It is a quick way to practise holding several signals at once instead of buying one by one.",
+          te: "బాస్కెట్ కొనుగోలు అంటే ఒక మొత్తాన్ని అగ్ర సిగ్నల్స్‌లో ఒకేసారి విభజించడం. Paper Tradingలో బాస్కెట్ మొత్తం పెట్టండి (డిఫాల్ట్ ₹50,000) మరియు 'Buy basket' నొక్కండి — యాప్ దాన్ని అగ్ర 5 సిగ్నల్స్‌లో సమానంగా విభజించి పేపర్ ట్రేడ్‌లుగా కొంటుంది. ఒక్కొక్కటిగా కొనకుండా అనేక సిగ్నల్స్‌ను ఒకేసారి పట్టుకోవడం అభ్యాసం చేయడానికి త్వరిత మార్గం ఇది.",
+          gu: "બાસ્કેટ ખરીદી એટલે એક રકમને ટોચના સિગ્નલમાં એકસાથે વહેંચવી. Paper Tradingમાં બાસ્કેટ રકમ નાખો (ડિફોલ્ટ ₹50,000) અને 'Buy basket' દબાવો — એપ તેને ટોચના 5 સિગ્નલમાં સરખે ભાગે વહેંચીને પેપર ટ્રેડ તરીકે ખરીદે છે. એક પછી એક ખરીદવાને બદલે ઘણા સિગ્નલ એકસાથે રાખવાની પ્રેક્ટિસ કરવાનો આ ઝડપી રસ્તો છે.",
+        })(lang),
+      ),
+  },
+  {
+    id: "rules",
+    keywords: {
+      en: ["rule builder", "rule", "screen builder", "custom screen", "no-code"],
+      te: ["రూల్", "నియమం"],
+      gu: ["રૂલ", "નિયમ"],
+    },
+    answer: (lang, ctx) =>
+      withDisclaimer(
+        lang,
+        fixed({
+          en: "The Rule Builder lets you build your own screen without code. Go to Rule Builder, pick a field — like RSI, score, price vs 50-day average, zone, day change or dividend yield — pick a condition (less than, more than, equal to) and a value, and add as many conditions as you like. Save the rule with a name, and run it against the 200 stocks to see what matches.",
+          te: "రూల్ బిల్డర్‌లో కోడ్ లేకుండా మీ స్వంత స్క్రీన్ తయారుచేసుకోవచ్చు. Rule Builderకు వెళ్లి ఒక ఫీల్డ్ ఎంచుకోండి — RSI, స్కోరు, 50 రోజుల సగటుతో ధర, జోన్, రోజు మార్పు లేదా డివిడెండ్ యీల్డ్ — ఒక షరతు (కంటే తక్కువ, కంటే ఎక్కువ, సమానం) మరియు విలువ ఎంచుకుని, ఎన్ని షరతులైనా జోడించండి. రూల్‌కు పేరు పెట్టి సేవ్ చేసి, 200 స్టాక్‌లపై నడిపితే ఏవి సరిపోతాయో చూపిస్తుంది.",
+          gu: "રૂલ બિલ્ડરમાં કોડ વિના તમારું પોતાનું સ્ક્રીન બનાવી શકો છો. Rule Builder પર જઈને એક ફીલ્ડ પસંદ કરો — RSI, સ્કોર, 50 દિવસની સરેરાશ સામે ભાવ, ઝોન, દિવસનો ફેરફાર કે ડિવિડન્ડ યીલ્ડ — એક શરત (ઓછું, વધુ, બરાબર) અને મૂલ્ય પસંદ કરીને ગમે તેટલી શરતો ઉમેરો. નિયમને નામ આપીને સાચવો અને 200 શેર પર ચલાવો તો શું મેળ ખાય છે તે દેખાય છે.",
+        })(lang),
+      ),
+  },
+  {
+    id: "watchlist",
+    keywords: {
+      en: ["watchlist", "watch list", "follow", "track a stock"],
+      te: ["వాచ్‌లిస్ట్", "వాచ్"],
+      gu: ["વોચલિસ્ટ", "વોચ"],
+    },
+    answer: fixed({
+      en: "IndiaInvest does not have a saved watchlist yet. To keep an eye on stocks you follow, use the search on the Dashboard to look a stock up, or tap '+ Compare' on its row — the compare tray at the bottom keeps your picks until you clear it, and you can compare up to 4 at a time. The Dashboard's Top 20 and Rankings always show the freshest scores.",
+      te: "IndiaInvestలో ఇంకా సేవ్ చేసిన వాచ్‌లిస్ట్ లేదు. మీరు అనుసరించే స్టాక్‌లను గమనించడానికి, Dashboardలో సెర్చ్‌తో స్టాక్‌ను వెతకండి, లేదా దాని వరుసలో '+ పోలిక' నొక్కండి — దిగువన ఉన్న పోలిక ట్రే మీ ఎంపికలను మీరు తొలగించేవరకు ఉంచుతుంది, ఒకేసారి 4 వరకు పోల్చవచ్చు. Dashboardలో Top 20, Rankings ఎప్పుడూ తాజా స్కోర్‌లు చూపిస్తాయి.",
+      gu: "IndiaInvestમાં હજુ સાચવેલી વોચલિસ્ટ નથી. તમે અનુસરતા શેર પર નજર રાખવા Dashboardમાં સર્ચથી શેર શોધો, અથવા તેની હરોળમાં '+ સરખામણી' દબાવો — નીચેની સરખામણી ટ્રે તમારી પસંદગી તમે સાફ કરો ત્યાં સુધી રાખે છે, અને એકસાથે 4 સુધી સરખાવી શકો છો. Dashboardના Top 20 અને Rankings હંમેશા તાજા સ્કોર બતાવે છે.",
+    }),
+  },
+  {
+    id: "factors",
+    keywords: {
+      en: ["score", "scoring", "factor", "factors", "what does the score", "composite"],
+      te: ["స్కోరు", "స్కోర్", "ఫ్యాక్టర్"],
+      gu: ["સ્કોર", "ફેક્ટર"],
+    },
+    answer: (lang, ctx) =>
+      withDisclaimer(
+        lang,
+        fixed({
+          en: "Every stock gets a score out of 100 from four groups. Value (30%) — is the price reasonable for what the company earns? Quality (25%) — is the business growing and profitable? Momentum (25%) — is the price in an uptrend with strength? Supply & demand (20%) — is the price near a demand zone with room to a target? The score is a screening number, not a verdict — always read it with the trend, the zone and the flags.",
+          te: "ప్రతి స్టాక్‌కు నాలుగు సమూహాల నుండి 100కి స్కోరు వస్తుంది. విలువ (30%) — కంపెనీ సంపాదనకు ధర సరైనదా? నాణ్యత (25%) — వ్యాపారం పెరుగుతూ, లాభదాయకంగా ఉందా? మొమెంటం (25%) — ధర బలంతో పైకి వెళ్తున్న ధోరణిలో ఉందా? సరఫరా & డిమాండ్ (20%) — ధర డిమాండ్ జోన్ దగ్గర, లక్ష్యానికి చోటుతో ఉందా? స్కోరు అనేది స్క్రీనింగ్ సంఖ్య, తీర్పు కాదు — దాన్ని ధోరణి, జోన్, ఫ్లాగ్‌లతో కలిపి చదవండి.",
+          gu: "દરેક શેરને ચાર જૂથોમાંથી 100માંથી સ્કોર મળે છે. મૂલ્ય (30%) — કંપનીની કમાણી માટે ભાવ વાજબી છે? ગુણવત્તા (25%) — ધંધો વધી રહ્યો છે અને નફાકારક છે? મોમેન્ટમ (25%) — ભાવ મજબૂતાઈ સાથે ઉપરના વલણમાં છે? સપ્લાય અને ડિમાન્ડ (20%) — ભાવ ડિમાન્ડ ઝોન પાસે છે અને લક્ષ્ય સુધી જગ્યા છે? સ્કોર એ સ્ક્રીનિંગ આંકડો છે, ચુકાદો નહીં — તેને વલણ, ઝોન અને ફ્લેગ સાથે વાંચો.",
+        })(lang),
+      ),
+  },
+  {
+    id: "limits",
+    keywords: {
+      en: ["not do", "limit", "limitation", "disclaimer", "advice", "real order", "live order", "broker", "does it buy"],
+      te: ["సలహా", "పరిమితి", "బ్రోకర్"],
+      gu: ["સલાહ", "મર્યાદા", "બ્રોકર"],
+    },
+    answer: (lang, ctx) =>
+      withDisclaimer(
+        lang,
+        fixed({
+          en: "What IndiaInvest does NOT do: it is not a broker, it never places a live order, and it never gives investment advice. Everything is signals and paper trading only, with virtual money. Prices come from a free public source and can be delayed. Fundamentals like P/E come from Screener.in, and some fields (EV/EBITDA, analyst ratings, put-call ratio, FII/DII flows) are not available from any free source, so the app says 'Not available' instead of guessing.",
+          te: "IndiaInvest ఏమి చేయదు: ఇది బ్రోకర్ కాదు, నిజమైన ఆర్డర్ వేయదు, పెట్టుబడి సలహా ఇవ్వదు. ప్రతిదీ సిగ్నల్స్, పేపర్ ట్రేడింగ్ మాత్రమే, వర్చువల్ డబ్బుతో. ధరలు ఉచిత పబ్లిక్ మూలం నుండి వస్తాయి, ఆలస్యం కావచ్చు. P/E వంటి ప్రాథమిక అంశాలు Screener.in నుండి వస్తాయి, కొన్ని ఫీల్డ్‌లు (EV/EBITDA, విశ్లేషకుల రేటింగ్‌లు, పుట్-కాల్ నిష్పత్తి, FII/DII ప్రవాహాలు) ఏ ఉచిత మూలం నుండీ అందుబాటులో లేవు, కాబట్టి యాప్ ఊహించకుండా 'Not available' అని చెబుతుంది.",
+          gu: "IndiaInvest શું કરતું નથી: તે બ્રોકર નથી, ક્યારેય લાઇવ ઓર્ડર મૂકતું નથી, અને રોકાણ સલાહ આપતું નથી. બધું ફક્ત સિગ્નલ અને પેપર ટ્રેડિંગ છે, વર્ચ્યુઅલ પૈસાથી. ભાવ મફત જાહેર સ્રોતમાંથી આવે છે અને મોડા હોઈ શકે છે. P/E જેવા મૂળભૂત આંકડા Screener.in પરથી આવે છે, અને કેટલાક ફીલ્ડ (EV/EBITDA, વિશ્લેષક રેટિંગ, પુટ-કોલ રેશિયો, FII/DII પ્રવાહ) કોઈ મફત સ્રોતમાંથી મળતા નથી, તેથી એપ અનુમાન લગાવવાને બદલે 'Not available' કહે છે.",
+        })(lang),
+      ),
+  },
+  {
+    id: "help",
+    keywords: {
+      en: ["help", "how do i use", "how to use", "what can you", "guide"],
+      te: ["సహాయం", "ఎలా వాడాలి"],
+      gu: ["મદદ", "કેવી રીતે વાપરવું"],
+    },
+    answer: fixed({
+      en: "I can help with how to use IndiaInvest — signals, Compare, sectors, Analyst Take, backtesting, paper trading, GTT orders, baskets, the rule builder, and what each score means. Try one of the suggestions below, or ask about a stock by its name or symbol (for example, RELIANCE).",
+      te: "IndiaInvest వాడటంలో నేను సహాయం చేయగలను — సిగ్నల్స్, పోలిక, రంగాలు, విశ్లేషకుల అభిప్రాయం, బ్యాక్‌టెస్టింగ్, పేపర్ ట్రేడింగ్, GTT ఆర్డర్లు, బాస్కెట్లు, రూల్ బిల్డర్, ప్రతి స్కోరు అర్థం. కింద ఉన్న సూచనల్లో ఒకటి ప్రయత్నించండి, లేదా ఒక స్టాక్‌ను దాని పేరు లేదా గుర్తుతో అడగండి (ఉదాహరణకు, RELIANCE).",
+      gu: "IndiaInvest વાપરવામાં હું મદદ કરી શકું છું — સિગ્નલ, સરખામણી, ક્ષેત્રો, વિશ્લેષકનો અભિપ્રાય, બેકટેસ્ટિંગ, પેપર ટ્રેડિંગ, GTT ઓર્ડર, બાસ્કેટ, રૂલ બિલ્ડર અને દરેક સ્કોરનો અર્થ. નીચેના સૂચનોમાંથી એક અજમાવો, અથવા કોઈ શેરને તેના નામ કે સિમ્બોલથી પૂછો (ઉદાહરણ તરીકે, RELIANCE).",
+    }),
+  },
+];
+
+const FALLBACK: Record<Lang, string> = {
+  en: "I can help with how to use IndiaInvest — signals, Compare, sectors, Analyst Take, backtesting, paper trading, GTT orders, baskets, the rule builder, and what each score means. Try one of the suggestions below, or ask about a stock by its name or symbol (for example, RELIANCE).",
+  te: "IndiaInvest వాడటంలో నేను సహాయం చేయగలను — సిగ్నల్స్, పోలిక, రంగాలు, విశ్లేషకుల అభిప్రాయం, బ్యాక్‌టెస్టింగ్, పేపర్ ట్రేడింగ్, GTT ఆర్డర్లు, బాస్కెట్లు, రూల్ బిల్డర్, ప్రతి స్కోరు అర్థం. కింద ఉన్న సూచనల్లో ఒకటి ప్రయత్నించండి, లేదా ఒక స్టాక్‌ను దాని పేరు లేదా గుర్తుతో అడగండి (ఉదాహరణకు, RELIANCE).",
+  gu: "IndiaInvest વાપરવામાં હું મદદ કરી શકું છું — સિગ્નલ, સરખામણી, ક્ષેત્રો, વિશ્લેષકનો અભિપ્રાય, બેકટેસ્ટિંગ, પેપર ટ્રેડિંગ, GTT ઓર્ડર, બાસ્કેટ, રૂલ બિલ્ડર અને દરેક સ્કોરનો અર્થ. નીચેના સૂચનોમાંથી એક અજમાવો, અથવા કોઈ શેરને તેના નામ કે સિમ્બોલથી પૂછો (ઉદાહરણ તરીકે, RELIANCE).",
+};
+
+/**
+ * Answer a user question. Returns the reply text and the language it is in.
+ * Stock-specific questions are answered first (a named stock beats a topic
+ * keyword); then the best keyword-matching intent; then the fallback.
+ */
+export function answerQuestion(text: string, ctx: GenieContext, appLang: Lang): { text: string; lang: Lang } {
+  const lang = detectLang(text, appLang);
+  const stock = findStock(text, ctx.stocks);
+  if (stock) return { text: stockAnswer(stock, lang), lang };
+  const lower = text.toLowerCase();
+  let best: Intent | null = null;
+  let bestHits = 0;
+  for (const intent of INTENTS) {
+    const kws = [...intent.keywords.en, ...intent.keywords.te, ...intent.keywords.gu];
+    let hits = 0;
+    for (const kw of kws) {
+      if (kw && lower.includes(kw.toLowerCase())) hits++;
+    }
+    if (hits > bestHits) {
+      bestHits = hits;
+      best = intent;
+    }
+  }
+  if (best && bestHits > 0) {
+    const fn = best.answer;
+    return { text: typeof fn === "function" ? fn(lang, ctx) : fn[lang], lang };
+  }
+  return { text: FALLBACK[lang], lang };
+}

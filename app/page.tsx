@@ -17,6 +17,7 @@ import { capCategory, displaySector, sectorStats, type CapCategory, type SectorS
 import type { Fundamentals } from "../lib/fundamentals";
 import { fetchFundamentalsCached, warmFundamentals } from "../lib/fundamentals-client";
 import { buildAnalystTake, type AnalystTake } from "../lib/analyst";
+import Genie from "../components/Genie";
 import { marketStatus, MARKET_HOURS, NSE_HOLIDAYS_2026, NSE_WEEKEND_FESTIVALS_2026 } from "../lib/holidays";
 import { inr, inr0, mcapCr, pct, num } from "../lib/format";
 import type { Bar, GttTrigger, IndexQuote, PaperPosition, PaperState, PaperTrade, RuleCondition, SavedRule, Signal, Stock } from "../lib/types";
@@ -584,6 +585,13 @@ function App() {
           <Toast key={toast.id} msg={toast.msg} onClose={() => setToasts((p) => p.filter((x) => x.id !== toast.id))} />
         ))}
       </div>
+
+      <Genie
+        ctx={{
+          stocks, signals, indices, loading, sampleMode, dataAsOf,
+          regimeLabel: regime.label, minRR, compareSyms, paper,
+        }}
+      />
     </div>
   );
 }
