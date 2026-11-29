@@ -323,11 +323,42 @@ body, .card, .table, .btn, .nav-link, .sidebar-link, .form-control, .form-select
   color: #198754;
 }
 
-.genie-stop {
-  border-radius: 0;
-  font-weight: 700;
-  padding: 0.55rem;
+.genie-mode-row { display: flex; gap: 0.5rem; padding: 0.6rem 0.75rem 0; align-items: center; }
+.genie-mode-switch { flex: 1; display: flex; }
+.genie-mode-switch .btn { flex: 1; }
+
+.genie-lang-row { display: flex; gap: 0.5rem; padding: 0.5rem 0.75rem 0; align-items: center; }
+
+.genie-talk-status { display: flex; flex-direction: column; align-items: center; gap: 0.4rem; padding: 0.9rem 0.75rem 0.4rem; text-align: center; }
+
+.genie-listen-circle {
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  border: none;
+  background: #198754;
+  color: #fff;
+  font-size: 1.9rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
+
+.genie-listening-on { animation: genie-pulse 1.6s ease-in-out infinite; }
+.genie-speaking-on { background: #0d6efd; animation: genie-pulse 1.6s ease-in-out infinite; }
+@keyframes genie-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(25, 135, 84, 0.35); }
+  50% { box-shadow: 0 0 0 14px rgba(25, 135, 84, 0); }
+}
+
+.genie-talk-state { font-weight: 700; font-size: 0.95rem; }
+
+.genie-transcript { font-size: 0.9rem; color: var(--bs-secondary-color); min-height: 1.4em; font-style: italic; overflow-wrap: anywhere; }
+
+.genie-talk-note { font-size: 0.85rem; color: #dc3545; }
+
+.genie-end { border-radius: 0; font-weight: 700; padding: 0.7rem; font-size: 1rem; }
 
 .genie-messages {
   flex: 1;
@@ -364,7 +395,7 @@ body, .card, .table, .btn, .nav-link, .sidebar-link, .form-control, .form-select
   border-bottom-left-radius: 0.2rem;
 }
 
-.genie-hear { font-size: 0.75rem; }
+.genie-input-row { padding: 0.6rem 0.75rem 0.75rem; }
 
 .genie-dots span { animation: genie-blink 1.2s infinite; }
 .genie-dots span:nth-child(2) { animation-delay: 0.2s; }
@@ -380,18 +411,6 @@ body, .card, .table, .btn, .nav-link, .sidebar-link, .form-control, .form-select
 }
 
 .genie-chip { white-space: nowrap; flex-shrink: 0; }
-
-.genie-controls { padding: 0.5rem 0.75rem 0; }
-
-.genie-listening {
-  padding: 0.5rem 0.75rem 0;
-  font-size: 0.85rem;
-  color: #dc3545;
-  font-weight: 600;
-}
-
-.genie-mic-pulse { display: inline-block; animation: genie-blink 0.9s infinite; }
-.genie-mic-live { animation: genie-blink 0.9s infinite; }
 
 .genie-input-row { padding: 0.6rem 0.75rem 0.75rem; }
 

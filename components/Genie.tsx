@@ -1,26 +1,35 @@
 "use client";
 
 /**
- * IndiaInvest Genie — floating helper (text + live voice).
+ * IndiaInvest Genie — floating helper, TWO modes only (redesigned Nov 29
+ * after the user tested the first version on his phone: "very bad").
  *
- * Text chat: keyword/intent answers from lib/genie.ts, in English, Telugu
- * or Gujarati, with the reply language auto-detected from the question's
- * script. Voice: Web Speech API only — SpeechRecognition for input,
- * speechSynthesis for output. Both are browser-provided and free; no API
- * key, no backend call, no cost.
+ * TYPE mode: text chat only — input + send + suggestion chips, text
+ * answers. No mic, no voice toggles, no per-bubble "Hear reply".
  *
- * Talk-live loop: listen -> answer out loud -> listen again, until Stop.
- * Stop is the hard guarantee: it cancels any in-progress speech
- * (speechSynthesis.cancel) AND aborts recognition (recognition.abort)
- * immediately, and clears the live flag so nothing restarts. This is
- * deliberate — on the Interview Prep Coach app the user reported voice
- * capture and Stop not working on his phone, so Stop here must genuinely
- * end everything in one tap.
+ * TALK mode: a live call. Continuous recognition with interim results;
+ * the user's turn ends on ~1.8s of silence after speech started, then
+ * Genie answers out loud (the reply is also shown as text) and listening
+ * resumes. While Genie speaks, recognition is PAUSED — it never listens
+ * to its own voice. Chrome ends recognition on its own (~60s / onend),
+ * so Talk mode auto-restarts listening while active. Errors show a short
+ * friendly note and retry instead of dying silently. One big "End"
+ * button stops everything: cancels speech, aborts recognition, exits
+ * Talk mode.
  *
- * Where the browser has no SpeechRecognition (e.g. iOS Safari) the mic
- * button stays visible and explains, in the user's language, that voice
- * is not supported there — it is never a dead button, and text chat
- * keeps working.
+ * Language: the app toggle AND the switcher inside this panel both call
+ * the same setLang, so they change everything — Genie replies,
+ * recognition language (en-IN / te-IN / gu-IN), TTS voice, and every
+ * Genie label. The greeting follows the current language too (it used to
+ * stay in the language it was first written in, which made the toggle
+ * look dead). Script auto-detection still applies: a Telugu-script
+ * question gets a Telugu reply even in the English app.
+ *
+ * Text answers come from lib/genie.ts (client-side only, no API key, no
+ * backend, no cost). Voice is the Web Speech API only, also free. Where
+ * the browser has no SpeechRecognition (e.g. iOS Safari), Talk mode says
+ * so plainly and offers Type mode. Real voice quality can only be
+ * confirmed on the user's own phone.
  */
 import { useEffect, useRef, useState } from "react";
 import { useLang } from "./LanguageProvider";
@@ -30,16 +39,29 @@ import {
   SUGGESTIONS,
   type GenieContext,
 } from "../lib/genie";
-import type { Lang } from "../lib/i18n";
+import { hasVoiceFor, pickVoice, speechLang } from "../lib/voice";
+import { toSpeakableChunks } from "../lib/speakable";
+import { LANGS, type Lang } from "../lib/i18n";
 
 const STORAGE_KEY = "indiainvest-genie-chat";
 const MAX_MESSAGES = 50;
+/** Silence after speech started that ends the user's turn in Talk mode. */
+const SILENCE_MS = 1800;
+/** Delay before restarting recognition after it ends on its own. */
+const RESTART_MS = 400;
+/** Consecutive recognition errors before auto-retry stops (tap the circle to retry). */
+const MAX_AUTO_RETRIES = 3;
 
 interface Msg {
   id: number;
   role: "user" | "genie";
   text: string;
   lang: Lang;
+  greeting?: boolean;
+  /** The user's question this Genie reply answers — kept so a language
+   * toggle can re-derive the reply in the new language instead of
+   * leaving stale-language text in the history. */
+  q?: string;
 }
 
 interface RecognitionLike {
@@ -71,23 +93,6 @@ function getRecognitionCtor(): RecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-function speechLang(lang: Lang): string {
-  return lang === "te" ? "te-IN" : lang === "gu" ? "gu-IN" : "en-IN";
-}
-
-function pickVoice(lang: Lang): SpeechSynthesisVoice | null {
-  if (typeof window === "undefined" || !window.speechSynthesis) return null;
-  const voices = window.speechSynthesis.getVoices();
-  if (!voices.length) return null;
-  const prefs =
-    lang === "te" ? ["te-in", "te"] : lang === "gu" ? ["gu-in", "gu"] : ["en-in", "en-gb", "en-us", "en"];
-  for (const p of prefs) {
-    const v = voices.find((voice) => voice.lang.toLowerCase().startsWith(p));
-    if (v) return v;
-  }
-  return null;
-}
-
 function GenieLamp() {
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -100,38 +105,54 @@ function GenieLamp() {
   );
 }
 
+type Mode = "type" | "talk";
+
 export default function Genie({ ctx }: { ctx: GenieContext }) {
-  const { lang, t } = useLang();
+  const { lang, setLang, t } = useLang();
   const [open, setOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
+  const [mode, setMode] = useState<Mode>("type");
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [thinking, setThinking] = useState(false);
   const [listening, setListening] = useState(false);
-  const [interim, setInterim] = useState("");
   const [speaking, setSpeaking] = useState(false);
-  const [live, setLive] = useState(false);
-  const [voiceReplies, setVoiceReplies] = useState(false);
-  const [voiceSupported, setVoiceSupported] = useState(false);
+  const [liveTranscript, setLiveTranscript] = useState("");
+  const [talkUnsupported, setTalkUnsupported] = useState(false);
+  const [talkNote, setTalkNote] = useState("");
   const [loaded, setLoaded] = useState(false);
 
   const ctxRef = useRef(ctx);
   ctxRef.current = ctx;
   const langRef = useRef(lang);
   langRef.current = lang;
-  const liveRef = useRef(false);
-  const voiceRepliesRef = useRef(false);
+  const modeRef = useRef<Mode>("type");
   const recognitionRef = useRef<RecognitionLike | null>(null);
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speakTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speakTokenRef = useRef(0);
+  const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const finalRef = useRef("");
+  const interimRef = useRef("");
+  const heardRef = useRef(false);
+  const finalizingRef = useRef(false);
+  const speakingRef = useRef(false);
+  const micDeniedRef = useRef(false);
+  const errCountRef = useRef(0);
+  /** The no-voice note is sticky: it must survive the listening resume
+   * that follows a text-only reply, and clear only on the next finished
+   * turn, entering Talk, or End. (Without this, startListening cleared
+   * it the moment it was set and the user never saw it.) */
+  const stickyNoteRef = useRef(false);
   const idRef = useRef(1);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  // Voice support is a client-only fact: check after mount so the
-  // server-prerendered HTML and the first client render agree.
+  // Warm the TTS voice list (client-only; keeps the server prerender
+  // and the first client render in agreement).
   useEffect(() => {
-    setVoiceSupported(!!getRecognitionCtor());
     if (typeof window !== "undefined" && window.speechSynthesis) {
       window.speechSynthesis.getVoices();
       const onVoices = () => window.speechSynthesis.getVoices();
@@ -168,26 +189,76 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     }
   }, [messages, loaded]);
 
+  // Language toggle re-renders the WHOLE panel: the greeting AND every
+  // Genie reply are re-derived from the knowledge base in the new
+  // language, so no stale-language text survives a toggle. The user's
+  // own messages stay exactly as typed. (Root cause of the original
+  // "toggle doesn't switch anything": replies were stored as rendered
+  // strings with no way back to the question that produced them — now
+  // every Genie reply keeps its original question in Msg.q.)
+  // Runs on [lang] and again when the persisted chat finishes loading,
+  // so a restored conversation opens in the current app language too.
+  useEffect(() => {
+    setMessages((prev) => {
+      if (!prev.length) return prev;
+      let changed = false;
+      const next = prev.map((m) => {
+        if (m.role === "genie" && m.q !== undefined) {
+          const { text } = answerQuestion(m.q, ctxRef.current, lang, lang);
+          if (text !== m.text || m.lang !== lang) {
+            changed = true;
+            return { ...m, text, lang };
+          }
+          return m;
+        }
+        if (m.role === "genie" && m.greeting) {
+          const text = t("genieGreeting");
+          if (text !== m.text || m.lang !== lang) {
+            changed = true;
+            return { ...m, text, lang };
+          }
+          return m;
+        }
+        return m;
+      });
+      return changed ? next : prev;
+    });
+  }, [lang, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [messages, thinking, interim]);
+  }, [messages, thinking, liveTranscript]);
 
-  // Stop everything on unmount / panel close.
+  // Stop everything on unmount.
   useEffect(() => () => stopAll(), []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function pushMsg(role: Msg["role"], text: string, msgLang: Lang) {
+  function setModeBoth(m: Mode) {
+    modeRef.current = m;
+    setMode(m);
+  }
+
+  function pushMsg(role: Msg["role"], text: string, msgLang: Lang, greeting = false, q?: string) {
     const id = idRef.current++;
-    setMessages((prev) => [...prev.slice(-(MAX_MESSAGES - 1)), { id, role, text, lang: msgLang }]);
+    setMessages((prev) => [
+      ...prev.slice(-(MAX_MESSAGES - 1)),
+      { id, role, text, lang: msgLang, greeting, q },
+    ]);
     return id;
   }
 
-  /** Cancel speech AND abort recognition, clear the live loop. One tap ends all voice. */
+  /** Cancel speech AND abort recognition, clear every voice timer. One tap ends all voice. */
   function stopAll() {
-    liveRef.current = false;
-    setLive(false);
     setListening(false);
     setSpeaking(false);
-    setInterim("");
+    setLiveTranscript("");
+    setTalkNote("");
+    stickyNoteRef.current = false;
+    finalRef.current = "";
+    interimRef.current = "";
+    heardRef.current = false;
+    finalizingRef.current = false;
+    speakingRef.current = false;
+    errCountRef.current = 0;
     const rec = recognitionRef.current;
     recognitionRef.current = null;
     if (rec) {
@@ -201,6 +272,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
       }
     }
     utteranceRef.current = null;
+    speakTokenRef.current++; // invalidate any in-flight chunk chain
     if (typeof window !== "undefined" && window.speechSynthesis) {
       try {
         window.speechSynthesis.cancel();
@@ -208,13 +280,36 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
         /* ignore */
       }
     }
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
+    for (const ref of [timerRef, speakTimerRef, silenceTimerRef, restartTimerRef]) {
+      if (ref.current) {
+        clearTimeout(ref.current);
+        ref.current = null;
+      }
     }
     setThinking(false);
   }
 
+  function scheduleRestart(ms: number) {
+    if (restartTimerRef.current) return;
+    restartTimerRef.current = setTimeout(() => {
+      restartTimerRef.current = null;
+      startListening();
+    }, ms);
+  }
+
+  /**
+   * Speak a reply naturally: the written bubble keeps the full answer,
+   * but the spoken version is first made speakable (numbers, %, ₹/crore
+   * and tickers expanded into words in the reply's own language), then
+   * spoken sentence by sentence as separate utterances with a short
+   * pause between them, at a slightly slower rate (~0.9, 0.85 for
+   * Gujarati). The best voice for the language is picked per utterance
+   * (Natural/Enhanced/Premium first) — a Telugu/Gujarati reply is never
+   * spoken through an English voice. If the device has no voice at all
+   * for the reply language, the panel says so honestly (in that
+   * language) and the reply stays text-only. End/Stop invalidates the
+   * chunk token, so the chain stops cleanly mid-reply.
+   */
   function speak(text: string, replyLang: Lang, onDone?: () => void) {
     if (typeof window === "undefined" || !window.speechSynthesis) {
       onDone?.();
@@ -225,179 +320,286 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     } catch {
       /* ignore */
     }
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = speechLang(replyLang);
-    const voice = pickVoice(replyLang);
-    if (voice) utter.voice = voice;
-    utter.rate = 1;
-    utteranceRef.current = utter;
+    if (speakTimerRef.current) {
+      clearTimeout(speakTimerRef.current);
+      speakTimerRef.current = null;
+    }
+    const chunks = toSpeakableChunks(text, replyLang);
+    const voices = window.speechSynthesis.getVoices();
+    if (!hasVoiceFor(voices, replyLang)) {
+      const langName = replyLang === "te" ? "తెలుగు" : replyLang === "gu" ? "ગુજરાતી" : "English";
+      stickyNoteRef.current = true;
+      setTalkNote(t("genieNoVoice").replace("{lang}", langName));
+      onDone?.();
+      return;
+    }
+    const rate = replyLang === "gu" ? 0.85 : 0.9;
+    const token = ++speakTokenRef.current;
+    let idx = 0;
     setSpeaking(true);
-    utter.onend = () => {
+    speakingRef.current = true;
+    const finish = () => {
+      if (speakTimerRef.current) {
+        clearTimeout(speakTimerRef.current);
+        speakTimerRef.current = null;
+      }
       setSpeaking(false);
+      speakingRef.current = false;
       utteranceRef.current = null;
       onDone?.();
     };
-    utter.onerror = () => {
-      setSpeaking(false);
-      utteranceRef.current = null;
-      onDone?.();
+    const speakNext = () => {
+      if (token !== speakTokenRef.current) return; // stopped / superseded
+      if (idx >= chunks.length) {
+        finish();
+        return;
+      }
+      const chunk = chunks[idx++];
+      const utter = new SpeechSynthesisUtterance(chunk);
+      utter.lang = speechLang(replyLang);
+      const voice = pickVoice(voices, replyLang);
+      if (voice) {
+        try {
+          utter.voice = voice;
+        } catch {
+          /* a foreign voice object (e.g. a test stub) is rejected — the
+             utterance still speaks in the right language without it */
+        }
+      }
+      utter.rate = rate;
+      utter.pitch = 1;
+      utteranceRef.current = utter;
+      const startedAt = Date.now();
+      let done = false;
+      const next = () => {
+        if (done) return;
+        done = true;
+        if (speakTimerRef.current) {
+          clearTimeout(speakTimerRef.current);
+          speakTimerRef.current = null;
+        }
+        // Short pause between sentences, then the next chunk.
+        speakTimerRef.current = setTimeout(speakNext, 250);
+      };
+      // Safety timer: if the browser never fires onend (headless, or no
+      // voice installed), move on after an estimated duration instead of
+      // hanging the Talk loop. An onend/onerror within half a second of
+      // starting is ignored as spurious.
+      const estimateMs = Math.min(30000, Math.max(2000, (chunk.length / 12) * 1000));
+      speakTimerRef.current = setTimeout(next, estimateMs);
+      utter.onend = () => {
+        if (Date.now() - startedAt < 500) return;
+        next();
+      };
+      utter.onerror = () => {
+        if (Date.now() - startedAt < 500) return;
+        next();
+      };
+      try {
+        window.speechSynthesis.speak(utter);
+      } catch {
+        next();
+      }
     };
-    window.speechSynthesis.speak(utter);
+    speakNext();
   }
 
-  function answer(text: string, fromVoice: boolean) {
-    const replyLang = detectLang(text, langRef.current);
+  function answer(text: string, speakReply: boolean) {
     const currentCtx = ctxRef.current;
     setThinking(true);
     timerRef.current = setTimeout(() => {
       const { text: reply, lang: outLang } = answerQuestion(text, currentCtx, langRef.current);
       setThinking(false);
-      pushMsg("genie", reply, outLang);
-      const shouldSpeak = fromVoice || liveRef.current || voiceRepliesRef.current;
-      if (shouldSpeak) {
+      finalizingRef.current = false;
+      setTalkNote(""); // any stale voice note is done once the reply lands
+      pushMsg("genie", reply, outLang, false, text);
+      if (speakReply) {
         speak(reply, outLang, () => {
-          // Talk-live loop: once the reply finishes, listen for the follow-up.
-          if (liveRef.current) startListening(true);
+          // Talk loop: once the reply finishes, listen for the next turn.
+          if (modeRef.current === "talk") startListening();
         });
       }
     }, 450);
   }
 
-  function send(text: string, fromVoice = false) {
+  function send(text: string) {
     const q = text.trim();
     if (!q || thinking) return;
     pushMsg("user", q, detectLang(q, langRef.current));
     setInput("");
-    setInterim("");
-    answer(q, fromVoice);
+    answer(q, false);
   }
 
-  /** Start one listening pass. `forLive` = restart after the reply in talk-live mode. */
-  function startListening(forLive: boolean) {
+  /** Start one listening pass in Talk mode. Recognition is paused while Genie speaks. */
+  function startListening() {
+    if (modeRef.current !== "talk") return;
+    if (recognitionRef.current) return;
+    if (micDeniedRef.current) return;
     const Ctor = getRecognitionCtor();
     if (!Ctor) {
-      pushMsg("genie", t("genieVoiceUnsupported"), langRef.current);
+      setTalkUnsupported(true);
+      setTalkNote(t("genieTalkUnsupported"));
       return;
     }
-    if (recognitionRef.current) return; // already listening
     const rec: RecognitionLike = new Ctor();
     rec.lang = speechLang(langRef.current);
     rec.interimResults = true;
-    rec.continuous = false;
+    rec.continuous = true;
     rec.maxAlternatives = 1;
     recognitionRef.current = rec;
     setListening(true);
-    setInterim("");
+    // A sticky note (no voice for this language) survives the resume;
+    // a transient note (e.g. the retry note) clears once listening is
+    // live again.
+    if (!stickyNoteRef.current) setTalkNote("");
     rec.onresult = (e) => {
-      let finalText = "";
-      let interimText = "";
+      let newFinal = "";
+      let newInterim = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const r = e.results[i];
-        if (r[0]?.isFinal) finalText += r[0].transcript;
-        else interimText += r[0]?.transcript ?? "";
+        const transcript = r[0]?.transcript ?? "";
+        if (!transcript) continue;
+        if (r[0]?.isFinal) newFinal += transcript;
+        else newInterim += transcript;
       }
-      if (interimText) setInterim(interimText);
-      if (finalText.trim()) {
-        setInterim("");
-        try {
-          rec.stop();
-        } catch {
-          /* ignore */
-        }
-        recognitionRef.current = null;
-        setListening(false);
-        send(finalText.trim(), true);
+      if (newFinal) {
+        finalRef.current = (finalRef.current + " " + newFinal).trim();
+        errCountRef.current = 0;
+      }
+      if (newInterim) interimRef.current = newInterim;
+      if (newFinal || newInterim) {
+        heardRef.current = true;
+        errCountRef.current = 0;
+        setLiveTranscript((finalRef.current + " " + interimRef.current).trim());
+        // Reset the silence clock on every bit of speech — the turn ends
+        // only after SILENCE_MS with nothing heard.
+        if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+        silenceTimerRef.current = setTimeout(finalizeTurn, SILENCE_MS);
       }
     };
     rec.onerror = (e) => {
       recognitionRef.current = null;
       setListening(false);
-      setInterim("");
-      if (e.error === "aborted") return; // our Stop — stay silent
+      if (e.error === "aborted") return; // our own Stop/End — stay silent
       if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-        liveRef.current = false;
-        setLive(false);
-        pushMsg("genie", t("genieMicDenied"), langRef.current);
+        micDeniedRef.current = true;
+        setTalkNote(t("genieMicDenied"));
         return;
       }
-      if (e.error === "no-speech") {
-        if (forLive && liveRef.current) {
-          // In live mode, a quiet moment just re-listens.
-          startListening(true);
-        } else {
-          pushMsg("genie", t("genieVoiceNoSpeech"), langRef.current);
-        }
-        return;
+      // no-speech / network / audio-capture: keep Talk alive, retry.
+      errCountRef.current += 1;
+      setTalkNote(t("genieTalkRetry"));
+      if (modeRef.current === "talk" && errCountRef.current < MAX_AUTO_RETRIES) {
+        scheduleRestart(1000);
       }
-      // Other errors (network, audio-capture): fall back to typing.
-      if (forLive) liveRef.current = false;
-      setLive(false);
-      pushMsg("genie", t("genieVoiceUnsupported"), langRef.current);
     };
     rec.onend = () => {
       recognitionRef.current = null;
       setListening(false);
-      setInterim("");
+      // Chrome ends recognition on its own — restart while Talk is active,
+      // unless we are mid-turn (speaking) or finalizing a turn.
+      if (
+        modeRef.current === "talk" &&
+        !speakingRef.current &&
+        !finalizingRef.current &&
+        !micDeniedRef.current
+      ) {
+        scheduleRestart(RESTART_MS);
+      }
     };
     try {
       rec.start();
     } catch {
       recognitionRef.current = null;
       setListening(false);
-      pushMsg("genie", t("genieVoiceUnsupported"), langRef.current);
-    }
-  }
-
-  function onMicTap() {
-    if (listening) {
-      // Tapping the mic while listening stops just the listening pass.
-      const rec = recognitionRef.current;
-      recognitionRef.current = null;
-      if (rec) {
-        try {
-          rec.abort();
-        } catch {
-          /* ignore */
-        }
+      setTalkNote(t("genieTalkRetry"));
+      if (modeRef.current === "talk" && errCountRef.current < MAX_AUTO_RETRIES) {
+        scheduleRestart(1000);
       }
-      setListening(false);
-      setInterim("");
-      return;
     }
-    if (!voiceSupported) {
-      pushMsg("genie", t("genieVoiceUnsupported"), langRef.current);
-      return;
-    }
-    startListening(false);
   }
 
-  function onTalkLiveTap() {
-    if (live) {
-      stopAll();
+  /** Silence ended the user's turn: send what was heard to Genie. */
+  function finalizeTurn() {
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+    const q = (finalRef.current + " " + interimRef.current).trim();
+    finalRef.current = "";
+    interimRef.current = "";
+    heardRef.current = false;
+    setLiveTranscript("");
+    setTalkNote(""); // a finished turn clears any stale voice note
+    stickyNoteRef.current = false;
+    if (!q) {
+      // Silence with no speech: just keep listening.
+      if (modeRef.current === "talk" && !speakingRef.current) startListening();
       return;
     }
-    if (!voiceSupported) {
-      pushMsg("genie", t("genieVoiceUnsupported"), langRef.current);
+    if (modeRef.current !== "talk") return;
+    finalizingRef.current = true;
+    // Stop recognition before Genie speaks — it must not hear its own voice.
+    const rec = recognitionRef.current;
+    recognitionRef.current = null;
+    if (rec) {
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      try {
+        rec.abort();
+      } catch {
+        /* ignore */
+      }
+    }
+    setListening(false);
+    pushMsg("user", q, detectLang(q, langRef.current));
+    answer(q, true);
+  }
+
+  function enterTalk() {
+    if (mode === "talk") return;
+    const Ctor = getRecognitionCtor();
+    setTalkNote("");
+    stickyNoteRef.current = false;
+    setModeBoth("talk");
+    if (!Ctor) {
+      setTalkUnsupported(true);
+      setTalkNote(t("genieTalkUnsupported"));
       return;
     }
-    liveRef.current = true;
-    setLive(true);
-    startListening(true);
+    setTalkUnsupported(false);
+    micDeniedRef.current = false;
+    errCountRef.current = 0;
+    startListening();
+  }
+
+  function endTalk() {
+    stopAll();
+    setModeBoth("type");
   }
 
   function openPanel() {
     setOpen(true);
     setMinimized(false);
-    if (!messages.length) pushMsg("genie", t("genieGreeting"), langRef.current);
+    if (!messages.length) pushMsg("genie", t("genieGreeting"), langRef.current, true);
     setTimeout(() => inputRef.current?.focus(), 100);
   }
 
   function closePanel() {
     stopAll();
+    setModeBoth("type");
     setOpen(false);
   }
 
-  const voiceActive = live || listening || speaking;
+  const langNative = LANGS.find((l) => l.code === lang)?.native ?? "English";
+  const talkStatus = talkUnsupported
+    ? talkNote
+    : thinking
+      ? t("genieThinking")
+      : speaking
+        ? `${t("genieTalkSpeaking")} · ${langNative}`
+        : `${t("genieListening")} · ${langNative}`;
 
   return (
     <>
@@ -424,23 +626,9 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
           <div className="genie-header">
             <span className="genie-header-title">
               <GenieLamp /> {t("genieTitle")}
-              {live && <span className="badge bg-danger ms-2">{t("genieTalkLive")}</span>}
+              {mode === "talk" && <span className="badge bg-danger ms-2">{t("genieTalk")}</span>}
             </span>
             <span className="d-flex align-items-center gap-1">
-              <button
-                type="button"
-                className={`btn btn-sm ${voiceReplies ? "btn-success" : "btn-outline-secondary"}`}
-                onClick={() => {
-                  const next = !voiceReplies;
-                  voiceRepliesRef.current = next;
-                  setVoiceReplies(next);
-                }}
-                aria-pressed={voiceReplies}
-                title={t("genieVoiceReplies")}
-                data-testid="genie-voice-toggle"
-              >
-                🔊
-              </button>
               <button
                 type="button"
                 className="btn btn-sm btn-outline-secondary"
@@ -464,32 +652,104 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
 
           {!minimized && (
             <>
-              {voiceActive && (
+              <div className="genie-mode-row">
+                <div className="btn-group genie-mode-switch" role="group" aria-label={t("genieTitle")}>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${mode === "type" ? "btn-success active" : "btn-outline-secondary"}`}
+                    onClick={() => {
+                      if (mode === "talk") endTalk();
+                    }}
+                    aria-pressed={mode === "type"}
+                    data-testid="genie-mode-type"
+                  >
+                    {t("genieType")}
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${mode === "talk" ? "btn-success active" : "btn-outline-secondary"}`}
+                    onClick={enterTalk}
+                    aria-pressed={mode === "talk"}
+                    data-testid="genie-mode-talk"
+                  >
+                    {t("genieTalk")}
+                  </button>
+                </div>
                 <button
                   type="button"
-                  className="btn btn-danger w-100 genie-stop"
-                  onClick={stopAll}
-                  data-testid="genie-stop"
+                  className="btn btn-sm btn-outline-secondary"
+                  onClick={() => {
+                    try {
+                      localStorage.removeItem(STORAGE_KEY);
+                    } catch {
+                      /* ignore */
+                    }
+                    setMessages([]);
+                    pushMsg("genie", t("genieGreeting"), langRef.current, true);
+                  }}
+                  data-testid="genie-clear"
                 >
-                  ■ {t("genieStop")}
+                  {t("genieClear")}
                 </button>
+              </div>
+
+              <div className="genie-lang-row">
+                <span className="small text-secondary">{t("genieLanguage")}</span>
+                <div className="btn-group btn-group-sm" role="group" aria-label={t("genieLanguage")}>
+                  {LANGS.map((l) => (
+                    <button
+                      key={l.code}
+                      type="button"
+                      className={`btn ${lang === l.code ? "btn-success active" : "btn-outline-secondary"}`}
+                      onClick={() => setLang(l.code)}
+                      aria-pressed={lang === l.code}
+                      data-testid="genie-lang"
+                    >
+                      {l.native}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {mode === "talk" && (
+                <div className="genie-talk-status" data-testid="genie-talk-status">
+                  <button
+                    type="button"
+                    className={`genie-listen-circle ${listening ? "genie-listening-on" : speaking ? "genie-speaking-on" : ""}`}
+                    onClick={() => {
+                      if (!listening && !speaking && !micDeniedRef.current) startListening();
+                    }}
+                    aria-label={talkStatus}
+                    data-testid="genie-listen-circle"
+                  >
+                    🎙️
+                  </button>
+                  <div className="genie-talk-state">{talkStatus}</div>
+                  <div className="genie-transcript" data-testid="genie-transcript">
+                    {liveTranscript ? `“${liveTranscript}”` : " "}
+                  </div>
+                  {talkNote && !talkUnsupported && (
+                    <div className="genie-talk-note" data-testid="genie-talk-note">
+                      {talkNote}
+                    </div>
+                  )}
+                  {talkUnsupported && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-primary"
+                      onClick={() => endTalk()}
+                      data-testid="genie-use-type"
+                    >
+                      {t("genieSwitchToType")}
+                    </button>
+                  )}
+                </div>
               )}
 
               <div className="genie-messages" data-testid="genie-messages">
                 {messages.map((m) => (
                   <div key={m.id} className={`genie-msg ${m.role === "user" ? "genie-msg-user" : "genie-msg-genie"}`}>
                     <div className="genie-msg-text">{m.text}</div>
-                    {m.role === "genie" && (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-link genie-hear p-0"
-                        onClick={() => speak(m.text, m.lang)}
-                        aria-label={t("genieHearReply")}
-                        data-testid="genie-hear"
-                      >
-                        🔊 {t("genieHearReply")}
-                      </button>
-                    )}
                   </div>
                 ))}
                 {thinking && (
@@ -507,92 +767,55 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
                 <div ref={messagesEndRef} />
               </div>
 
-              <div className="genie-chips">
-                {SUGGESTIONS.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    className="btn btn-sm btn-outline-success genie-chip"
-                    onClick={() => send(s.q[lang])}
-                    data-testid="genie-chip"
+              {mode === "type" && (
+                <>
+                  <div className="genie-chips">
+                    {SUGGESTIONS.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        className="btn btn-sm btn-outline-success genie-chip"
+                        onClick={() => send(s.q[lang])}
+                        data-testid="genie-chip"
+                      >
+                        {s.label[lang]}
+                      </button>
+                    ))}
+                  </div>
+
+                  <form
+                    className="genie-input-row d-flex gap-1"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      send(input);
+                    }}
                   >
-                    {s.label[lang]}
-                  </button>
-                ))}
-              </div>
-
-              <div className="genie-controls d-flex gap-1">
-                <button
-                  type="button"
-                  className={`btn btn-sm ${live ? "btn-danger" : "btn-outline-primary"} flex-shrink-0`}
-                  onClick={onTalkLiveTap}
-                  data-testid="genie-talk-live"
-                >
-                  🎙️ {t("genieTalkLive")}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-secondary flex-shrink-0"
-                  onClick={() => {
-                    try {
-                      localStorage.removeItem(STORAGE_KEY);
-                    } catch {
-                      /* ignore */
-                    }
-                    setMessages([]);
-                    pushMsg("genie", t("genieGreeting"), langRef.current);
-                  }}
-                  data-testid="genie-clear"
-                >
-                  {t("genieClear")}
-                </button>
-              </div>
-
-              {listening && (
-                <div className="genie-listening" data-testid="genie-listening">
-                  <span className="genie-mic-pulse" aria-hidden="true">
-                    🎙️
-                  </span>{" "}
-                  {t("genieListening")}
-                  {interim ? <span className="fst-italic"> “{interim}”</span> : ""}
-                </div>
+                    <input
+                      ref={inputRef}
+                      type="text"
+                      className="form-control form-control-sm"
+                      value={input}
+                      onChange={(e) => setInput(e.target.value)}
+                      placeholder={t("geniePlaceholder")}
+                      aria-label={t("geniePlaceholder")}
+                      data-testid="genie-input"
+                    />
+                    <button type="submit" className="btn btn-sm btn-success" disabled={!input.trim() || thinking} data-testid="genie-send">
+                      ➤
+                    </button>
+                  </form>
+                </>
               )}
 
-              <form
-                className="genie-input-row d-flex gap-1"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  send(input);
-                }}
-              >
-                <input
-                  ref={inputRef}
-                  type="text"
-                  className="form-control form-control-sm"
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  placeholder={t("geniePlaceholder")}
-                  aria-label={t("geniePlaceholder")}
-                  data-testid="genie-input"
-                />
+              {mode === "talk" && (
                 <button
                   type="button"
-                  className={`btn btn-sm ${listening ? "btn-danger genie-mic-live" : "btn-outline-secondary"}`}
-                  onClick={onMicTap}
-                  aria-label={t("genieListening")}
-                  aria-pressed={listening}
-                  data-testid="genie-mic"
+                  className="btn btn-danger w-100 genie-end"
+                  onClick={endTalk}
+                  data-testid="genie-end"
                 >
-                  🎙️
+                  ■ {t("genieEndCall")}
                 </button>
-                <button type="submit" className="btn btn-sm btn-success" disabled={!input.trim() || thinking} data-testid="genie-send">
-                  ➤
-                </button>
-              </form>
-              {!voiceSupported && (
-                <div className="small text-secondary mt-1" data-testid="genie-voice-note">
-                  {t("genieVoiceUnsupported")}
-                </div>
               )}
             </>
           )}
