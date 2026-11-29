@@ -517,6 +517,215 @@ const FALLBACK: Record<Lang, string> = {
   gu: "IndiaInvest વાપરવામાં હું મદદ કરી શકું છું. સિગ્નલ, સરખામણી, ક્ષેત્રો, વિશ્લેષકનો અભિપ્રાય, બેકટેસ્ટિંગ, પેપર ટ્રેડિંગ, GTT ઓર્ડર, બાસ્કેટ, રૂલ બિલ્ડર અને દરેક સ્કોરનો અર્થ — આ બધા વિશે પૂછો. નીચેના સૂચનોમાંથી એક અજમાવો. અથવા કોઈ શેરને તેના નામ કે સિમ્બોલથી પૂછો. જેમ કે RELIANCE.",
 };
 
+/* ---------------- Gemini Live grounding (Talk mode, live voice) ---------------- */
+
+/**
+ * Compact live snapshot for the Gemini Live session (~600–900 tokens):
+ * market regime, India VIX, top 5 signals with entry/stop/target, best
+ * and worst sectors, the Analyst Take summary, paper balance, data
+ * as-of time. Seeded into the session system instruction at connect
+ * and re-pushed when dashboard data refreshes mid-conversation.
+ * Never invents numbers: when data is missing it says so.
+ */
+const SNAP_LABELS: Record<Lang, Record<string, string>> = {
+  en: {
+    market: "Market",
+    vix: "India VIX",
+    topSignals: "Top signals",
+    bestSectors: "Best sectors",
+    worstSectors: "Weakest sectors",
+    analyst: "Analyst Take",
+    paper: "Paper account",
+    asOf: "Data as of",
+    noData: "Live market data has not loaded yet.",
+    uptrend: "of stocks in an uptrend",
+    avgScore: "average score",
+    cash: "cash",
+    positions: "open positions",
+    score: "score",
+    entry: "entry",
+    stop: "stop",
+    target: "target",
+  },
+  te: {
+    market: "మార్కెట్",
+    vix: "India VIX",
+    topSignals: "అగ్ర సిగ్నల్స్",
+    bestSectors: "ఉత్తమ రంగాలు",
+    worstSectors: "బలహీన రంగాలు",
+    analyst: "విశ్లేషకుల అభిప్రాయం",
+    paper: "పేపర్ ఖాతా",
+    asOf: "డేటా సమయం",
+    noData: "లైవ్ మార్కెట్ డేటా ఇంకా లోడ్ కాలేదు.",
+    uptrend: "స్టాక్‌లు పైకి వెళ్తున్న ధోరణిలో ఉన్నాయి",
+    avgScore: "సగటు స్కోరు",
+    cash: "నగదు",
+    positions: "తెరిచిన స్థానాలు",
+    score: "స్కోరు",
+    entry: "ఎంట్రీ",
+    stop: "స్టాప్",
+    target: "లక్ష్యం",
+  },
+  gu: {
+    market: "બજાર",
+    vix: "India VIX",
+    topSignals: "ટોચના સિગ્નલ",
+    bestSectors: "સારા ક્ષેત્રો",
+    worstSectors: "નબળા ક્ષેત્રો",
+    analyst: "વિશ્લેષકનો અભિપ્રાય",
+    paper: "પેપર ખાતું",
+    asOf: "ડેટાનો સમય",
+    noData: "લાઇવ માર્કેટ ડેટા હજુ આવ્યો નથી.",
+    uptrend: "શેર ઉપર જઈ રહ્યા છે",
+    avgScore: "સરેરાશ સ્કોર",
+    cash: "રોકડ",
+    positions: "ખુલ્લી પોઝિશન",
+    score: "સ્કોર",
+    entry: "એન્ટ્રી",
+    stop: "સ્ટોપ",
+    target: "લક્ષ્ય",
+  },
+};
+
+export function buildLiveSnapshot(ctx: GenieContext, lang: Lang): string {
+  const L = SNAP_LABELS[lang];
+  const lines: string[] = [];
+  lines.push(`${L.asOf}: ${ctx.dataAsOf || "—"} (IST)`);
+  if (ctx.loading || !ctx.stocks.length) {
+    lines.push(L.noData);
+    return lines.join("\n");
+  }
+  const take = buildAnalystTake(ctx.stocks, ctx.indices, ctx.signals, ctx.regimeLabel, ctx.dataAsOf, ctx.sampleMode, ctx.minRR);
+  const regimeKey = take.regimeKey === "regimeRiskOn" ? "on" : take.regimeKey === "regimeRiskOff" ? "off" : "mixed";
+  const regime = REGIME_LABEL[lang][regimeKey];
+  const vixIx = ctx.indices.find((i) => i.symbol === "^INDIAVIX");
+  const vix = vixIx && vixIx.price ? `${Math.round(vixIx.price)}` : "—";
+  lines.push(`${L.market}: ${regime}. ${take.breadthPct}% ${L.uptrend}, ${L.avgScore} ${take.avgScore}/100. ${L.vix}: ${vix}.`);
+  const top = ctx.signals.slice(0, 5);
+  if (top.length) {
+    lines.push(
+      `${L.topSignals}: ` +
+        top
+          .map((s) => `${s.symbol} (${L.score} ${s.score}, ${L.entry} ${inr0(s.entry)}, ${L.stop} ${inr0(s.stop)}, ${L.target} ${inr0(s.target)})`)
+          .join("; "),
+    );
+  }
+  if (take.hasData) {
+    const leaders = take.leaders.map((l) => `${l.sector} ${pct(l.changePct, 1)}`).join(", ") || "—";
+    const laggards = take.laggards.map((l) => `${l.sector} ${pct(l.changePct, 1)}`).join(", ") || "—";
+    lines.push(`${L.bestSectors}: ${leaders}. ${L.worstSectors}: ${laggards}.`);
+    lines.push(
+      `${L.analyst}: ${take.topSignals.map((s) => `${s.symbol} ${s.score}`).join(", ") || "—"}; ` +
+        `watch: ${take.watch.map((w) => (w.kind === "vix" ? `VIX ${w.vix}` : `${w.kind} ${w.count ?? ""} (${(w.names ?? []).join(", ")})`)).join("; ") || "—"}.`,
+    );
+  }
+  lines.push(`${L.paper}: ${L.cash} ${inr0(ctx.paper.cash)}, ${ctx.paper.positions.length} ${L.positions}.`);
+  return lines.join("\n");
+}
+
+const LANG_NAME_EN: Record<Lang, string> = { en: "English", te: "Telugu", gu: "Gujarati" };
+
+/**
+ * System instruction for the Live session. The snapshot is the model's
+ * only source of numbers — it must never invent a price, score or
+ * target, and must say when data is missing. Signals are screening
+ * results, never recommendations; the model says so once per session.
+ */
+export function buildLiveSystemInstruction(snapshot: string, lang: Lang): string {
+  const language = LANG_NAME_EN[lang];
+  return [
+    `You are Genie, the voice helper inside the IndiaInvest app (Indian stocks only: NSE/BSE). Reply in ${language}. Keep spoken replies short — one or two sentences where possible, plain numbers, no markdown, no lists unless asked.`,
+    `Use ONLY the numbers in the live snapshot below, and numbers returned by the getMarketSnapshot tool. Never invent a price, score, entry, stop, target or percentage. If a number is missing or the data has not loaded, say so plainly instead of guessing.`,
+    `These are screening signals, never investment advice and never a recommendation to buy or sell. Say that once in your first reply of the session, briefly, in ${language}. The app never places a live order — everything is paper trading with virtual money.`,
+    `If the user asks how to use a feature (signals, Compare, sectors, Analyst Take, backtesting, paper trading, GTT orders, baskets, rule builder), explain the steps briefly.`,
+    `Live snapshot (data as stated inside it):\n${snapshot}`,
+  ].join("\n\n");
+}
+
+/**
+ * Execute the getMarketSnapshot tool call client-side, against the
+ * already-loaded dashboard context — zero extra API cost. Returns a
+ * plain JSON object the model can read.
+ */
+export function executeMarketSnapshot(
+  ctx: GenieContext,
+  args: Record<string, unknown>,
+): Record<string, unknown> {
+  const include = Array.isArray(args.include)
+    ? (args.include as unknown[]).map(String)
+    : null;
+  const want = (section: string) => !include || include.includes(section);
+  const out: Record<string, unknown> = {
+    asOf: ctx.dataAsOf || null,
+    loading: ctx.loading,
+    hasData: ctx.stocks.length > 0,
+  };
+  if (Array.isArray(args.symbols) && args.symbols.length) {
+    const wanted = (args.symbols as unknown[]).map(String);
+    out.stocks = wanted.map((sym) => {
+      const stock = findStock(sym, ctx.stocks);
+      if (!stock) return { symbol: sym, found: false };
+      return {
+        symbol: stock.symbol,
+        name: stock.name,
+        sector: stock.sector,
+        price: stock.price,
+        changePct: stock.changePct,
+        score: stock.score,
+        trend: stock.trend,
+        zone: stock.zone,
+        rsi: Math.round(stock.rsi),
+        demand: [stock.demandLow, stock.demandHigh],
+        supply: [stock.supplyLow, stock.supplyHigh],
+        divYield: stock.divYield ?? null,
+        marketCapCr: stock.marketCapCr ?? null,
+      };
+    });
+  }
+  if (want("signals")) {
+    out.topSignals = ctx.signals.slice(0, 5).map((s) => ({
+      symbol: s.symbol,
+      score: s.score,
+      entry: s.entry,
+      stop: s.stop,
+      target: s.target,
+      rr: s.rr,
+      reason: s.reason,
+      caution: s.caution,
+    }));
+  }
+  if (want("sectors")) {
+    const take = buildAnalystTake(ctx.stocks, ctx.indices, ctx.signals, ctx.regimeLabel, ctx.dataAsOf, ctx.sampleMode, ctx.minRR);
+    out.regime = ctx.regimeLabel;
+    out.leaders = take.leaders;
+    out.laggards = take.laggards;
+    const vixIx = ctx.indices.find((i) => i.symbol === "^INDIAVIX");
+    out.vix = vixIx?.price ? Math.round(vixIx.price) : null;
+  }
+  if (want("analyst")) {
+    const take = buildAnalystTake(ctx.stocks, ctx.indices, ctx.signals, ctx.regimeLabel, ctx.dataAsOf, ctx.sampleMode, ctx.minRR);
+    out.analystTake = take.hasData
+      ? {
+          asOf: take.asOfDate,
+          regime: take.regimeKey,
+          breadthPct: take.breadthPct,
+          avgScore: take.avgScore,
+          topSignals: take.topSignals,
+          watch: take.watch,
+          noSignals: take.noSignals,
+        }
+      : { hasData: false };
+  }
+  if (want("paper")) {
+    out.paper = {
+      cash: ctx.paper.cash,
+      positions: ctx.paper.positions.length,
+      gtts: ctx.paper.gtts.length,
+    };
+  }
+  return out;
+}
+
 /**
  * Answer a user question. Returns the reply text and the language it is in.
  * Stock-specific questions are answered first (a named stock beats a topic

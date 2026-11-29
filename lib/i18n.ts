@@ -400,7 +400,6 @@ const en: Dict = {
   genieTalkUnsupported: "Live talk isn't supported in this browser — type your question instead, then tap Hear reply to hear the answer spoken.",
   genieTalkNoSpeech: "I didn't hear anything — I'm still listening, go ahead.",
   genieTalkRetry: "Voice had a hiccup — listening again…",
-  genieNoVoice: "This device has no {lang} voice, so I'll answer in text. You can still talk to me and read my replies, or switch to English voice.",
   genieSwitchToType: "Use Type mode",
   genieLanguage: "Language",
   genieMinimize: "Minimize",
@@ -413,6 +412,17 @@ const en: Dict = {
   genieTalkInEnglish: "Talk in English",
   genieHearReply: "Hear reply",
   genieStopHearing: "Stop",
+  genieVoicePathLive: "Live voice (Gemini)",
+  genieVoicePathBrowser: "Browser voice",
+  genieVoicePathText: "Text + Hear reply",
+  genieLiveFreeNote: "Live voice runs on Gemini's free tier — Google may use audio to improve its products. A paid plan (about $0.84/month) keeps it private.",
+  genieLiveFreeDetails: "The free tier costs nothing at your usage. The trade-off: Google may use your voice audio to improve its products. A paid Gemini plan costs about $0.84 a month at the same usage and does not use your audio to improve products. Nothing about the app changes — same Genie, same answers.",
+  genieLiveFreeMore: "Learn more",
+  genieLiveFallbackNoKey: "Live voice isn't set up yet, so Talk is using your browser's voice instead.",
+  genieLiveFallbackRateLimited: "The free voice service is busy right now, so Talk is using text — type your question and tap Hear reply to hear the answer.",
+  genieLiveFallbackFailed: "Live voice couldn't connect, so Talk is using your browser's voice instead.",
+  genieTryBrowserVoice: "Try browser voice",
+  genieCloudVoiceUnavailable: "There's no {lang} voice on this phone, and the cloud voice isn't available right now — so I can't read this out loud. You can add one in iOS Settings > Accessibility > Spoken Content > Voices, then tap Hear reply again.",
 };
 
 const te: Dict = {
@@ -797,7 +807,6 @@ const te: Dict = {
   genieTalkUnsupported: "ఈ బ్రౌజర్‌లో లైవ్ మాట్లాడటం మద్దతు లేదు — మీ ప్రశ్నను టైప్ చేయండి, జవాబు వినడానికి 'జవాబు వినండి' నొక్కండి.",
   genieTalkNoSpeech: "నాకు ఏమీ వినిపించలేదు — నేను ఇంకా వింటున్నాను, చెప్పండి.",
   genieTalkRetry: "వాయిస్‌లో చిన్న సమస్య — మళ్లీ వింటున్నాను…",
-  genieNoVoice: "ఈ పరికరంలో {lang} వాయిస్ లేదు, కాబట్టి నా జవాబులు టెక్స్ట్‌లో చదవండి. మీరు నాతో మాట్లాడవచ్చు, జవాబులు చదవవచ్చు, లేదా ఇంగ్లీష్ వాయిస్‌కు మారవచ్చు.",
   genieSwitchToType: "టైప్ మోడ్ వాడండి",
   genieLanguage: "భాష",
   genieMinimize: "కుదించండి",
@@ -810,6 +819,17 @@ const te: Dict = {
   genieTalkInEnglish: "ఇంగ్లీష్‌లో మాట్లాడండి",
   genieHearReply: "జవాబు వినండి",
   genieStopHearing: "ఆపండి",
+  genieVoicePathLive: "లైవ్ వాయిస్ (Gemini)",
+  genieVoicePathBrowser: "బ్రౌజర్ వాయిస్",
+  genieVoicePathText: "టెక్స్ట్ + జవాబు వినండి",
+  genieLiveFreeNote: "లైవ్ వాయిస్ Gemini ఉచిత స్థాయిలో నడుస్తోంది — Google మీ ఆడియోను తన ఉత్పత్తులను మెరుగుపరచడానికి వాడవచ్చు. చెల్లింపు ప్లాన్ (నెలకు సుమారు $0.84) దాన్ని ప్రైవేట్‌గా ఉంచుతుంది.",
+  genieLiveFreeDetails: "ఉచిత స్థాయికి మీ వాడకంలో డబ్బు ఏమీ ఖర్చవదు. దానికి బదులుగా Google మీ వాయిస్ ఆడియోను తన ఉత్పత్తులను మెరుగుపరచడానికి వాడవచ్చు. అదే వాడకంలో చెల్లింపు Gemini ప్లాన్ నెలకు సుమారు $0.84 అవుతుంది, మీ ఆడియోను మెరుగుదలకు వాడదు. యాప్‌లో మరేమీ మారదు — అదే జీనీ, అదే జవాబులు.",
+  genieLiveFreeMore: "మరింత తెలుసుకోండి",
+  genieLiveFallbackNoKey: "లైవ్ వాయిస్ ఇంకా సెటప్ కాలేదు, కాబట్టి మాట్లాడటం మీ బ్రౌజర్ వాయిస్‌తో జరుగుతోంది.",
+  genieLiveFallbackRateLimited: "ఉచిత వాయిస్ సేవ ఇప్పుడు బిజీగా ఉంది, కాబట్టి మాట్లాడటం టెక్స్ట్‌తో జరుగుతోంది — మీ ప్రశ్నను టైప్ చేసి, జవాబు వినడానికి 'జవాబు వినండి' నొక్కండి.",
+  genieLiveFallbackFailed: "లైవ్ వాయిస్ కనెక్ట్ కాలేదు, కాబట్టి మాట్లాడటం మీ బ్రౌజర్ వాయిస్‌తో జరుగుతోంది.",
+  genieTryBrowserVoice: "బ్రౌజర్ వాయిస్ ప్రయత్నించండి",
+  genieCloudVoiceUnavailable: "ఈ ఫోన్‌లో {lang} వాయిస్ లేదు, క్లౌడ్ వాయిస్ కూడా ఇప్పుడు అందుబాటులో లేదు — కాబట్టి దీన్ని చదివి వినిపించలేను. iOS Settings > Accessibility > Spoken Content > Voices లో ఒక {lang} వాయిస్‌ను జోడించి, మళ్లీ 'జవాబు వినండి' నొక్కండి.",
 };
 
 const gu: Dict = {
@@ -1194,7 +1214,6 @@ const gu: Dict = {
   genieTalkUnsupported: "આ બ્રાઉઝરમાં લાઇવ વાત સપોર્ટ નથી — તમારો પ્રશ્ન ટાઇપ કરો, જવાબ સાંભળવા 'જવાબ સાંભળો' દબાવો.",
   genieTalkNoSpeech: "મને કંઈ સંભળાયું નહીં — હું હજુ સાંભળી રહી છું, બોલો.",
   genieTalkRetry: "વોઇસમાં નાની સમસ્યા — ફરી સાંભળી રહી છું…",
-  genieNoVoice: "આ ઉપકરણમાં {lang} અવાજ નથી, એટલે મારા જવાબ તમે લખાણમાં વાંચી શકો છો. તમે મારી સાથે વાત કરી શકો છો અને જવાબ વાંચી શકો છો. અથવા અંગ્રેજી અવાજ પર જઈ શકો છો.",
   genieSwitchToType: "ટાઇપ મોડ વાપરો",
   genieLanguage: "ભાષા",
   genieMinimize: "નાનું કરો",
@@ -1207,6 +1226,17 @@ const gu: Dict = {
   genieTalkInEnglish: "અંગ્રેજીમાં વાત કરો",
   genieHearReply: "જવાબ સાંભળો",
   genieStopHearing: "બંધ કરો",
+  genieVoicePathLive: "લાઇવ વોઇસ (Gemini)",
+  genieVoicePathBrowser: "બ્રાઉઝર વોઇસ",
+  genieVoicePathText: "લખાણ + જવાબ સાંભળો",
+  genieLiveFreeNote: "લાઇવ વોઇસ Geminiના મફત પ્લાન પર ચાલે છે — Google તમારો અવાજ તેના ઉત્પાદનો સુધારવા વાપરી શકે છે. પેઇડ પ્લાન (મહિને લગભગ $0.84) તેને ખાનગી રાખે છે.",
+  genieLiveFreeDetails: "મફત પ્લાનમાં તમારા વપરાશ માટે કંઈ ખર્ચ નથી. તેના બદલામાં Google તમારો અવાજ તેના ઉત્પાદનો સુધારવા વાપરી શકે છે. એ જ વપરાશ માટે પેઇડ Gemini પ્લાન મહિને લગભગ $0.84 થાય છે અને તમારો અવાજ સુધારા માટે વાપરતો નથી. એપમાં બીજું કંઈ બદલાતું નથી — એ જ જીની, એ જ જવાબ.",
+  genieLiveFreeMore: "વધુ જાણો",
+  genieLiveFallbackNoKey: "લાઇવ વોઇસ હજુ સેટ થયો નથી, એટલે વાત બ્રાઉઝર વોઇસથી થશે.",
+  genieLiveFallbackRateLimited: "મફત વોઇસ સેવા અત્યારે વ્યસ્ત છે, એટલે વાત લખાણથી થશે — તમારો પ્રશ્ન ટાઇપ કરો અને જવાબ સાંભળવા 'જવાબ સાંભળો' દબાવો.",
+  genieLiveFallbackFailed: "લાઇવ વોઇસ જોડાયો નહીં, એટલે વાત બ્રાઉઝર વોઇસથી થશે.",
+  genieTryBrowserVoice: "બ્રાઉઝર વોઇસ અજમાવો",
+  genieCloudVoiceUnavailable: "આ ફોનમાં {lang} અવાજ નથી અને ક્લાઉડ વોઇસ પણ અત્યારે મળતો નથી — એટલે આ જવાબ હું મોટેથી વાંચી શકતો નથી. iOS Settings > Accessibility > Spoken Content > Voices માં એક {lang} અવાજ ઉમેરીને ફરી 'જવાબ સાંભળો' દબાવો.",
 };
 
 export const STRINGS: Record<Lang, Dict> = { en, te, gu };

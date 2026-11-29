@@ -26,21 +26,34 @@
  * question gets a Telugu reply even in the English app.
  *
  * Text answers come from lib/genie.ts (client-side only, no API key, no
- * backend, no cost). Voice is the Web Speech API only, also free. Where
- * the browser has no SpeechRecognition (e.g. iOS Safari), Talk mode says
- * so plainly and offers Type mode. Real voice quality can only be
- * confirmed on the user's own phone.
+ * backend, no cost). Talk voice is Gemini Live first (lib/genie-live.ts,
+ * free tier, ephemeral token from /api/genie-live-token — the key never
+ * reaches the browser), falling back to the Web Speech API when Live is
+ * not set up, busy, or fails — and the panel always says which path is
+ * active, in plain words. Where the browser has no SpeechRecognition
+ * (e.g. iOS Safari), Talk mode says so plainly and offers Type mode.
+ * Real voice quality can only be confirmed on the user's own phone.
  */
 import { useEffect, useRef, useState } from "react";
 import { useLang } from "./LanguageProvider";
 import {
   answerQuestion,
+  buildLiveSnapshot,
+  buildLiveSystemInstruction,
   detectLang,
+  executeMarketSnapshot,
   SUGGESTIONS,
   type GenieContext,
 } from "../lib/genie";
 import { hasVoiceFor, pickVoice, speechLang } from "../lib/voice";
 import { toSpeakableChunks } from "../lib/speakable";
+import { playPcmAudio } from "../lib/audio-playback";
+import {
+  GenieLiveSession,
+  liveTools,
+  type LiveFailureKind,
+  type LiveVoiceState,
+} from "../lib/genie-live";
 import { LANGS, type Lang } from "../lib/i18n";
 
 const STORAGE_KEY = "indiainvest-genie-chat-v2";
@@ -133,17 +146,34 @@ function GenieLamp() {
 
 type Mode = "type" | "talk";
 
+/** Which voice path is actually talking right now. Shown in the Talk
+ * screen in plain words, so the user always knows what he is talking
+ * to: "live" = Gemini Live, "browser" = the device voice, "text" =
+ * Type mode / no voice path. */
+type VoicePath = "live" | "browser" | "text";
+
 /** Keys for the Talk state messages. The note is stored as a key, never as
  * a rendered string — like Genie replies, it is re-derived from the
  * current language on every render, so switching language mid-Talk
  * re-translates it instead of leaving the old language behind. */
-type TalkNoteKey = "micDenied" | "langNotSupported" | "retry" | "unsupported" | "noVoice";
+type TalkNoteKey =
+  | "micDenied"
+  | "langNotSupported"
+  | "retry"
+  | "unsupported"
+  | "cloudVoiceUnavailable"
+  | "fallbackNoKey"
+  | "fallbackRateLimited"
+  | "fallbackFailed";
 const TALK_NOTE_KEYS: Record<TalkNoteKey, string> = {
   micDenied: "genieMicDenied",
   langNotSupported: "genieLangNotSupported",
   retry: "genieTalkRetry",
   unsupported: "genieTalkUnsupported",
-  noVoice: "genieNoVoice",
+  cloudVoiceUnavailable: "genieCloudVoiceUnavailable",
+  fallbackNoKey: "genieLiveFallbackNoKey",
+  fallbackRateLimited: "genieLiveFallbackRateLimited",
+  fallbackFailed: "genieLiveFallbackFailed",
 };
 
 /** Native name of a language, for the "{lang}" slot in the no-voice note. */
@@ -172,12 +202,29 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
   const [hearingId, setHearingId] = useState<number | null>(null);
   const [hearNote, setHearNote] = useState("");
   const [loaded, setLoaded] = useState(false);
+  const [voicePath, setVoicePath] = useState<VoicePath>("text");
+  const [liveFreeExpanded, setLiveFreeExpanded] = useState(false);
 
   const ctxRef = useRef(ctx);
   ctxRef.current = ctx;
   const langRef = useRef(lang);
   langRef.current = lang;
   const modeRef = useRef<Mode>("type");
+  const liveSessionRef = useRef<GenieLiveSession | null>(null);
+  /** Which Talk engine is in use: "live" while a Live session is being
+   * attempted or is running, "browser" after a Live fallback. The
+   * mic-circle retry follows it — Live retries the Live session,
+   * browser restarts recognition. */
+  const talkEngineRef = useRef<"live" | "browser" | null>(null);
+  /** Stop function for a cloud-TTS (Hear reply) playback in progress. */
+  const cloudAudioStopRef = useRef<(() => void) | null>(null);
+  /** Accumulated Live transcripts for the current turn — flushed to the
+   * chat as messages when the model finishes the turn (or on End). */
+  const liveUserTextRef = useRef("");
+  const liveModelTextRef = useRef("");
+  /** Last snapshot pushed to the Live session, so dashboard refreshes
+   * only push when the data actually changed. */
+  const lastSnapshotRef = useRef("");
   const recognitionRef = useRef<RecognitionLike | null>(null);
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -280,6 +327,19 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     });
   }, [lang, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Dashboard data refreshed mid-conversation (Live Talk): push the
+  // new snapshot into the session — only when the data actually
+  // changed, so a re-render never spams the model.
+  useEffect(() => {
+    const live = liveSessionRef.current;
+    if (!live || modeRef.current !== "talk") return;
+    const snapshot = buildLiveSnapshot(ctx, langRef.current);
+    if (snapshot !== lastSnapshotRef.current) {
+      lastSnapshotRef.current = snapshot;
+      live.pushSnapshot(snapshot);
+    }
+  }, [ctx]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [messages, thinking, liveTranscript]);
@@ -301,8 +361,28 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     return id;
   }
 
+  /** Flush accumulated Live transcripts into the chat as messages
+   * (user turn first, then Genie's spoken reply). No-op in browser
+   * Talk mode, where turns already push messages directly. */
+  function flushLiveTurn() {
+    const user = liveUserTextRef.current.trim();
+    const model = liveModelTextRef.current.trim();
+    liveUserTextRef.current = "";
+    liveModelTextRef.current = "";
+    if (user) pushMsg("user", user, detectLang(user, langRef.current));
+    if (model) pushMsg("genie", model, langRef.current);
+  }
+
   /** Cancel speech AND abort recognition, clear every voice timer. One tap ends all voice. */
   function stopAll() {
+    flushLiveTurn();
+    liveSessionRef.current?.end();
+    liveSessionRef.current = null;
+    talkEngineRef.current = null;
+    setVoicePath("text");
+    setLiveFreeExpanded(false);
+    cloudAudioStopRef.current?.();
+    cloudAudioStopRef.current = null;
     setListening(false);
     setSpeaking(false);
     setMicDenied(false);
@@ -359,6 +439,60 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
   }
 
   /**
+   * Cloud voice (Gemini TTS, server-side route /api/genie-tts): the
+   * fallback when the device has no voice for the reply's language.
+   * The key never reaches the browser — the route returns audio only.
+   * If the cloud voice is also unavailable (no key / 429), say so
+   * plainly in that language and tell the user how to add the voice
+   * on his phone (iOS Settings > Accessibility > Spoken Content >
+   * Voices). When a native voice DOES exist, this is never called.
+   */
+  function speakViaCloud(text: string, replyLang: Lang, onDone?: () => void, onNoVoice?: () => void) {
+    const speakable = toSpeakableChunks(text, replyLang).join(" ");
+    fetch("/api/genie-tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: speakable, lang: replyLang }),
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`tts-${res.status}`);
+        const data = (await res.json()) as { audio?: unknown; sampleRate?: unknown };
+        if (typeof data?.audio !== "string" || !data.audio) throw new Error("tts-no-audio");
+        setSpeaking(true);
+        speakingRef.current = true;
+        const stop = playPcmAudio(
+          data.audio,
+          typeof data.sampleRate === "number" ? data.sampleRate : 24000,
+          () => {
+            setSpeaking(false);
+            speakingRef.current = false;
+            cloudAudioStopRef.current = null;
+            onDone?.();
+          },
+        );
+        if (!stop) {
+          setSpeaking(false);
+          speakingRef.current = false;
+          onDone?.();
+          return;
+        }
+        cloudAudioStopRef.current = stop;
+        if (typeof window !== "undefined") {
+          (window as unknown as { __GENIE_CLOUD_TTS__?: unknown }).__GENIE_CLOUD_TTS__ = {
+            played: true,
+            lang: replyLang,
+          };
+        }
+      })
+      .catch(() => {
+        stickyNoteRef.current = true;
+        setTalkNote({ key: "cloudVoiceUnavailable", lang: replyLang });
+        onNoVoice?.();
+        onDone?.();
+      });
+  }
+
+  /**
    * Speak a reply naturally: the written bubble keeps the full answer,
    * but the spoken version is first made speakable (numbers, %, ₹/crore
    * and tickers expanded into words in the reply's own language), then
@@ -367,9 +501,11 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
    * Gujarati). The best voice for the language is picked per utterance
    * (Natural/Enhanced/Premium first) — a Telugu/Gujarati reply is never
    * spoken through an English voice. If the device has no voice at all
-   * for the reply language, the panel says so honestly (in that
-   * language) and the reply stays text-only. End/Stop invalidates the
-   * chunk token, so the chain stops cleanly mid-reply.
+   * for the reply language, the cloud voice is tried first (speakViaCloud
+   * — Gemini TTS, server-side); only if that is also unavailable does
+   * the panel say so honestly (in that language) and the reply stays
+   * text-only. End/Stop invalidates the chunk token, so the chain stops
+   * cleanly mid-reply.
    */
   function speak(text: string, replyLang: Lang, onDone?: () => void, onNoVoice?: () => void) {
     if (typeof window === "undefined" || !window.speechSynthesis) {
@@ -381,6 +517,8 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     } catch {
       /* ignore */
     }
+    cloudAudioStopRef.current?.();
+    cloudAudioStopRef.current = null;
     if (speakTimerRef.current) {
       clearTimeout(speakTimerRef.current);
       speakTimerRef.current = null;
@@ -393,10 +531,10 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     void getVoicesReady().then((voices) => {
       if (token !== speakTokenRef.current) return; // stopped while waiting
       if (!hasVoiceFor(voices, replyLang)) {
-        stickyNoteRef.current = true;
-        setTalkNote({ key: "noVoice", lang: replyLang });
-        onNoVoice?.();
-        onDone?.();
+        // No native voice for this language (seen on the user's iPhone:
+        // no gu-IN voice, so a Gujarati Hear reply played nothing).
+        // Fall back to the cloud voice — never fail silently.
+        speakViaCloud(text, replyLang, onDone, onNoVoice);
         return;
       }
       const rate = replyLang === "gu" ? 0.85 : 0.9;
@@ -474,6 +612,8 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
   function stopHearing() {
     speakTokenRef.current++; // invalidate any in-flight chunk chain
     utteranceRef.current = null;
+    cloudAudioStopRef.current?.();
+    cloudAudioStopRef.current = null;
     if (typeof window !== "undefined" && window.speechSynthesis) {
       try {
         window.speechSynthesis.cancel();
@@ -505,7 +645,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     const clear = () => setHearingId((cur) => (cur === m.id ? null : cur));
     speak(m.text, m.lang, clear, () => {
       clear();
-      setHearNote(t("genieNoVoice").replace("{lang}", langName));
+      setHearNote(t("genieCloudVoiceUnavailable").replace("{lang}", langName));
     });
   }
 
@@ -676,25 +816,178 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     answer(q, true);
   }
 
-  function enterTalk() {
-    if (mode === "talk") return;
-    stopHearing();
-    const Ctor = getRecognitionCtor();
-    setTalkNote(null);
-    stickyNoteRef.current = false;
-    setModeBoth("talk");
-    if (!Ctor) {
+  /** Mint a Live token from the server route. The engine maps the
+   * machine-readable error to its failure kinds. The key never
+   * reaches the browser — the route returns a token only. */
+  async function fetchLiveToken(): Promise<{ token?: string; error?: string }> {
+    try {
+      const res = await fetch("/api/genie-live-token", { method: "POST" });
+      if (!res.ok) {
+        if (res.status === 503) return { error: "no-key" };
+        if (res.status === 429) return { error: "rate-limited" };
+        return { error: "unavailable" };
+      }
+      const data = (await res.json()) as { token?: unknown };
+      if (typeof data?.token !== "string" || !data.token) return { error: "unavailable" };
+      return { token: data.token };
+    } catch {
+      return { error: "unavailable" };
+    }
+  }
+
+  /** Live session failed (or the key isn't set up): say so plainly in
+   * the current language and fall back to the browser voice — never a
+   * silent downgrade. If the browser can't listen either, Talk says
+   * that instead and offers Type mode. */
+  function handleLiveFailure(kind: LiveFailureKind) {
+    liveSessionRef.current = null;
+    if (kind === "mic-denied") {
+      micDeniedRef.current = true;
+      setMicDenied(true);
+      setTalkNote({ key: "micDenied" });
+      return; // talkEngineRef stays "live" — the circle retries Live
+    }
+    if (kind === "unsupported") {
+      talkEngineRef.current = null;
       setTalkUnsupported(true);
       setTalkNote({ key: "unsupported" });
       return;
     }
+    talkEngineRef.current = "browser";
+    setVoicePath("browser");
+    const noteKey =
+      kind === "no-key"
+        ? "fallbackNoKey"
+        : kind === "rate-limited"
+          ? "fallbackRateLimited"
+          : "fallbackFailed";
+    // The fallback notice must survive startListening() below (which
+    // clears transient notes) — like the no-voice note, it is sticky
+    // until the next finished turn. Without this the user never sees
+    // why Talk is on the browser voice.
+    stickyNoteRef.current = true;
+    setTalkNote({ key: noteKey });
+    if (getRecognitionCtor()) {
+      startListening();
+    } else {
+      setTalkUnsupported(true);
+      setTalkNote({ key: "unsupported" });
+    }
+  }
+
+  /** Start a Gemini Live Talk session. Failures surface through
+   * onFailure -> handleLiveFailure (plain-language fallback). */
+  function startLiveTalk() {
+    talkEngineRef.current = "live";
+    setVoicePath("live");
+    const lang = langRef.current;
+    const snapshot = buildLiveSnapshot(ctxRef.current, lang);
+    lastSnapshotRef.current = snapshot;
+    const session = new GenieLiveSession({
+      fetchToken: fetchLiveToken,
+      lang,
+      systemInstruction: buildLiveSystemInstruction(snapshot, lang),
+      tools: liveTools(),
+      onToolCall: async (name, args) => {
+        if (name !== "getMarketSnapshot") return { error: "unknown_tool" };
+        return executeMarketSnapshot(ctxRef.current, args);
+      },
+      callbacks: {
+        onState: (s: LiveVoiceState) => {
+          if (s === "listening") {
+            setListening(true);
+            setSpeaking(false);
+          } else if (s === "speaking") {
+            setSpeaking(true);
+            setListening(false);
+          } else {
+            setListening(false);
+            setSpeaking(false);
+          }
+        },
+        onUserTranscript: (text) => {
+          liveUserTextRef.current = text;
+          setLiveTranscript(text);
+        },
+        onModelTranscript: (text) => {
+          liveModelTextRef.current = text;
+        },
+        onTurnComplete: (userText, modelText) => {
+          // The turn is done: the accumulated transcripts become chat
+          // messages (user first, then Genie's spoken reply).
+          liveUserTextRef.current = userText;
+          liveModelTextRef.current = modelText;
+          setLiveTranscript("");
+          setTalkNote(null);
+          flushLiveTurn();
+        },
+        onFailure: (kind) => {
+          if (modeRef.current !== "talk") return;
+          handleLiveFailure(kind);
+        },
+        onIdleEnd: () => {
+          // ~60 s of silence: the session ended itself. Return to Type
+          // mode — an open mic bills input, so staying in Talk is not
+          // an option.
+          endTalk();
+        },
+      },
+    });
+    liveSessionRef.current = session;
+    void session.start();
+  }
+
+  /** Language toggle. In Live Talk, instruct the model in the new
+   * language and push a fresh snapshot; the engine reconnects with
+   * the new system instruction if the model ignores it for one turn.
+   * In browser Talk, restart recognition so it listens in the new
+   * language. In Type mode, nothing extra — replies re-derive. */
+  function switchLanguage(code: Lang) {
+    setLang(code);
+    if (modeRef.current !== "talk") return;
+    const live = liveSessionRef.current;
+    if (live) {
+      const snapshot = buildLiveSnapshot(ctxRef.current, code);
+      lastSnapshotRef.current = snapshot;
+      live.setLanguage(code, buildLiveSystemInstruction(snapshot, code), snapshot);
+      return;
+    }
+    if (talkEngineRef.current === "browser") {
+      const rec = recognitionRef.current;
+      if (rec) {
+        recognitionRef.current = null;
+        try {
+          rec.abort();
+        } catch {
+          /* ignore */
+        }
+      }
+      setListening(false);
+      setTimeout(() => {
+        if (modeRef.current === "talk" && talkEngineRef.current === "browser") startListening();
+      }, 300);
+    }
+  }
+
+  function enterTalk() {
+    if (mode === "talk") return;
+    stopHearing();
+    setTalkNote(null);
+    stickyNoteRef.current = false;
+    setModeBoth("talk");
     setTalkUnsupported(false);
     micDeniedRef.current = false;
     setMicDenied(false);
     langUnsupportedRef.current = false;
     setLangUnsupported(false);
     errCountRef.current = 0;
-    startListening();
+    liveUserTextRef.current = "";
+    liveModelTextRef.current = "";
+    setLiveTranscript("");
+    // Live first (Gemini, free tier). If the key isn't set up, the
+    // free tier is busy, or the session fails, Talk falls back to the
+    // browser voice and says so plainly — never a silent downgrade.
+    startLiveTalk();
   }
 
   /** The phone cannot listen in this language — switch to English Talk. */
@@ -703,12 +996,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
     setLangUnsupported(false);
     setTalkNote(null);
     errCountRef.current = 0;
-    setLang("en");
-    // setLang re-renders first; start listening once the language ref
-    // has followed, so recognition is created with lang en-IN.
-    setTimeout(() => {
-      if (modeRef.current === "talk") startListening();
-    }, 400);
+    switchLanguage("en");
   }
 
   function endTalk() {
@@ -736,8 +1024,8 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
   // not the UI language.
   const talkNoteText = !talkNote
     ? ""
-    : talkNote.key === "noVoice"
-      ? t("genieNoVoice").replace("{lang}", nativeLangName(talkNote.lang ?? lang))
+    : talkNote.key === "cloudVoiceUnavailable"
+      ? t("genieCloudVoiceUnavailable").replace("{lang}", nativeLangName(talkNote.lang ?? lang))
       : t(TALK_NOTE_KEYS[talkNote.key]);
   // When the mic is denied, or the phone cannot recognise the current
   // language, the status must say so — it used to keep saying
@@ -856,7 +1144,7 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
                       key={l.code}
                       type="button"
                       className={`btn ${lang === l.code ? "btn-success active" : "btn-outline-secondary"}`}
-                      onClick={() => setLang(l.code)}
+                      onClick={() => switchLanguage(l.code)}
                       aria-pressed={lang === l.code}
                       data-testid="genie-lang"
                     >
@@ -868,6 +1156,30 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
 
               {mode === "talk" && (
                 <div className="genie-talk-status" data-testid="genie-talk-status">
+                  <div className="genie-voice-path" data-testid="genie-voice-path">
+                    {voicePath === "live"
+                      ? t("genieVoicePathLive")
+                      : voicePath === "browser"
+                        ? t("genieVoicePathBrowser")
+                        : t("genieVoicePathText")}
+                  </div>
+                  {voicePath === "live" && (
+                    <div className="genie-live-note" data-testid="genie-live-free-note">
+                      {t("genieLiveFreeNote")}{" "}
+                      <button
+                        type="button"
+                        className="genie-live-more"
+                        onClick={() => setLiveFreeExpanded((v) => !v)}
+                        aria-expanded={liveFreeExpanded}
+                        data-testid="genie-live-free-more"
+                      >
+                        {t("genieLiveFreeMore")}
+                      </button>
+                      {liveFreeExpanded && (
+                        <div className="genie-live-details">{t("genieLiveFreeDetails")}</div>
+                      )}
+                    </div>
+                  )}
                   <button
                     type="button"
                     className={`genie-listen-circle ${listening ? "genie-listening-on" : speaking ? "genie-speaking-on" : micDenied ? "genie-mic-denied" : ""}`}
@@ -878,12 +1190,23 @@ export default function Genie({ ctx }: { ctx: GenieContext }) {
                         // denied / unsupported flags and start listening
                         // again. If the browser still refuses, onerror
                         // fires and the state comes back with its note.
+                        // In Live mode the retry re-starts the Live
+                        // session; after a Live fallback it restarts
+                        // browser recognition.
                         micDeniedRef.current = false;
                         setMicDenied(false);
                         langUnsupportedRef.current = false;
                         setLangUnsupported(false);
                         errCountRef.current = 0;
-                        startListening();
+                        if (talkEngineRef.current === "live") {
+                          startLiveTalk();
+                        } else {
+                          startListening();
+                        }
+                        return;
+                      }
+                      if (talkEngineRef.current === "live") {
+                        if (!liveSessionRef.current) startLiveTalk();
                         return;
                       }
                       if (!listening) startListening();
