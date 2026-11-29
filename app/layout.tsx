@@ -1,0 +1,25 @@
+import type { Metadata } from "next";
+import "bootstrap/dist/css/bootstrap.min.css";
+import "./globals.css";
+
+export const metadata: Metadata = {
+  title: "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)",
+  description:
+    "Free Indian stock-analysis tool for NSE and BSE stocks. Top 200 ranking, supply & demand, sector linkage, backtesting, paper trading in ₹. A facilitator tool — signals only, never advice, paper-only. English, తెలుగు, ગુજરાતી.",
+  icons: { icon: "/favicon.svg" },
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var t=localStorage.getItem('indiainvest-theme')||'auto';var d=t==='auto'?(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):t;document.documentElement.setAttribute('data-bs-theme',d);}catch(e){}})();`,
+          }}
+        />
+      </head>
+      <body>{children}</body>
+    </html>
+  );
+}

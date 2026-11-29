@@ -1,0 +1,1476 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LanguageProvider, useLang } from "../components/LanguageProvider";
+import { LANGS, type Lang } from "../lib/i18n";
+import { UNIVERSE, SECTORS, findUniverse, INDEX_TICKERS } from "../lib/universe";
+import {
+  MIN_RR_DEFAULT, PAPER_START_CASH, buildSampleStocks, computeRegime, todaysSignals,
+  runScreens, flagStock, scoreStock, backtestOnBars, walkForward, autoTune,
+  TAX_NOTE, type QuoteExtras,
+} from "../lib/engine";
+import { marketStatus, MARKET_HOURS, NSE_HOLIDAYS_2026, NSE_WEEKEND_FESTIVALS_2026 } from "../lib/holidays";
+import { inr, inr0, mcapCr, pct, num } from "../lib/format";
+import type { Bar, GttTrigger, IndexQuote, PaperPosition, PaperState, PaperTrade, RuleCondition, SavedRule, Signal, Stock } from "../lib/types";
+
+type View = "dashboard" | "signals" | "rankings" | "screens" | "backtest" | "paper" | "rules" | "learn";
+type StrategyId = "trend" | "mean-reversion" | "sd-breakout" | "momentum";
+
+const PAPER_KEY = "indiainvest-paper";
+const RULES_KEY = "indiainvest-rules";
+const THEME_KEY = "indiainvest-theme";
+
+const STRATEGIES: { id: StrategyId; labelKey: string }[] = [
+  { id: "trend", labelKey: "strategyTrend" },
+  { id: "mean-reversion", labelKey: "strategyMeanRev" },
+  { id: "sd-breakout", labelKey: "strategySd" },
+  { id: "momentum", labelKey: "strategyMomentum" },
+];
+
+const LEARN_LESSONS: { title: string; body: string }[] = [
+  { title: "Supply and demand zones, in plain words", body: "A demand zone is a price area where buyers stepped in strongly before — the last move up started there. A supply zone is where sellers took over. IndiaInvest marks zones from the candle before the big move and only trusts a zone after a break of structure confirms it." },
+  { title: "Break of structure (BOS)", body: "When price breaks above a previous swing high, buyers are in control; below a swing low, sellers are. A BOS-validated swing is the evidence the supply & demand module needs before it calls a zone valid." },
+  { title: "Risk:reward, and why 2.5 is the default", body: "If you risk ₹1 to make ₹2.50, you can be wrong more than half the time and still come out ahead. The default minimum R:R is 2.5 — any setup below that is shown as failing the rule, not hidden." },
+  { title: "The 1% risk rule", body: "Risk at most 1% of the account on any one trade. On a ₹10,00,000 paper account that is ₹10,000. Position size comes from the distance to the stop, not from a feeling." },
+  { title: "Walk-forward testing, honestly", body: "Tune on the first half of the bars, test on the second half which the tuner never saw. If performance decays, the app flags it instead of hiding it. A strategy that only works in-sample is not a strategy." },
+  { title: "What a stop-loss does — and does not do", body: "A stop-loss caps one trade, not the portfolio. After a stop-out, re-entering the same rule can lose again — the backtest shows that drawdown honestly instead of hiding it." },
+  { title: "Sector linkage, in one sentence", body: "When a bank stock flags a buy but NIFTY Bank is falling, the setup is armed, not confirmed. The sector has to agree before the flag counts as confirmed." },
+  { title: "Paper trading is the whole point", body: "Every signal here is paper-only. No broker is connected, no live order is placed. Test the idea with virtual money first, and judge it on its paper record." },
+];
+
+function defaultPaper(): PaperState {
+  return { cash: PAPER_START_CASH, positions: [], journal: [], gtts: [], startCash: PAPER_START_CASH };
+}
+
+function loadPaper(): PaperState {
+  try {
+    const raw = localStorage.getItem(PAPER_KEY);
+    if (raw) {
+      const p = JSON.parse(raw) as PaperState;
+      if (typeof p.cash === "number" && Array.isArray(p.positions)) return p;
+    }
+  } catch { /* ignore */ }
+  return defaultPaper();
+}
+
+function loadRules(): SavedRule[] {
+  try {
+    const raw = localStorage.getItem(RULES_KEY);
+    if (raw) return JSON.parse(raw) as SavedRule[];
+  } catch { /* ignore */ }
+  return [];
+}
+
+function Toast({ msg, onClose }: { msg: string; onClose: () => void }) {
+  useEffect(() => {
+    const id = setTimeout(onClose, 4500);
+    return () => clearTimeout(id);
+  }, [onClose]);
+  return (
+    <div className="toast show align-items-center text-bg-dark border-0 mb-2" role="status">
+      <div className="d-flex">
+        <div className="toast-body">{msg}</div>
+        <button type="button" className="btn-close btn-close-white me-2 m-auto" aria-label="Close" onClick={onClose} />
+      </div>
+    </div>
+  );
+}
+
+function Disclaimer({ text }: { text: string }) {
+  return (
+    <div className="alert alert-warning disclaimer mb-3" role="alert">
+      <strong>⚠</strong> {text}
+    </div>
+  );
+}
+
+function ScoreBar({ value, label }: { value: number; label: string }) {
+  const cls = value >= 65 ? "bg-success" : value >= 45 ? "bg-warning" : "bg-danger";
+  return (
+    <div className="mb-1">
+      <div className="d-flex justify-content-between small"><span>{label}</span><span>{value}/100</span></div>
+      <div className="progress score-bar"><div className={`progress-bar ${cls}`} style={{ width: `${value}%` }} /></div>
+    </div>
+  );
+}
+
+function FlagChips({ flags }: { flags: string[] }) {
+  if (!flags.length) return null;
+  return (
+    <div>
+      {flags.map((f) => (
+        <span key={f} className={`flag-chip ${/warning|avoid|Overbought|Downtrend/i.test(f) ? "warn" : "good"}`}>{f}</span>
+      ))}
+    </div>
+  );
+}
+
+function App() {
+  const { lang, setLang, t } = useLang();
+  const [view, setView] = useState<View>("dashboard");
+  const [dark, setDark] = useState(false);
+  const [stocks, setStocks] = useState<Stock[]>([]);
+  const [indices, setIndices] = useState<IndexQuote[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadedCount, setLoadedCount] = useState(0);
+  const [sampleMode, setSampleMode] = useState(false);
+  const [dataAsOf, setDataAsOf] = useState("");
+  const [dataBars, setDataBars] = useState(0);
+  const [toasts, setToasts] = useState<{ id: number; msg: string }[]>([]);
+  const [paper, setPaper] = useState<PaperState>(defaultPaper);
+  const [rules, setRules] = useState<SavedRule[]>([]);
+  const [minRR, setMinRR] = useState(MIN_RR_DEFAULT);
+  const [lookupSymbol, setLookupSymbol] = useState("");
+  const [lookupResult, setLookupResult] = useState<Stock | null>(null);
+  const [lookupError, setLookupError] = useState("");
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [detail, setDetail] = useState<Stock | null>(null);
+  const toastId = useRef(0);
+  const priceMap = useMemo(() => new Map(stocks.map((s) => [s.symbol, s.price])), [stocks]);
+
+  const pushToast = useCallback((msg: string) => {
+    const id = ++toastId.current;
+    setToasts((prev) => [...prev, { id, msg }]);
+  }, []);
+
+  useEffect(() => {
+    setPaper(loadPaper());
+    setRules(loadRules());
+    try {
+      setDark(document.documentElement.getAttribute("data-bs-theme") === "dark");
+    } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => {
+    try { localStorage.setItem(PAPER_KEY, JSON.stringify(paper)); } catch { /* ignore */ }
+  }, [paper]);
+
+  useEffect(() => {
+    try { localStorage.setItem(RULES_KEY, JSON.stringify(rules)); } catch { /* ignore */ }
+  }, [rules]);
+
+  const toggleTheme = () => {
+    const next = !dark;
+    setDark(next);
+    const theme = next ? "dark" : "light";
+    document.documentElement.setAttribute("data-bs-theme", theme);
+    try { localStorage.setItem(THEME_KEY, theme); } catch { /* ignore */ }
+  };
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setLoadedCount(0);
+    setSampleMode(false);
+    // Indices first (small, fast).
+    try {
+      const r = await fetch("/api/indices");
+      if (r.ok) {
+        const j = await r.json();
+        setIndices(j.indices ?? []);
+      }
+    } catch { /* indices optional */ }
+    // 6-month history in batches of 20; score as data arrives.
+    // Price / 52-week data comes from the chart meta — the v7 quote
+    // endpoint needs an authenticated session (401), so P/E, dividend
+    // yield and market cap are not available from this free feed.
+    const scored: Stock[] = [];
+    let maxBars = 0;
+    for (let i = 0; i < UNIVERSE.length; i += 20) {
+      const batch = UNIVERSE.slice(i, i + 20);
+      const results = await Promise.allSettled(
+        batch.map(async (u) => {
+          const r = await fetch(`/api/history?symbol=${encodeURIComponent(u.yahoo)}&range=6mo`);
+          if (!r.ok) throw new Error("no data");
+          return { u, j: await r.json() };
+        }),
+      );
+      for (const res of results) {
+        if (res.status !== "fulfilled") continue;
+        const { u, j } = res.value;
+        const bars: Bar[] = (j.bars ?? []).map((b: Bar) => ({ ...b }));
+        if (bars.length < 30) continue;
+        const meta = j.meta ?? {};
+        const price = meta.price ?? bars[bars.length - 1].close;
+        const prevClose = meta.prevClose ?? bars[bars.length - 2]?.close ?? price;
+        const extras: QuoteExtras = {
+          trailingPE: null, dividendYield: null, marketCap: null,
+          fiftyTwoWeekHigh: meta.fiftyTwoWeekHigh ?? null,
+          fiftyTwoWeekLow: meta.fiftyTwoWeekLow ?? null,
+        };
+        const s = scoreStock(u.symbol, bars, extras, price, prevClose);
+        scored.push({
+          ...s, symbol: u.symbol, yahoo: u.yahoo, name: u.name, sector: u.sector, group: u.group,
+          volume: meta.volume ?? s.volume, dataAsOf: j.fetchedAt ? String(j.fetchedAt).slice(0, 10) : s.dataAsOf,
+        });
+        if (bars.length > maxBars) maxBars = bars.length;
+      }
+      setLoadedCount(scored.length);
+      setStocks([...scored].sort((a, b) => b.score - a.score));
+      await new Promise((res) => setTimeout(res, 250));
+    }
+    if (scored.length < 20) {
+      // Live feed failed across the board — labelled sample fallback.
+      setStocks(buildSampleStocks());
+      setSampleMode(true);
+      setDataBars(0);
+      pushToast(t("toastLoadFailed"));
+    } else {
+      setDataBars(maxBars);
+      setDataAsOf(new Date().toISOString().slice(0, 10));
+    }
+    setLoading(false);
+    pushToast(t("toastRefreshed"));
+  }, [pushToast, t]);
+
+  useEffect(() => {
+    loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // GTT check on every data refresh: fire paper exits at trigger prices.
+  useEffect(() => {
+    if (!stocks.length) return;
+    setPaper((prev) => {
+      const fired: GttTrigger[] = [];
+      const nextGtts = prev.gtts.map((g) => {
+        if (g.status !== "ARMED") return g;
+        const price = priceMap.get(g.symbol);
+        if (price == null) return g;
+        const hit = g.kind === "TARGET" ? price >= g.triggerPrice : price <= g.triggerPrice;
+        if (!hit) return g;
+        fired.push(g);
+        return { ...g, status: "FIRED" as const, firedDate: new Date().toISOString().slice(0, 10) };
+      });
+      if (!fired.length) return prev;
+      let positions = [...prev.positions];
+      let cash = prev.cash;
+      const journal = [...prev.journal];
+      for (const g of fired) {
+        const pos = positions.find((p) => p.symbol === g.symbol);
+        if (!pos) continue;
+        const qty = Math.min(pos.qty, g.qty);
+        const value = qty * g.triggerPrice;
+        cash += value;
+        const remaining = pos.qty - qty;
+        positions = remaining > 0 ? positions.map((p) => (p.symbol === g.symbol ? { ...p, qty: remaining } : p)) : positions.filter((p) => p.symbol !== g.symbol);
+        journal.unshift({
+          id: `j-${Date.now()}-${g.id}`, date: new Date().toISOString().slice(0, 10),
+          symbol: g.symbol, name: g.name, side: "SELL", qty, price: g.triggerPrice, value,
+          note: `GTT ${g.kind} fired at ₹${g.triggerPrice}`,
+        });
+      }
+      pushToast(t("toastGttFired"));
+      return { ...prev, cash, positions, journal, gtts: nextGtts };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stocks]);
+
+  const regime = useMemo(() => computeRegime(stocks), [stocks]);
+  const signals = useMemo(() => todaysSignals(stocks, indices, minRR), [stocks, indices, minRR]);
+  const screens = useMemo(() => runScreens(stocks), [stocks]);
+  const status = marketStatus();
+  const navItems: { id: View; labelKey: string }[] = [
+    { id: "dashboard", labelKey: "navDashboard" },
+    { id: "signals", labelKey: "navSignals" },
+    { id: "rankings", labelKey: "navRankings" },
+    { id: "screens", labelKey: "navScreens" },
+    { id: "backtest", labelKey: "navBacktest" },
+    { id: "paper", labelKey: "navPaper" },
+    { id: "rules", labelKey: "navRules" },
+    { id: "learn", labelKey: "navLearn" },
+  ];
+
+  const doLookup = async () => {
+    const raw = lookupSymbol.trim().toUpperCase();
+    if (!raw) return;
+    setLookupLoading(true);
+    setLookupError("");
+    setLookupResult(null);
+    const yahoo = raw.includes(".") ? raw : `${raw}.NS`;
+    try {
+      const r = await fetch(`/api/history?symbol=${encodeURIComponent(yahoo)}&range=6mo`);
+      if (!r.ok) throw new Error("not found");
+      const j = await r.json();
+      const bars: Bar[] = j.bars ?? [];
+      if (bars.length < 30) throw new Error("not found");
+      const meta = j.meta ?? {};
+      const price = meta.price ?? bars[bars.length - 1].close;
+      const prevClose = meta.prevClose ?? bars[bars.length - 2]?.close ?? price;
+      const uni = findUniverse(raw.replace(".NS", "").replace(".BO", ""));
+      const extras: QuoteExtras = {
+        trailingPE: null, dividendYield: null, marketCap: null,
+        fiftyTwoWeekHigh: meta.fiftyTwoWeekHigh ?? null,
+        fiftyTwoWeekLow: meta.fiftyTwoWeekLow ?? null,
+      };
+      const s = scoreStock(raw.replace(".NS", "").replace(".BO", ""), bars, extras, price, prevClose);
+      setLookupResult({
+        ...s, symbol: raw.replace(".NS", "").replace(".BO", ""), yahoo,
+        name: uni?.name ?? meta.longName ?? `${raw} — ${yahoo.endsWith(".BO") ? "BSE" : "NSE"}`,
+        sector: uni?.sector ?? "—", group: uni?.group ?? "Midcap / Liquid",
+        volume: meta.volume ?? s.volume,
+      });
+    } catch {
+      setLookupError(t("unknownSymbol"));
+    } finally {
+      setLookupLoading(false);
+    }
+  };
+
+  return (
+    <div className="app-shell">
+      <aside className="app-sidebar">
+        <div className="sidebar-brand">IndiaInvest</div>
+        <div className="text-secondary small sidebar-tag">{t("appTagline")}</div>
+        <nav className="mt-4 d-grid gap-1">
+          {navItems.map((n) => (
+            <button key={n.id} className={`sidebar-link ${view === n.id ? "active" : ""}`} onClick={() => setView(n.id)}>
+              {t(n.labelKey)}
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-foot">
+          <div className="small text-secondary">{t("marketStatus")}</div>
+          <div className="small fw-semibold">{status.open ? t("marketOpen") : t("marketClosed")} — {status.label}</div>
+          <div className="small text-secondary mt-1">{t("marketHours")}</div>
+          {status.nextHoliday && (
+            <div className="small text-secondary">{t("nextHoliday")}: {status.nextHoliday.date} — {status.nextHoliday.name}</div>
+          )}
+          <div className="small text-secondary mt-2">{t("freeTier")} · {t("plusTier")} · {t("proTier")}</div>
+        </div>
+      </aside>
+
+      <div className="app-main">
+        <div className="app-topbar sticky-top">
+          <div className="d-flex align-items-center gap-2 flex-wrap">
+            <span className="fw-bold d-lg-none">IndiaInvest</span>
+            <div className="btn-group lang-toggle ms-auto" role="group" aria-label={t("language")}>
+              {LANGS.map((l) => (
+                <button key={l.code} type="button" className={`btn btn-sm ${lang === l.code ? "btn-success active" : "btn-outline-secondary"}`} onClick={() => setLang(l.code as Lang)}>
+                  {l.native}
+                </button>
+              ))}
+            </div>
+            <button className="btn btn-sm btn-outline-secondary" onClick={toggleTheme} aria-label={dark ? t("lightMode") : t("darkMode")}>
+              {dark ? "☀️" : "🌙"}
+            </button>
+            <button className="btn btn-sm btn-outline-primary" onClick={() => loadData()} disabled={loading}>
+              {loading ? t("refreshing") : t("refresh")}
+            </button>
+          </div>
+        </div>
+
+        <div className="mobile-nav d-lg-none">
+          {navItems.map((n) => (
+            <button key={n.id} className={`btn btn-sm flex-shrink-0 ${view === n.id ? "btn-success" : "btn-outline-secondary"}`} onClick={() => setView(n.id)}>
+              {t(n.labelKey)}
+            </button>
+          ))}
+        </div>
+
+        <main className="app-content container-fluid py-3">
+          {view === "dashboard" && (
+            <DashboardView
+              t={t} indices={indices} stocks={stocks} signals={signals} loading={loading}
+              loadedCount={loadedCount} sampleMode={sampleMode} dataAsOf={dataAsOf} dataBars={dataBars}
+              regime={regime} statusLabel={status.label} statusOpen={status.open}
+              onViewSignals={() => setView("signals")} onViewRankings={() => setView("rankings")}
+              onSelect={setDetail} lookupSymbol={lookupSymbol} setLookupSymbol={setLookupSymbol}
+              onLookup={doLookup} lookupResult={lookupResult} lookupError={lookupError} lookupLoading={lookupLoading}
+            />
+          )}
+          {view === "signals" && (
+            <SignalsView t={t} signals={signals} minRR={minRR} setMinRR={setMinRR} onSelect={(s) => {
+              const st = stocks.find((x) => x.symbol === s.symbol);
+              if (st) setDetail(st);
+            }} />
+          )}
+          {view === "rankings" && <RankingsView t={t} stocks={stocks} loading={loading} onSelect={setDetail} />}
+          {view === "screens" && <ScreensView t={t} screens={screens} stocks={stocks} onSelect={setDetail} />}
+          {view === "backtest" && <BacktestView t={t} stocks={stocks} />}
+          {view === "paper" && (
+            <PaperView t={t} paper={paper} setPaper={setPaper} stocks={stocks} signals={signals} pushToast={pushToast} />
+          )}
+          {view === "rules" && <RulesView t={t} rules={rules} setRules={setRules} stocks={stocks} pushToast={pushToast} onSelect={setDetail} />}
+          {view === "learn" && <LearnView t={t} />}
+          <footer className="mt-4 pt-3 border-top small text-secondary">
+            <p>{t("aboutBody")}</p>
+            <p className="mb-0">{t("universeNote")}</p>
+          </footer>
+        </main>
+      </div>
+
+      {detail && <StockDetailModal t={t} stock={detail} indices={indices} onClose={() => setDetail(null)} />}
+
+      <div className="toast-container position-fixed bottom-0 end-0 p-3 no-print" style={{ zIndex: 1060 }}>
+        {toasts.map((toast) => (
+          <Toast key={toast.id} msg={toast.msg} onClose={() => setToasts((p) => p.filter((x) => x.id !== toast.id))} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export default function Page() {
+  return (
+    <LanguageProvider>
+      <App />
+    </LanguageProvider>
+  );
+}
+
+/* ---------------- Dashboard ---------------- */
+
+function DashboardView(props: {
+  t: (k: string) => string;
+  indices: IndexQuote[];
+  stocks: Stock[];
+  signals: Signal[];
+  loading: boolean;
+  loadedCount: number;
+  sampleMode: boolean;
+  dataAsOf: string;
+  dataBars: number;
+  regime: { label: string; detail: string };
+  statusLabel: string;
+  statusOpen: boolean;
+  onViewSignals: () => void;
+  onViewRankings: () => void;
+  onSelect: (s: Stock) => void;
+  lookupSymbol: string;
+  setLookupSymbol: (v: string) => void;
+  onLookup: () => void;
+  lookupResult: Stock | null;
+  lookupError: string;
+  lookupLoading: boolean;
+}) {
+  const { t } = props;
+  const regimeKey = props.regime.label.startsWith("Risk-on") ? "regimeRiskOn" : props.regime.label.startsWith("Risk-off") ? "regimeRiskOff" : "regimeMixed";
+  return (
+    <div>
+      <div className="hero p-4 mb-3">
+        <h1 className="h3 mb-1">IndiaInvest</h1>
+        <p className="mb-0">{t("appTagline")}</p>
+      </div>
+      <Disclaimer text={t("disclaimerMain")} />
+      {props.sampleMode && (
+        <div className="alert alert-info disclaimer" role="alert">{t("sampleData")}</div>
+      )}
+      <div className="row g-3 mb-3">
+        {(props.indices.length ? props.indices : INDEX_TICKERS.map((ix) => ({ symbol: ix.symbol, name: ix.name, price: 0, changePct: 0, asOf: "" })) as IndexQuote[]).map((ix) => (
+          <div className="col-6 col-lg-3" key={ix.symbol}>
+            <div className="card card-lift h-100">
+              <div className="card-body">
+                <div className="small text-secondary">{ix.name}</div>
+                <div className="h5 mb-0">{ix.price ? inr0(ix.price) : "—"}</div>
+                <div className={ix.changePct >= 0 ? "text-success small" : "text-danger small"}>{ix.price ? pct(ix.changePct) : "—"}</div>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="row g-3 mb-3">
+        <div className="col-md-6">
+          <div className="card h-100">
+            <div className="card-body">
+              <h2 className="h6">{t("regime")}</h2>
+              <p className="fw-semibold mb-1">{t(regimeKey)}</p>
+              <p className="small text-secondary mb-1">{props.regime.detail}</p>
+              <p className="small text-secondary mb-0">{t("marketStatus")}: {props.statusOpen ? t("marketOpen") : t("marketClosed")} — {props.statusLabel}</p>
+            </div>
+          </div>
+        </div>
+        <div className="col-md-6">
+          <div className="card h-100">
+            <div className="card-body">
+              <h2 className="h6">{t("dataDepth")}</h2>
+              <p className="small mb-1">
+                {props.loading
+                  ? `${t("loading")} ${props.loadedCount}/200`
+                  : props.sampleMode
+                    ? t("sampleData")
+                    : `${t("liveData")} · ${props.dataBars} ${t("dataDepthNote")} · ${t("asOf")} ${props.dataAsOf}`}
+              </p>
+              {!props.loading && !props.sampleMode && props.loadedCount > 0 && props.loadedCount < 200 && (
+                <p className="small text-warning mb-1">{t("partialLoad").replace("{n}", String(props.loadedCount))}</p>
+              )}
+              <p className="small text-secondary mb-0">{t("dataNote")}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="card mb-3">
+        <div className="card-body">
+          <h2 className="h6">{t("lookupTitle")}</h2>
+          <p className="small text-secondary">{t("lookupHint")}</p>
+          <div className="input-group" style={{ maxWidth: 480 }}>
+            <input
+              className="form-control" value={props.lookupSymbol}
+              onChange={(e) => props.setLookupSymbol(e.target.value.toUpperCase())}
+              onKeyDown={(e) => { if (e.key === "Enter") props.onLookup(); }}
+              placeholder="RELIANCE" aria-label={t("lookupTitle")}
+            />
+            <button className="btn btn-primary" onClick={props.onLookup} disabled={props.lookupLoading}>
+              {props.lookupLoading ? t("loading") : t("lookup")}
+            </button>
+          </div>
+          {props.lookupError && <div className="alert alert-danger mt-2 mb-0 py-2 small">{props.lookupError}</div>}
+          {props.lookupResult && (
+            <div className="mt-3">
+              <LookupCard t={t} stock={props.lookupResult} onSelect={props.onSelect} />
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="card">
+        <div className="card-header d-flex justify-content-between align-items-center">
+          <span className="fw-semibold">{t("top20")}</span>
+          <button className="btn btn-sm btn-outline-primary" onClick={props.onViewSignals}>{t("viewAll")}</button>
+        </div>
+        <div className="table-responsive">
+          <table className="table table-hover align-middle mb-0">
+            <thead>
+              <tr>
+                <th>#</th><th>{t("symbol")}</th><th>{t("company")}</th><th>{t("price")}</th><th>{t("score")}</th><th>{t("demandZone")}</th><th>{t("riskReward")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {props.signals.slice(0, 10).map((s, i) => (
+                <tr key={s.symbol} onClick={() => { const st = props.stocks.find((x) => x.symbol === s.symbol); if (st) props.onSelect(st); }} style={{ cursor: "pointer" }}>
+                  <td>{i + 1}</td>
+                  <td className="fw-semibold">{s.symbol}</td>
+                  <td>{s.name}</td>
+                  <td>{inr(s.price)}</td>
+                  <td>{s.score}/100</td>
+                  <td>{inr(s.demandLow, 0)}–{inr(s.demandHigh, 0)}</td>
+                  <td>{s.rr}:1</td>
+                </tr>
+              ))}
+              {!props.signals.length && (
+                <tr><td colSpan={7} className="text-secondary">{props.loading ? t("loading") : t("noSignals")}</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="card-footer">
+          <button className="btn btn-sm btn-outline-secondary" onClick={props.onViewRankings}>{t("rankedList")}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function LookupCard({ t, stock, onSelect }: { t: (k: string) => string; stock: Stock; onSelect: (s: Stock) => void }) {
+  return (
+    <div className="border rounded p-3">
+      <div className="d-flex justify-content-between flex-wrap gap-2">
+        <div>
+          <strong>{stock.symbol}</strong> — {stock.name} <span className="text-secondary small">({stock.sector})</span>
+          <div className="h5 mt-1 mb-0">{inr(stock.price)} <span className={stock.changePct >= 0 ? "text-success small" : "text-danger small"}>{pct(stock.changePct)}</span></div>
+        </div>
+        <div className="text-end">
+          <div className="small text-secondary">{t("score")}</div>
+          <div className="h5 mb-0">{stock.score}/100</div>
+        </div>
+      </div>
+      <div className="mt-2"><FlagChips flags={flagStock(stock)} /></div>
+      <ScoreBar value={stock.momentum} label={t("momentum")} />
+      <ScoreBar value={stock.value} label={t("valueFactor")} />
+      <ScoreBar value={stock.quality} label={t("quality")} />
+      <ScoreBar value={stock.sdSetup} label={t("sdSetup")} />
+      <button className="btn btn-sm btn-outline-primary mt-2" onClick={() => onSelect(stock)}>{t("viewAll")}</button>
+    </div>
+  );
+}
+
+/* ---------------- Signals ---------------- */
+
+function SignalsView(props: {
+  t: (k: string) => string;
+  signals: Signal[];
+  minRR: number;
+  setMinRR: (v: number) => void;
+  onSelect: (s: Signal) => void;
+}) {
+  const { t } = props;
+  return (
+    <div>
+      <h1 className="h4">{t("todaysSignals")}</h1>
+      <p className="text-secondary">{t("signalsIntro")}</p>
+      <Disclaimer text={t("disclaimerSignals")} />
+      <div className="card mb-3">
+        <div className="card-body d-flex align-items-center gap-3 flex-wrap">
+          <label className="form-label mb-0" htmlFor="minrr">{t("minRR")}</label>
+          <select id="minrr" className="form-select w-auto" value={props.minRR} onChange={(e) => props.setMinRR(Number(e.target.value))}>
+            <option value={2}>2.0</option>
+            <option value={2.5}>2.5</option>
+            <option value={3}>3.0</option>
+          </select>
+          <span className="small text-secondary">{t("adjustRR")}</span>
+        </div>
+      </div>
+      {!props.signals.length && <div className="alert alert-info">{t("noSignals")}</div>}
+      <div className="row g-3">
+        {props.signals.map((s) => (
+          <div className="col-md-6" key={s.symbol}>
+            <div className="card card-lift h-100">
+              <div className="card-body">
+                <div className="d-flex justify-content-between align-items-start">
+                  <div>
+                    <h2 className="h6 mb-0">{s.symbol} — {s.name}</h2>
+                    <div className="small text-secondary">{s.sector}</div>
+                  </div>
+                  <div className="text-end">
+                    <span className="badge bg-success">{s.score}/100</span>
+                    {s.isNewToday && <span className="badge bg-info ms-1">{t("newToday")}</span>}
+                  </div>
+                </div>
+                <div className="mt-2 small">
+                  <div>{t("price")}: <strong>{inr(s.price)}</strong> · {t("entry")}: {inr(s.entry)} · {t("stopLoss")}: {inr(s.stop)} · {t("target")}: {inr(s.target)}</div>
+                  <div>{t("demandZone")}: {inr(s.demandLow, 0)}–{inr(s.demandHigh, 0)} · {t("riskReward")}: <strong>{s.rr}:1</strong></div>
+                </div>
+                <div className="mt-2">
+                  <ScoreBar value={s.scoreBreakdown.momentum} label={t("momentum")} />
+                  <ScoreBar value={s.scoreBreakdown.value} label={t("valueFactor")} />
+                  <ScoreBar value={s.scoreBreakdown.quality} label={t("quality")} />
+                  <ScoreBar value={s.scoreBreakdown.sdSetup} label={t("sdSetup")} />
+                </div>
+                <p className="small mt-2 mb-1">{s.reason}</p>
+                <p className="small mb-1"><strong>{t("linkage")}:</strong> {s.linkageNote}</p>
+                <p className="small text-secondary mb-2"><strong>{t("caution")}:</strong> {s.caution}</p>
+                <FlagChips flags={s.flags} />
+                <button className="btn btn-sm btn-outline-primary mt-2" onClick={() => props.onSelect(s)}>{t("viewAll")}</button>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Rankings ---------------- */
+
+function RankingsView(props: { t: (k: string) => string; stocks: Stock[]; loading: boolean; onSelect: (s: Stock) => void }) {
+  const { t } = props;
+  const [query, setQuery] = useState("");
+  const [sector, setSector] = useState("");
+  const [group, setGroup] = useState("");
+  const [sortKey, setSortKey] = useState<"score" | "price" | "changePct" | "rsi">("score");
+  const [showN, setShowN] = useState(50);
+  const filtered = useMemo(() => {
+    let list = props.stocks;
+    if (query) {
+      const q = query.toLowerCase();
+      list = list.filter((s) => s.symbol.toLowerCase().includes(q) || s.name.toLowerCase().includes(q));
+    }
+    if (sector) list = list.filter((s) => s.sector === sector);
+    if (group) list = list.filter((s) => s.group === group);
+    return [...list].sort((a, b) => b[sortKey] - a[sortKey]);
+  }, [props.stocks, query, sector, group, sortKey]);
+  return (
+    <div>
+      <h1 className="h4">{t("rankedList")}</h1>
+      <p className="text-secondary">{t("rankedIntro")}</p>
+      <div className="card mb-3">
+        <div className="card-body d-flex gap-2 flex-wrap">
+          <input className="form-control" style={{ maxWidth: 260 }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("search")} aria-label={t("search")} />
+          <select className="form-select w-auto" value={sector} onChange={(e) => setSector(e.target.value)} aria-label={t("sector")}>
+            <option value="">{t("filterSector")}</option>
+            {SECTORS.map((s) => (<option key={s} value={s}>{s}</option>))}
+          </select>
+          <select className="form-select w-auto" value={group} onChange={(e) => setGroup(e.target.value)} aria-label={t("group")}>
+            <option value="">{t("all")}</option>
+            <option value="NIFTY 50">NIFTY 50</option>
+            <option value="NIFTY Next 50">NIFTY Next 50</option>
+            <option value="Midcap / Liquid">Midcap / Liquid</option>
+          </select>
+          <select className="form-select w-auto" value={sortKey} onChange={(e) => setSortKey(e.target.value as typeof sortKey)} aria-label={t("score")}>
+            <option value="score">{t("score")}</option>
+            <option value="price">{t("price")}</option>
+            <option value="changePct">{t("change")}</option>
+            <option value="rsi">{t("rsi")}</option>
+          </select>
+        </div>
+      </div>
+      <div className="table-responsive">
+        <table className="table table-hover align-middle">
+          <thead>
+            <tr>
+              <th>#</th><th>{t("symbol")}</th><th>{t("company")}</th><th>{t("sector")}</th>
+              <th className="text-end">{t("price")}</th><th className="text-end">{t("change")}</th>
+              <th className="text-end">{t("score")}</th><th className="text-end">{t("rsi")}</th><th>{t("zone")}</th><th className="text-end">{t("divYield")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.slice(0, showN).map((s, i) => (
+              <tr key={s.symbol} onClick={() => props.onSelect(s)} style={{ cursor: "pointer" }}>
+                <td>{i + 1}</td>
+                <td className="fw-semibold">{s.symbol}</td>
+                <td>{s.name}</td>
+                <td>{s.sector}</td>
+                <td className="text-end">{inr(s.price)}</td>
+                <td className={`text-end ${s.changePct >= 0 ? "text-success" : "text-danger"}`}>{pct(s.changePct)}</td>
+                <td className="text-end fw-semibold">{s.score}</td>
+                <td className="text-end">{s.rsi}</td>
+                <td><span className={`badge ${s.zone === "demand" ? "bg-success" : s.zone === "supply" ? "bg-danger" : "bg-secondary"}`}>{t(s.zone === "demand" ? "demandZone" : s.zone === "supply" ? "supplyZone" : "zone")}</span></td>
+                <td className="text-end">{s.divYield}%</td>
+              </tr>
+            ))}
+            {!filtered.length && (
+              <tr><td colSpan={10} className="text-secondary">{props.loading ? t("loading") : t("noMatches")}</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {filtered.length > showN && (
+        <button className="btn btn-outline-primary" onClick={() => setShowN(showN + 50)}>{t("viewAll")} ({filtered.length - showN} {t("all")})</button>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Screens & flags ---------------- */
+
+function ScreensView(props: {
+  t: (k: string) => string;
+  screens: Record<string, { symbol: string; name: string; sector: string; price: number; score: number; detail: string }[]>;
+  stocks: Stock[];
+  onSelect: (s: Stock) => void;
+}) {
+  const { t } = props;
+  const screenDefs = [
+    { key: "momentum", labelKey: "momentumScreen" },
+    { key: "value", labelKey: "valueScreen" },
+    { key: "meanRev", labelKey: "meanRevScreen" },
+    { key: "breakout", labelKey: "breakoutScreen" },
+  ] as const;
+  return (
+    <div>
+      <h1 className="h4">{t("screensTitle")}</h1>
+      <p className="text-secondary">{t("screensIntro")}</p>
+      <div className="row g-3">
+        {screenDefs.map((sd) => (
+          <div className="col-md-6" key={sd.key}>
+            <div className="card h-100">
+              <div className="card-header fw-semibold">{t(sd.labelKey)}</div>
+              <div className="table-responsive">
+                <table className="table table-sm table-hover mb-0">
+                  <thead><tr><th>{t("symbol")}</th><th>{t("price")}</th><th>{t("score")}</th><th>{t("reason")}</th></tr></thead>
+                  <tbody>
+                    {(props.screens[sd.key] ?? []).slice(0, 10).map((row) => (
+                      <tr key={row.symbol} style={{ cursor: "pointer" }} onClick={() => { const st = props.stocks.find((x) => x.symbol === row.symbol); if (st) props.onSelect(st); }}>
+                        <td className="fw-semibold">{row.symbol}</td>
+                        <td>{inr(row.price)}</td>
+                        <td>{row.score}</td>
+                        <td className="small">{row.detail}</td>
+                      </tr>
+                    ))}
+                    {!(props.screens[sd.key] ?? []).length && (
+                      <tr><td colSpan={4} className="text-secondary small">{t("noMatches")}</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="card mt-3">
+        <div className="card-header fw-semibold">{t("flags")}</div>
+        <div className="card-body">
+          <p className="small text-secondary">{t("screensIntro")}</p>
+          <div className="table-responsive">
+            <table className="table table-sm table-hover mb-0">
+              <thead><tr><th>{t("symbol")}</th><th>{t("price")}</th><th>{t("flags")}</th></tr></thead>
+              <tbody>
+                {props.stocks.slice(0, 30).map((s) => {
+                  const f = flagStock(s);
+                  if (!f.length) return null;
+                  return (
+                    <tr key={s.symbol} style={{ cursor: "pointer" }} onClick={() => props.onSelect(s)}>
+                      <td className="fw-semibold">{s.symbol}</td>
+                      <td>{inr(s.price)}</td>
+                      <td><FlagChips flags={f} /></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Backtest ---------------- */
+
+function BacktestView(props: { t: (k: string) => string; stocks: Stock[] }) {
+  const { t } = props;
+  const [symbol, setSymbol] = useState("RELIANCE");
+  const [strategy, setStrategy] = useState<StrategyId>("trend");
+  const [minRR, setMinRR] = useState(MIN_RR_DEFAULT);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<ReturnType<typeof backtestOnBars> | null>(null);
+  const [wf, setWf] = useState<ReturnType<typeof walkForward> | null>(null);
+  const [tune, setTune] = useState<ReturnType<typeof autoTune> | null>(null);
+
+  const run = async () => {
+    setRunning(true);
+    setError("");
+    setResult(null); setWf(null); setTune(null);
+    try {
+      const uni = findUniverse(symbol);
+      const yahoo = uni ? uni.yahoo : `${symbol}.NS`;
+      const r = await fetch(`/api/history?symbol=${encodeURIComponent(yahoo)}&range=2y`);
+      if (!r.ok) throw new Error("no data");
+      const j = await r.json();
+      const bars: Bar[] = j.bars ?? [];
+      if (bars.length < 100) throw new Error("not enough bars");
+      setResult(backtestOnBars(strategy, symbol, bars, minRR));
+      setWf(walkForward(strategy, symbol, bars, minRR));
+      setTune(autoTune(strategy, symbol, bars));
+    } catch {
+      setError(t("toastLoadFailed"));
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const verdictBadge = (v: string) =>
+    v === "pass" ? "bg-success" : v === "watch" ? "bg-warning text-dark" : "bg-danger";
+
+  return (
+    <div>
+      <h1 className="h4">{t("backtestTitle")}</h1>
+      <p className="text-secondary">{t("backtestIntro")}</p>
+      <Disclaimer text={t("disclaimerBacktest")} />
+      <div className="card mb-3">
+        <div className="card-body d-flex gap-2 flex-wrap align-items-end">
+          <div>
+            <label className="form-label" htmlFor="bt-symbol">{t("symbol")}</label>
+            <select id="bt-symbol" className="form-select" value={symbol} onChange={(e) => setSymbol(e.target.value)}>
+              {props.stocks.length
+                ? props.stocks.slice(0, 200).map((s) => (<option key={s.symbol} value={s.symbol}>{s.symbol} — {s.name}</option>))
+                : <option value="RELIANCE">RELIANCE</option>}
+            </select>
+          </div>
+          <div>
+            <label className="form-label" htmlFor="bt-strategy">{t("strategy")}</label>
+            <select id="bt-strategy" className="form-select" value={strategy} onChange={(e) => setStrategy(e.target.value as StrategyId)}>
+              {STRATEGIES.map((s) => (<option key={s.id} value={s.id}>{t(s.labelKey)}</option>))}
+            </select>
+          </div>
+          <div>
+            <label className="form-label" htmlFor="bt-rr">{t("minRR")}</label>
+            <select id="bt-rr" className="form-select" value={minRR} onChange={(e) => setMinRR(Number(e.target.value))}>
+              <option value={2}>2.0</option>
+              <option value={2.5}>2.5</option>
+              <option value={3}>3.0</option>
+            </select>
+          </div>
+          <button className="btn btn-primary" onClick={run} disabled={running}>{running ? t("loading") : t("runBacktest")}</button>
+        </div>
+      </div>
+      {error && <div className="alert alert-danger">{error}</div>}
+      {result && (
+        <div>
+          <div className="alert alert-info small">{t("hypothetical")} · {t("barsUsed")}: {result.barsUsed} · {t("window")}: {result.windowLabel}</div>
+          <div className="row g-3 mb-3">
+            {[
+              { label: t("totalReturn"), value: `${result.totalReturnPct}%` },
+              { label: t("maxDD"), value: `${result.maxDrawdownPct}%` },
+              { label: t("winRate"), value: `${result.winRatePct}%` },
+              { label: t("trades"), value: String(result.trades) },
+              { label: t("expectancy"), value: `${result.expectancyR}R` },
+            ].map((c) => (
+              <div className="col-6 col-lg-2" key={c.label}>
+                <div className="card h-100"><div className="card-body">
+                  <div className="small text-secondary">{c.label}</div>
+                  <div className="h5 mb-0">{c.value}</div>
+                </div></div>
+              </div>
+            ))}
+            <div className="col-6 col-lg-2">
+              <div className="card h-100"><div className="card-body">
+                <div className="small text-secondary">{t("verdict")}</div>
+                <div><span className={`badge ${verdictBadge(result.verdict)}`}>{t(result.verdict)}</span></div>
+              </div></div>
+            </div>
+          </div>
+          <p className="small">{result.note}</p>
+          <p className="small text-secondary">{t("portfolioCaveat")}</p>
+          {wf && (
+            <div className="card mb-3">
+              <div className="card-header fw-semibold">{t("walkForward")}</div>
+              <div className="card-body">
+                <p className="mb-1">{t("inSample")}: {t("expectancy")} {wf.inSample.expectancyR}R, {t("totalReturn")} {wf.inSample.totalReturnPct}%, {t("trades")} {wf.inSample.trades}</p>
+                <p className="mb-1">{t("outSample")}: {t("expectancy")} {wf.outSample.expectancyR}R, {t("totalReturn")} {wf.outSample.totalReturnPct}%, {t("trades")} {wf.outSample.trades}</p>
+                <p className="mb-0">{t("decay")}: {wf.decayR}R {wf.flagged && <span className="badge bg-warning text-dark ms-1">{wf.flagReason === "negative" ? t("fail") : t("overfit")}</span>}</p>
+              </div>
+            </div>
+          )}
+          {tune && (
+            <div className="card mb-3">
+              <div className="card-header fw-semibold">{t("autoTune")}</div>
+              <div className="card-body">
+                <p className="mb-1">{t("strategy")}: {t(STRATEGIES.find((s) => s.id === strategy)?.labelKey ?? "strategy")} · {t("minRR")} {tune.best.minRR} · {t("expectancy")} {tune.best.expectancyR}R · {t("trades")} {tune.best.trades}</p>
+                <p className="mb-1">{t("outSample")}: {t("expectancy")} {tune.outSample.expectancyR}R, {t("totalReturn")} {tune.outSample.totalReturnPct}%</p>
+                {tune.overfit && <div className="alert alert-warning py-2 mb-0 small">{t("overfitNote")}</div>}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Stock detail modal ---------------- */
+
+function StockDetailModal(props: { t: (k: string) => string; stock: Stock; indices: IndexQuote[]; onClose: () => void }) {
+  const { t, stock: s } = props;
+  return (
+    <div className="modal-backdrop-custom" onClick={props.onClose}>
+      <div className="modal-dialog-custom" onClick={(e) => e.stopPropagation()}>
+        <div className="card">
+          <div className="card-header d-flex justify-content-between align-items-center">
+            <span className="fw-semibold">{s.symbol} — {s.name}</span>
+            <button className="btn btn-sm btn-outline-secondary" onClick={props.onClose} aria-label={t("close")}>✕</button>
+          </div>
+          <div className="card-body">
+            <div className="d-flex justify-content-between flex-wrap gap-2">
+              <div>
+                <div className="h4 mb-0">{inr(s.price)}</div>
+                <div className={s.changePct >= 0 ? "text-success small" : "text-danger small"}>{pct(s.changePct)} · {s.sector} · {s.group}</div>
+              </div>
+              <div className="text-end">
+                <div className="small text-secondary">{t("score")}</div>
+                <div className="h4 mb-0">{s.score}/100</div>
+              </div>
+            </div>
+            <div className="mt-3">
+              <ScoreBar value={s.momentum} label={t("momentum")} />
+              <ScoreBar value={s.value} label={t("valueFactor")} />
+              <ScoreBar value={s.quality} label={t("quality")} />
+              <ScoreBar value={s.sdSetup} label={t("sdSetup")} />
+            </div>
+            <div className="row small mt-3">
+              <div className="col-6">{t("demandZone")}: {inr(s.demandLow, 0)}–{inr(s.demandHigh, 0)}</div>
+              <div className="col-6">{t("supplyZone")}: {inr(s.supplyLow, 0)}–{inr(s.supplyHigh, 0)}</div>
+              <div className="col-6">{t("rsi")}: {s.rsi}</div>
+              <div className="col-6">ATR: {inr(s.atr)}</div>
+              <div className="col-6">50-DMA: {inr(s.sma50)}</div>
+              <div className="col-6">200-DMA: {inr(s.sma200)}</div>
+              <div className="col-6">{t("divYield")}: {s.divYield}%</div>
+              <div className="col-6">{t("mcap")}: {s.marketCapCr ? mcapCr(s.marketCapCr) : "—"}</div>
+              <div className="col-6">{t("barsUsed")}: {s.bars}</div>
+              <div className="col-6">{t("asOf")}: {s.dataAsOf || "—"}</div>
+            </div>
+            <div className="mt-3">
+              <div className="small fw-semibold mb-1">{t("flags")}</div>
+              {flagStock(s).length ? <FlagChips flags={flagStock(s)} /> : <span className="small text-secondary">{t("noFlags")}</span>}
+            </div>
+            {s.sample && <div className="alert alert-info small mt-3 mb-0">{t("sampleData")}</div>}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Paper trading ---------------- */
+
+function PaperView(props: {
+  t: (k: string) => string;
+  paper: PaperState;
+  setPaper: (p: PaperState) => void;
+  stocks: Stock[];
+  signals: Signal[];
+  pushToast: (m: string) => void;
+}) {
+  const { t, paper, setPaper, pushToast } = props;
+  const [buyOpen, setBuyOpen] = useState(false);
+  const [buySymbol, setBuySymbol] = useState("");
+  const [buyAmount, setBuyAmount] = useState(10000);
+  const [sellPos, setSellPos] = useState<PaperPosition | null>(null);
+  const [sellQty, setSellQty] = useState(0);
+  const [basketAmount, setBasketAmount] = useState(50000);
+  const [gttSymbol, setGttSymbol] = useState("");
+  const [gttKind, setGttKind] = useState<"TARGET" | "STOP">("TARGET");
+  const [gttPrice, setGttPrice] = useState(0);
+  const [gttQty, setGttQty] = useState(0);
+
+  const priceOf = (sym: string) => props.stocks.find((s) => s.symbol === sym)?.price ?? 0;
+  const positionsValue = paper.positions.reduce((a, p) => a + p.qty * priceOf(p.symbol), 0);
+  const invested = paper.positions.reduce((a, p) => a + p.qty * p.avgPrice, 0);
+  const totalValue = paper.cash + positionsValue;
+  const realised = paper.journal
+    .filter((j) => j.side === "SELL")
+    .reduce((a, j) => {
+      // Nearest earlier buy (journal is newest-first, so the first match is nearest).
+      const buy = paper.journal.find((b) => b.side === "BUY" && b.symbol === j.symbol && b.date <= j.date);
+      return a + (buy ? j.value - buy.price * j.qty : 0);
+    }, 0);
+
+  // Tax estimate from journal sells (FIFO match to the nearest earlier buy).
+  const taxRows = useMemo(() => {
+    let stcgGain = 0;
+    let ltcgGain = 0;
+    let sttTotal = 0;
+    const buys = [...paper.journal].filter((j) => j.side === "BUY");
+    for (const sell of paper.journal.filter((j) => j.side === "SELL")) {
+      const buy = buys.filter((b) => b.symbol === sell.symbol && b.date <= sell.date).sort((a, b) => b.date.localeCompare(a.date))[0];
+      const gain = buy ? sell.value - buy.price * sell.qty : 0;
+      const days = buy ? Math.max(0, Math.round((new Date(sell.date).getTime() - new Date(buy.date).getTime()) / 86400000)) : 0;
+      if (gain > 0) {
+        if (days > 365) ltcgGain += gain;
+        else stcgGain += gain;
+      }
+      sttTotal += sell.value * 0.001;
+    }
+    const stcgTax = stcgGain * 0.2 * 1.04;
+    const ltcgTaxable = Math.max(0, ltcgGain - 125000);
+    const ltcgTax = ltcgTaxable * 0.125 * 1.04;
+    return { stcgGain, ltcgGain, stcgTax, ltcgTax, sttTotal, totalTax: stcgTax + ltcgTax + sttTotal };
+  }, [paper.journal]);
+
+  const doBuy = (symbol: string, amount: number, note = "") => {
+    const stock = props.stocks.find((s) => s.symbol === symbol);
+    if (!stock || amount <= 0) return false;
+    if (amount > paper.cash) return false;
+    const qty = Math.floor((amount / stock.price) * 10000) / 10000;
+    if (qty <= 0) return false;
+    const value = qty * stock.price;
+    const today = new Date().toISOString().slice(0, 10);
+    const existing = paper.positions.find((p) => p.symbol === symbol);
+    const positions = existing
+      ? paper.positions.map((p) => p.symbol === symbol ? { ...p, qty: p.qty + qty, avgPrice: (p.avgPrice * p.qty + value) / (p.qty + qty) } : p)
+      : [...paper.positions, { symbol, name: stock.name, qty, avgPrice: stock.price, buyDate: today }];
+    setPaper({
+      ...paper,
+      cash: paper.cash - value,
+      positions,
+      journal: [{ id: `j-${Date.now()}-${symbol}`, date: today, symbol, name: stock.name, side: "BUY", qty, price: stock.price, value, note }, ...paper.journal],
+    });
+    return true;
+  };
+
+  const confirmBuy = () => {
+    const ok = doBuy(buySymbol || props.stocks[0]?.symbol || "", buyAmount);
+    if (ok) { pushToast(t("toastBought")); setBuyOpen(false); }
+  };
+
+  const confirmSell = () => {
+    if (!sellPos) return;
+    const price = priceOf(sellPos.symbol);
+    const qty = Math.min(sellQty, sellPos.qty);
+    if (qty <= 0 || price <= 0) return;
+    const value = qty * price;
+    const today = new Date().toISOString().slice(0, 10);
+    const remaining = sellPos.qty - qty;
+    const positions = remaining > 0
+      ? paper.positions.map((p) => (p.symbol === sellPos.symbol ? { ...p, qty: remaining } : p))
+      : paper.positions.filter((p) => p.symbol !== sellPos.symbol);
+    setPaper({
+      ...paper,
+      cash: paper.cash + value,
+      positions,
+      journal: [{ id: `j-${Date.now()}-${sellPos.symbol}-s`, date: today, symbol: sellPos.symbol, name: sellPos.name, side: "SELL", qty, price, value, note: "" }, ...paper.journal],
+    });
+    pushToast(t("toastSold"));
+    setSellPos(null);
+  };
+
+  const buyBasket = () => {
+    const legs = props.signals.slice(0, 5);
+    if (!legs.length) return;
+    const per = basketAmount / legs.length;
+    let bought = 0;
+    let next = { ...paper };
+    for (const leg of legs) {
+      const stock = props.stocks.find((s) => s.symbol === leg.symbol);
+      if (!stock || per > next.cash) continue;
+      const qty = Math.floor((per / stock.price) * 10000) / 10000;
+      if (qty <= 0) continue;
+      const value = qty * stock.price;
+      const today = new Date().toISOString().slice(0, 10);
+      const existing = next.positions.find((p) => p.symbol === leg.symbol);
+      next = {
+        ...next,
+        cash: next.cash - value,
+        positions: existing
+          ? next.positions.map((p) => p.symbol === leg.symbol ? { ...p, qty: p.qty + qty, avgPrice: (p.avgPrice * p.qty + value) / (p.qty + qty) } : p)
+          : [...next.positions, { symbol: leg.symbol, name: stock.name, qty, avgPrice: stock.price, buyDate: today }],
+        journal: [{ id: `j-${Date.now()}-${leg.symbol}-b`, date: today, symbol: leg.symbol, name: stock.name, side: "BUY", qty, price: stock.price, value, note: "Basket" }, ...next.journal],
+      };
+      bought++;
+    }
+    setPaper(next);
+    if (bought) pushToast(t("toastBought"));
+  };
+
+  const armGtt = () => {
+    const pos = paper.positions.find((p) => p.symbol === gttSymbol);
+    if (!pos || gttPrice <= 0 || gttQty <= 0) return;
+    setPaper({
+      ...paper,
+      gtts: [...paper.gtts, {
+        id: `g-${Date.now()}`, symbol: pos.symbol, name: pos.name, kind: gttKind,
+        triggerPrice: gttPrice, qty: Math.min(gttQty, pos.qty),
+        created: new Date().toISOString().slice(0, 10), status: "ARMED",
+      }],
+    });
+    pushToast(t("toastGttArmed"));
+  };
+
+  const buyPrice = priceOf(buySymbol || props.stocks[0]?.symbol || "");
+  const buyShares = buyPrice > 0 ? Math.floor((buyAmount / buyPrice) * 10000) / 10000 : 0;
+
+  return (
+    <div>
+      <h1 className="h4">{t("paperTitle")}</h1>
+      <p className="text-secondary">{t("paperIntro")}</p>
+      <Disclaimer text={t("paperNote")} />
+      <div className="row g-3 mb-3">
+        {[
+          { label: t("cash"), value: inr0(paper.cash) },
+          { label: t("totalValue"), value: inr0(totalValue) },
+          { label: t("invested"), value: inr0(invested) },
+          { label: t("realisedPnl"), value: `${realised >= 0 ? "+" : ""}${inr0(realised)}` },
+        ].map((c) => (
+          <div className="col-6 col-lg-3" key={c.label}>
+            <div className="card h-100"><div className="card-body">
+              <div className="small text-secondary">{c.label}</div>
+              <div className="h5 mb-0">{c.value}</div>
+            </div></div>
+          </div>
+        ))}
+      </div>
+      <div className="d-flex gap-2 flex-wrap mb-3">
+        <button className="btn btn-success" onClick={() => { setBuySymbol(props.signals[0]?.symbol || props.stocks[0]?.symbol || ""); setBuyOpen(true); }}>{t("openBuyTicket")}</button>
+        <button className="btn btn-outline-danger" onClick={() => { if (window.confirm(t("resetConfirm"))) { setPaper(defaultPaper()); pushToast(t("toastReset")); } }}>{t("resetPaper")}</button>
+      </div>
+      <div className="card mb-3">
+        <div className="card-header fw-semibold">{t("openPositions")}</div>
+        <div className="table-responsive">
+          <table className="table table-hover mb-0">
+            <thead><tr><th>{t("symbol")}</th><th>{t("qty")}</th><th>{t("avgPrice")}</th><th>{t("price")}</th><th>{t("pnl")}</th><th /></tr></thead>
+            <tbody>
+              {paper.positions.map((p) => {
+                const cur = priceOf(p.symbol);
+                const pnl = (cur - p.avgPrice) * p.qty;
+                return (
+                  <tr key={p.symbol}>
+                    <td className="fw-semibold">{p.symbol}</td>
+                    <td>{num(p.qty, 4)}</td>
+                    <td>{inr(p.avgPrice)}</td>
+                    <td>{inr(cur)}</td>
+                    <td className={pnl >= 0 ? "text-success" : "text-danger"}>{pnl >= 0 ? "+" : ""}{inr0(pnl)}</td>
+                    <td><button className="btn btn-sm btn-outline-danger" onClick={() => { setSellPos(p); setSellQty(p.qty); }}>{t("sellAll")}</button></td>
+                  </tr>
+                );
+              })}
+              {!paper.positions.length && <tr><td colSpan={6} className="text-secondary">{t("noPositions")}</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div className="row g-3 mb-3">
+        <div className="col-md-6">
+          <div className="card h-100">
+            <div className="card-header fw-semibold">{t("gtt")}</div>
+            <div className="card-body">
+              <p className="small text-secondary">{t("gttIntro")}</p>
+              {paper.positions.length > 0 && (
+                <div className="d-flex gap-2 flex-wrap mb-3">
+                  <select className="form-select w-auto" value={gttSymbol} onChange={(e) => { setGttSymbol(e.target.value); const pos = paper.positions.find((p) => p.symbol === e.target.value); if (pos) { setGttPrice(Math.round(priceOf(pos.symbol) * 1.1 * 100) / 100); setGttQty(pos.qty); } }} aria-label={t("symbol")}>
+                    <option value="">{t("symbol")}</option>
+                    {paper.positions.map((p) => (<option key={p.symbol} value={p.symbol}>{p.symbol}</option>))}
+                  </select>
+                  <select className="form-select w-auto" value={gttKind} onChange={(e) => setGttKind(e.target.value as "TARGET" | "STOP")} aria-label={t("status")}>
+                    <option value="TARGET">{t("target")}</option>
+                    <option value="STOP">{t("stopLoss")}</option>
+                  </select>
+                  <input type="number" className="form-control w-auto" style={{ maxWidth: 140 }} value={gttPrice || ""} onChange={(e) => setGttPrice(Number(e.target.value))} placeholder={t("targetPrice")} aria-label={t("targetPrice")} />
+                  <input type="number" className="form-control w-auto" style={{ maxWidth: 110 }} value={gttQty || ""} onChange={(e) => setGttQty(Number(e.target.value))} placeholder={t("qty")} aria-label={t("qty")} />
+                  <button className="btn btn-outline-primary" onClick={armGtt}>{t("armGtt")}</button>
+                </div>
+              )}
+              {paper.gtts.length ? (
+                <ul className="list-unstyled mb-0">
+                  {paper.gtts.map((g) => (
+                    <li key={g.id} className="small border-bottom py-1">
+                      {g.symbol} · {g.kind} {inr(g.triggerPrice)} · {num(g.qty, 4)} {t("shares")} · <span className={`badge ${g.status === "ARMED" ? "bg-success" : "bg-secondary"}`}>{t(g.status === "ARMED" ? "armed" : "fired")}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="small text-secondary mb-0">{t("noGtt")}</p>}
+            </div>
+          </div>
+        </div>
+        <div className="col-md-6">
+          <div className="card h-100">
+            <div className="card-header fw-semibold">{t("basket")}</div>
+            <div className="card-body">
+              <p className="small text-secondary">{t("basketIntro")}</p>
+              <div className="d-flex gap-2 align-items-center flex-wrap">
+                <input type="number" className="form-control w-auto" style={{ maxWidth: 160 }} value={basketAmount} onChange={(e) => setBasketAmount(Number(e.target.value))} aria-label={t("amount")} />
+                <button className="btn btn-success" onClick={buyBasket} disabled={!props.signals.length}>{t("buyBasket")}</button>
+              </div>
+              <p className="small text-secondary mt-2 mb-0">{t("todaysSignals")}: {props.signals.slice(0, 5).map((s) => s.symbol).join(", ") || "—"}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="card mb-3">
+        <div className="card-header fw-semibold">{t("taxPanel")}</div>
+        <div className="card-body">
+          <p className="small text-secondary">{t("taxIntro")}</p>
+          <div className="row small">
+            <div className="col-6 col-md-3">{t("stcg")}: {inr0(taxRows.stcgGain)} → {t("estimatedTax")} {inr0(taxRows.stcgTax)}</div>
+            <div className="col-6 col-md-3">{t("ltcg")}: {inr0(taxRows.ltcgGain)} → {t("estimatedTax")} {inr0(taxRows.ltcgTax)}</div>
+            <div className="col-6 col-md-3">STT (0.1%): {inr0(taxRows.sttTotal)}</div>
+            <div className="col-6 col-md-3"><strong>{t("estimatedTax")}: {inr0(taxRows.totalTax)}</strong></div>
+          </div>
+          <p className="small text-secondary mt-2 mb-0">{TAX_NOTE}</p>
+        </div>
+      </div>
+      <div className="card">
+        <div className="card-header fw-semibold">{t("journal")}</div>
+        <div className="table-responsive">
+          <table className="table table-sm table-hover mb-0">
+            <thead><tr><th>{t("date")}</th><th>{t("symbol")}</th><th>{t("status")}</th><th className="text-end">{t("qty")}</th><th className="text-end">{t("price")}</th><th className="text-end">{t("value")}</th><th>{t("note")}</th></tr></thead>
+            <tbody>
+              {paper.journal.slice(0, 50).map((j) => (
+                <tr key={j.id}>
+                  <td>{j.date}</td>
+                  <td className="fw-semibold">{j.symbol}</td>
+                  <td><span className={`badge ${j.side === "BUY" ? "bg-success" : "bg-danger"}`}>{j.side}</span></td>
+                  <td className="text-end">{num(j.qty, 4)}</td>
+                  <td className="text-end">{inr(j.price)}</td>
+                  <td className="text-end">{inr0(j.value)}</td>
+                  <td className="small">{j.note}</td>
+                </tr>
+              ))}
+              {!paper.journal.length && <tr><td colSpan={7} className="text-secondary">{t("noTrades")}</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {buyOpen && (
+        <div className="modal-backdrop-custom" onClick={() => setBuyOpen(false)}>
+          <div className="modal-dialog-custom" onClick={(e) => e.stopPropagation()}>
+            <div className="card">
+              <div className="card-header d-flex justify-content-between align-items-center">
+                <span className="fw-semibold">{t("buyTicket")}</span>
+                <button className="btn btn-sm btn-outline-secondary" onClick={() => setBuyOpen(false)} aria-label={t("close")}>✕</button>
+              </div>
+              <div className="card-body">
+                <label className="form-label" htmlFor="buy-symbol">{t("symbol")}</label>
+                <select id="buy-symbol" className="form-select mb-3" value={buySymbol} onChange={(e) => setBuySymbol(e.target.value)}>
+                  {props.stocks.slice(0, 200).map((s) => (<option key={s.symbol} value={s.symbol}>{s.symbol} — {s.name} ({inr(s.price)})</option>))}
+                </select>
+                <label className="form-label" htmlFor="buy-amount">{t("amount")}</label>
+                <input id="buy-amount" type="number" className="form-control mb-2" value={buyAmount} onChange={(e) => setBuyAmount(Number(e.target.value))} />
+                <p className="small">{t("price")}: {inr(buyPrice)} · {t("shares")}: {num(buyShares, 4)} · {t("cash")}: {inr0(paper.cash)}</p>
+                <button className="btn btn-success" onClick={confirmBuy} disabled={buyAmount <= 0 || buyAmount > paper.cash || buyShares <= 0}>{t("confirmBuy")}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {sellPos && (
+        <div className="modal-backdrop-custom" onClick={() => setSellPos(null)}>
+          <div className="modal-dialog-custom" onClick={(e) => e.stopPropagation()}>
+            <div className="card">
+              <div className="card-header d-flex justify-content-between align-items-center">
+                <span className="fw-semibold">{t("sellTicket")} — {sellPos.symbol}</span>
+                <button className="btn btn-sm btn-outline-secondary" onClick={() => setSellPos(null)} aria-label={t("close")}>✕</button>
+              </div>
+              <div className="card-body">
+                <label className="form-label" htmlFor="sell-qty">{t("qty")} ({t("shares")}: {num(sellPos.qty, 4)})</label>
+                <input id="sell-qty" type="number" className="form-control mb-2" value={sellQty} onChange={(e) => setSellQty(Number(e.target.value))} />
+                <p className="small">{t("price")}: {inr(priceOf(sellPos.symbol))} · {t("value")}: {inr0(sellQty * priceOf(sellPos.symbol))}</p>
+                <button className="btn btn-danger" onClick={confirmSell} disabled={sellQty <= 0}>{t("confirmSell")}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Rule builder ---------------- */
+
+function evalCondition(s: Stock, c: RuleCondition): boolean {
+  const v = c.value.trim();
+  if (c.field === "zone") return c.op === "eq" ? s.zone === v.toLowerCase() : s.zone !== v.toLowerCase();
+  if (c.field === "priceVsSma50") {
+    const above = s.price > s.sma50;
+    return v.toLowerCase() === "above" ? above : !above;
+  }
+  const n = Number(v);
+  if (Number.isNaN(n)) return false;
+  const actual = c.field === "rsi" ? s.rsi : c.field === "score" ? s.score : c.field === "changePct" ? s.changePct : s.divYield;
+  if (c.op === "lt") return actual < n;
+  if (c.op === "gt") return actual > n;
+  return actual === n;
+}
+
+function RulesView(props: {
+  t: (k: string) => string;
+  rules: SavedRule[];
+  setRules: (r: SavedRule[]) => void;
+  stocks: Stock[];
+  pushToast: (m: string) => void;
+  onSelect: (s: Stock) => void;
+}) {
+  const { t } = props;
+  const [name, setName] = useState("");
+  const [conds, setConds] = useState<RuleCondition[]>([{ id: "c1", field: "rsi", op: "lt", value: "30" }]);
+  const [evalId, setEvalId] = useState<string | null>(null);
+  const [condSeq, setCondSeq] = useState(2);
+
+  const addCondition = () => {
+    setConds([...conds, { id: `c${condSeq}`, field: "score", op: "gt", value: "60" }]);
+    setCondSeq(condSeq + 1);
+  };
+
+  const saveRule = () => {
+    if (!name.trim() || !conds.length) return;
+    const rule: SavedRule = { id: `r-${Date.now()}`, name: name.trim(), conditions: conds, created: new Date().toISOString().slice(0, 10) };
+    props.setRules([...props.rules, rule]);
+    setName("");
+    setConds([{ id: `c${condSeq}`, field: "rsi", op: "lt", value: "30" }]);
+    setCondSeq(condSeq + 1);
+    setEvalId(rule.id);
+    props.pushToast(t("toastRuleSaved"));
+  };
+
+  const evaluated = useMemo(() => {
+    if (!evalId) return null;
+    const rule = props.rules.find((r) => r.id === evalId);
+    if (!rule) return null;
+    const matches = props.stocks.filter((s) => rule.conditions.every((c) => evalCondition(s, c)));
+    return { rule, matches };
+  }, [evalId, props.rules, props.stocks]);
+
+  return (
+    <div>
+      <h1 className="h4">{t("rulesTitle")}</h1>
+      <p className="text-secondary">{t("rulesIntro")}</p>
+      <Disclaimer text={t("noOrdersNote")} />
+      <div className="card mb-3">
+        <div className="card-body">
+          <label className="form-label" htmlFor="rule-name">{t("ruleName")}</label>
+          <input id="rule-name" className="form-control mb-3" style={{ maxWidth: 360 }} value={name} onChange={(e) => setName(e.target.value)} placeholder="Oversold quality" />
+          {conds.map((c, i) => (
+            <div key={c.id} className="d-flex gap-2 flex-wrap mb-2 align-items-center">
+              <span className="small text-secondary">{t("condition")} {i + 1}</span>
+              <select className="form-select w-auto" value={c.field} onChange={(e) => setConds(conds.map((x) => x.id === c.id ? { ...x, field: e.target.value as RuleCondition["field"] } : x))} aria-label={t("field")}>
+                <option value="rsi">{t("rsi")}</option>
+                <option value="score">{t("score")}</option>
+                <option value="priceVsSma50">{t("price")} vs 50-DMA</option>
+                <option value="zone">{t("zone")}</option>
+                <option value="changePct">{t("change")}%</option>
+                <option value="divYield">{t("divYield")}</option>
+              </select>
+              <select className="form-select w-auto" value={c.op} onChange={(e) => setConds(conds.map((x) => x.id === c.id ? { ...x, op: e.target.value as RuleCondition["op"] } : x))} aria-label={t("operator")}>
+                <option value="lt">&lt;</option>
+                <option value="gt">&gt;</option>
+                <option value="eq">=</option>
+              </select>
+              <input className="form-control w-auto" style={{ maxWidth: 140 }} value={c.value} onChange={(e) => setConds(conds.map((x) => x.id === c.id ? { ...x, value: e.target.value } : x))} aria-label={t("ruleValue")} placeholder={c.field === "zone" ? "demand" : c.field === "priceVsSma50" ? "above" : "30"} />
+              <button className="btn btn-sm btn-outline-danger" onClick={() => setConds(conds.filter((x) => x.id !== c.id))}>{t("delete")}</button>
+            </div>
+          ))}
+          <div className="d-flex gap-2 mt-2">
+            <button className="btn btn-outline-secondary" onClick={addCondition}>{t("addCondition")}</button>
+            <button className="btn btn-primary" onClick={saveRule}>{t("addRule")}</button>
+          </div>
+        </div>
+      </div>
+      {props.rules.length === 0 && <div className="alert alert-info">{t("ruleBuilderEmpty")}</div>}
+      <div className="row g-3">
+        {props.rules.map((r) => (
+          <div className="col-md-6" key={r.id}>
+            <div className="card h-100">
+              <div className="card-body">
+                <div className="d-flex justify-content-between">
+                  <h2 className="h6 mb-1">{r.name}</h2>
+                  <button className="btn btn-sm btn-outline-danger" onClick={() => props.setRules(props.rules.filter((x) => x.id !== r.id))}>{t("delete")}</button>
+                </div>
+                <p className="small text-secondary mb-2">
+                  {r.conditions.map((c) => `${c.field} ${c.op === "lt" ? "<" : c.op === "gt" ? ">" : "="} ${c.value}`).join(" · ")}
+                </p>
+                <button className="btn btn-sm btn-outline-primary" onClick={() => setEvalId(r.id)}>{t("evaluate")}</button>
+                {evaluated?.rule.id === r.id && (
+                  <div className="mt-2">
+                    <div className="small fw-semibold mb-1">{t("matches")}: {evaluated.matches.length}</div>
+                    {evaluated.matches.length ? (
+                      <ul className="list-unstyled mb-0 small">
+                        {evaluated.matches.slice(0, 10).map((s) => (
+                          <li key={s.symbol}><a href="#" onClick={(e) => { e.preventDefault(); props.onSelect(s); }}>{s.symbol}</a> — {s.name} ({inr(s.price)}, {t("score")} {s.score})</li>
+                        ))}
+                      </ul>
+                    ) : <p className="small text-secondary mb-0">{t("noMatches")}</p>}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Learn & tax ---------------- */
+
+function LearnView(props: { t: (k: string) => string }) {
+  const { t } = props;
+  return (
+    <div>
+      <h1 className="h4">{t("learnTitle")}</h1>
+      <div className="card mb-3">
+        <div className="card-header fw-semibold">{t("taxRef")}</div>
+        <div className="card-body">
+          <p className="mb-1">{t("taxRefBody")}</p>
+          <p className="small text-secondary mb-0">{t("sttNote")}</p>
+          <p className="small text-secondary mt-2 mb-0">{t("disclaimerTax")}</p>
+        </div>
+      </div>
+      <div className="card mb-3">
+        <div className="card-header fw-semibold">{t("holidays")} · {t("marketHours")}</div>
+        <div className="table-responsive">
+          <table className="table table-sm mb-0">
+            <thead><tr><th>{t("date")}</th><th>{t("reason")}</th></tr></thead>
+            <tbody>
+              {NSE_HOLIDAYS_2026.map((h) => (
+                <tr key={h.date}><td>{h.date} ({h.day})</td><td>{h.name}</td></tr>
+              ))}
+              {NSE_WEEKEND_FESTIVALS_2026.map((h) => (
+                <tr key={h.date}><td>{h.date} ({h.day})</td><td>{h.name}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="card-footer small text-secondary">{t("marketHours")} · {t("universeNote")}</div>
+      </div>
+      <h2 className="h5">{t("lessons")}</h2>
+      <div className="row g-3">
+        {LEARN_LESSONS.map((l) => (
+          <div className="col-md-6" key={l.title}>
+            <div className="card h-100"><div className="card-body">
+              <h3 className="h6">{l.title}</h3>
+              <p className="small mb-0">{l.body}</p>
+            </div></div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
