@@ -52,6 +52,16 @@ export const LIVE_OUTPUT_RATE = 24000;
 export const LIVE_IDLE_END_MS = 60_000;
 /** Proactive resumption reconnect before the server ends a long call. */
 export const LIVE_MAX_SESSION_MS = 9 * 60 * 1000;
+/** After the last model buffer drains, hold the mic gate this long so
+ * the speaker echo dies before the mic opens again. */
+export const MIC_GATE_TAIL_MS = 250;
+/** Tap-to-interrupt window: after the user taps the mic circle while
+ * Genie speaks, the mic stays open this long for their voice to reach
+ * the server and end the model's turn for real. */
+export const BARGE_IN_WINDOW_MS = 5_000;
+/** A resumption held back because the model was speaking reconnects
+ * no later than this after it fell due (server session cap). */
+export const RESUMPTION_GRACE_MS = 60_000;
 
 export type LiveVoiceState = "connecting" | "listening" | "speaking" | "ended";
 export type LiveFailureKind =
@@ -114,6 +124,8 @@ export interface LiveTransport {
 interface TestHook {
   connect?: LiveTransport["connect"];
   idleMs?: number;
+  /** Proactive-resumption override (tests only) — defaults to LIVE_MAX_SESSION_MS. */
+  maxSessionMs?: number;
 }
 
 function getTestHook(): TestHook | null {
@@ -195,6 +207,8 @@ export interface GenieLiveOptions {
   callbacks: LiveEngineCallbacks;
   /** Idle auto-end override (tests only) — defaults to LIVE_IDLE_END_MS. */
   idleMs?: number;
+  /** Proactive-resumption override (tests only) — defaults to LIVE_MAX_SESSION_MS. */
+  maxSessionMs?: number;
 }
 
 const LANG_NAME: Record<Lang, string> = {
@@ -222,6 +236,31 @@ export class GenieLiveSession {
   private modelTranscript = "";
   private pendingLangCheck: Lang | null = null;
   private lang: Lang;
+  /** Mic gate: while the model is speaking, the mic stream is NOT sent
+   * to the server — on a phone the speaker's own voice reaches the mic
+   * and the server VAD reads it as the user interrupting, which cuts
+   * Genie's reply mid-sentence. `micGateUntil` is the earliest time
+   * mic frames may flow again after playback drains (echo tail). */
+  private micGateUntil = 0;
+  /** Set by a deliberate tap on the mic circle while Genie speaks:
+   * the user means to interrupt, so mic frames flow again even while
+   * the model is still generating (the server VAD then ends its turn
+   * for real). Cleared on `interrupted`, `turnComplete`, or timeout. */
+  private bargeInOpen = false;
+  private bargeInTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Snapshot push that arrived while the model was speaking: held
+   * back (a user-role turn injected mid-generation cuts the reply)
+   * and sent when the turn completes. */
+  private pendingSnapshot: string | null = null;
+  /** The 9-min (or goAway) resumption fell due while the model was
+   * speaking: held back until the turn completes instead of cutting
+   * the reply to reconnect. A hard deadline reconnects regardless. */
+  private resumptionPending = false;
+  private resumptionDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
+  /** How the last playback stop happened: an `interrupted` stop means
+   * the user is speaking right now, so no echo-tail delay applies;
+   * a natural drain gets the tail. Reset when new audio starts. */
+  private lastPlaybackStopReason: "interrupt" | null = null;
 
   constructor(opts: GenieLiveOptions) {
     this.opts = opts;
@@ -244,7 +283,63 @@ export class GenieLiveSession {
       state: this.state,
       playing: this.playSources.size > 0,
       hasResumptionHandle: this.resumptionHandle !== null,
+      gated: !this.micSendAllowed(),
+      pendingSnapshot: this.pendingSnapshot !== null,
+      resumptionPending: this.resumptionPending,
+      bargeInOpen: this.bargeInOpen,
     };
+  }
+
+  /** May mic audio flow to the server right now? Closed while the
+   * model is speaking or its audio is still playing (echo guard),
+   * and for a short tail after playback drains — unless the user
+   * deliberately tapped to interrupt (bargeInOpen). */
+  private micSendAllowed(): boolean {
+    if (this.ended || this.bargeInOpen) return !this.ended;
+    if (this.state === "speaking" || this.playSources.size > 0) return false;
+    return Date.now() >= this.micGateUntil;
+  }
+
+  /** One send site for mic audio (worklet + ScriptProcessor paths):
+   * drops frames while the mic gate is closed — while the model is
+   * speaking, the mic hears the speaker, and the server VAD would
+   * read that echo as the user interrupting and cut the reply. */
+  private sendMicAudio(pcm: Int16Array) {
+    if (!this.session || !pcm.length || !this.micSendAllowed()) return;
+    try {
+      this.session.sendRealtimeInput({
+        audio: { data: pcmToBase64(pcm), mimeType: `audio/pcm;rate=${LIVE_INPUT_RATE}` },
+      });
+    } catch {
+      /* session closing */
+    }
+  }
+
+  /** The user tapped the mic circle while Genie was speaking: stop
+   * its reply at once and open the mic so their voice — not the
+   * speaker's echo — reaches the server and ends the model's turn
+   * for real. No-op when nothing is playing. */
+  interruptByUser() {
+    if (this.ended) return;
+    if (this.state !== "speaking" && this.playSources.size === 0) return;
+    this.stopPlayback("interrupt");
+    this.setState("listening");
+    this.touchActivity();
+    this.bargeInOpen = true;
+    if (this.bargeInTimer) clearTimeout(this.bargeInTimer);
+    this.bargeInTimer = setTimeout(() => {
+      this.bargeInOpen = false;
+      this.debug();
+    }, BARGE_IN_WINDOW_MS);
+    this.debug();
+  }
+
+  private clearBargeIn() {
+    this.bargeInOpen = false;
+    if (this.bargeInTimer) {
+      clearTimeout(this.bargeInTimer);
+      this.bargeInTimer = null;
+    }
   }
 
   private touchActivity() {
@@ -292,6 +387,12 @@ export class GenieLiveSession {
       if (this.ended) return;
       this.fail(isRateLimitError(e) ? "rate-limited" : "unavailable");
       return;
+    }
+    // Test-only: expose the session so Playwright can drive engine
+    // methods directly (pushSnapshot / interruptByUser) without going
+    // through dashboard state changes. No production effect.
+    if (getTestHook()) {
+      (window as unknown as { __GENIE_LIVE_SESSION__?: GenieLiveSession }).__GENIE_LIVE_SESSION__ = this;
     }
     this.startTimers();
   }
@@ -351,8 +452,16 @@ export class GenieLiveSession {
       this.resumptionHandle = msg.sessionResumptionUpdate.newHandle;
     }
     if (msg.goAway) {
-      // Server will end the call soon — resume proactively instead.
-      void this.reconnectWithResumption();
+      // Server will end the call soon — resume proactively instead,
+      // but not mid-reply: hold it until the turn completes (a
+      // reconnect now would cut the reply to save the call).
+      if (this.state === "speaking" || this.playSources.size > 0) {
+        this.resumptionPending = true;
+        this.armResumptionDeadline();
+        this.debug();
+      } else {
+        void this.reconnectWithResumption();
+      }
       return;
     }
     if (msg.toolCall?.functionCalls?.length) {
@@ -383,7 +492,10 @@ export class GenieLiveSession {
     }
     if (content?.interrupted) {
       // Barge-in: the user spoke over Genie — stop playback at once.
-      this.stopPlayback();
+      // The mic gate opens immediately (no echo tail): the user is
+      // speaking right now and their first words must not be dropped.
+      this.clearBargeIn();
+      this.stopPlayback("interrupt");
       this.setState("listening");
       this.touchActivity();
     }
@@ -399,6 +511,23 @@ export class GenieLiveSession {
     this.modelTranscript = "";
     this.setState("listening");
     this.touchActivity();
+    this.clearBargeIn();
+    // A snapshot held back while the model spoke goes out now that
+    // the turn is over — never injected mid-generation.
+    if (this.pendingSnapshot) {
+      const snap = this.pendingSnapshot;
+      this.pendingSnapshot = null;
+      this.sendSnapshotNow(snap);
+    }
+    // A resumption held back while the model spoke happens now.
+    if (this.resumptionPending) {
+      this.resumptionPending = false;
+      if (this.resumptionDeadlineTimer) {
+        clearTimeout(this.resumptionDeadlineTimer);
+        this.resumptionDeadlineTimer = null;
+      }
+      void this.reconnectWithResumption();
+    }
     if (!user && !model) return;
     this.opts.callbacks.onTurnComplete(user, model);
     // Language check after a toggle: if the model did not follow the
@@ -483,8 +612,22 @@ export class GenieLiveSession {
     }
   }
 
-  /** Dashboard data refreshed mid-conversation: push the new snapshot. */
+  /** Dashboard data refreshed mid-conversation: push the new snapshot.
+   * Never injected while the model is generating — the server treats
+   * a user-role turn as new user input and cuts the reply to answer
+   * it. While the model speaks the snapshot is held and sent when the
+   * turn completes (finishTurn). */
   pushSnapshot(snapshotText: string) {
+    if (!this.session || this.ended) return;
+    if (this.state === "speaking" || this.playSources.size > 0 || this.bargeInOpen) {
+      this.pendingSnapshot = snapshotText;
+      this.debug();
+      return;
+    }
+    this.sendSnapshotNow(snapshotText);
+  }
+
+  private sendSnapshotNow(snapshotText: string) {
     if (!this.session || this.ended) return;
     try {
       this.session.sendClientContent({
@@ -509,6 +652,15 @@ export class GenieLiveSession {
 
   private async reconnect() {
     if (this.ended) return;
+    // Any reconnect consumes a pending resumption (the goAway /
+    // max-session hold-back must not fire a second reconnect after
+    // this one).
+    this.resumptionPending = false;
+    if (this.resumptionDeadlineTimer) {
+      clearTimeout(this.resumptionDeadlineTimer);
+      this.resumptionDeadlineTimer = null;
+    }
+    this.clearBargeIn();
     this.closeSessionOnly();
     this.stopPlayback();
     const tokenResult = await this.opts.fetchToken();
@@ -554,9 +706,33 @@ export class GenieLiveSession {
       }
     }, 1000);
     if (this.maxSessionTimer) clearTimeout(this.maxSessionTimer);
+    const maxSessionMs = this.opts.maxSessionMs ?? hook?.maxSessionMs ?? LIVE_MAX_SESSION_MS;
     this.maxSessionTimer = setTimeout(() => {
-      if (!this.ended) void this.reconnectWithResumption();
-    }, LIVE_MAX_SESSION_MS);
+      if (this.ended) return;
+      // Never cut a reply to reconnect: if the model is speaking,
+      // hold the resumption until the turn completes (finishTurn) —
+      // with a hard deadline so a very long turn cannot run past the
+      // server's session cap.
+      if (this.state === "speaking" || this.playSources.size > 0) {
+        this.resumptionPending = true;
+        this.armResumptionDeadline();
+        this.debug();
+        return;
+      }
+      void this.reconnectWithResumption();
+    }, maxSessionMs);
+  }
+
+  /** Hard deadline for a held-back resumption: reconnect regardless
+   * once it fires, so a very long turn cannot outrun the server cap. */
+  private armResumptionDeadline() {
+    if (this.resumptionDeadlineTimer) clearTimeout(this.resumptionDeadlineTimer);
+    this.resumptionDeadlineTimer = setTimeout(() => {
+      this.resumptionDeadlineTimer = null;
+      if (this.ended || !this.resumptionPending) return;
+      this.resumptionPending = false;
+      void this.reconnectWithResumption();
+    }, RESUMPTION_GRACE_MS);
   }
 
   private async startMic(): Promise<void> {
@@ -602,14 +778,7 @@ export class GenieLiveSession {
       worklet.port.onmessage = (e: MessageEvent) => {
         if (this.ended || !this.session) return;
         const pcm = new Int16Array(e.data as ArrayBuffer);
-        if (!pcm.length) return;
-        try {
-          this.session.sendRealtimeInput({
-            audio: { data: pcmToBase64(pcm), mimeType: `audio/pcm;rate=${LIVE_INPUT_RATE}` },
-          });
-        } catch {
-          /* session closing */
-        }
+        this.sendMicAudio(pcm);
       };
       node = worklet;
     } catch {
@@ -643,13 +812,7 @@ export class GenieLiveSession {
           const s = Math.max(-1, Math.min(1, out[n]));
           pcm[n] = s < 0 ? s * 0x8000 : s * 0x7fff;
         }
-        try {
-          this.session.sendRealtimeInput({
-            audio: { data: pcmToBase64(pcm), mimeType: `audio/pcm;rate=${LIVE_INPUT_RATE}` },
-          });
-        } catch {
-          /* session closing */
-        }
+        this.sendMicAudio(pcm);
       };
       node = proc;
     }
@@ -668,6 +831,9 @@ export class GenieLiveSession {
 
   private playAudio(base64: string) {
     if (!this.audioCtx || this.ended) return;
+    // The user tapped to interrupt: the model is being cut off on
+    // purpose — do not play its tail while the user takes the turn.
+    if (this.bargeInOpen) return;
     const ctx = this.audioCtx;
     let pcm: Int16Array;
     try {
@@ -676,6 +842,7 @@ export class GenieLiveSession {
       return;
     }
     if (!pcm.length) return;
+    this.lastPlaybackStopReason = null;
     const buffer = ctx.createBuffer(1, pcm.length, LIVE_OUTPUT_RATE);
     const channel = buffer.getChannelData(0);
     for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 32768;
@@ -693,12 +860,22 @@ export class GenieLiveSession {
     this.debug();
     src.onended = () => {
       this.playSources.delete(src);
+      if (this.playSources.size === 0 && !this.bargeInOpen) {
+        // Last model buffer drained: hold the mic gate a short tail
+        // so the speaker echo dies before the mic opens again. No
+        // tail after a barge-in stop — the user is speaking now.
+        this.micGateUntil =
+          Date.now() + (this.lastPlaybackStopReason === "interrupt" ? 0 : MIC_GATE_TAIL_MS);
+      }
       this.debug();
     };
   }
 
-  /** Barge-in / End: stop every scheduled playback buffer at once. */
-  private stopPlayback() {
+  /** Barge-in / End: stop every scheduled playback buffer at once.
+   * `reason` records how the stop happened, so the mic-gate tail
+   * after the drain knows whether the user is speaking right now. */
+  private stopPlayback(reason: "interrupt" | null = null) {
+    this.lastPlaybackStopReason = reason;
     for (const src of this.playSources) {
       try {
         src.stop();
@@ -749,6 +926,13 @@ export class GenieLiveSession {
       clearTimeout(this.maxSessionTimer);
       this.maxSessionTimer = null;
     }
+    if (this.resumptionDeadlineTimer) {
+      clearTimeout(this.resumptionDeadlineTimer);
+      this.resumptionDeadlineTimer = null;
+    }
+    this.clearBargeIn();
+    this.resumptionPending = false;
+    this.pendingSnapshot = null;
     this.stopPlayback();
     this.closeSessionOnly();
     if (this.captureNode) {

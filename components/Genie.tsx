@@ -1329,7 +1329,18 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
                   type="button"
                   className={`genie-listen-circle ${listening ? "genie-listening-on" : speaking ? "genie-speaking-on" : micDenied ? "genie-mic-denied" : ""}`}
                   onClick={() => {
-                    if (speaking) return;
+                    if (speaking) {
+                      // Tap while Genie speaks = interrupt on purpose:
+                      // stop its reply and open the mic so the user
+                      // takes the turn. (In browser Talk there is
+                      // nothing to interrupt — recognition is already
+                      // paused while the reply speaks — so this is
+                      // Live only.)
+                      if (talkEngineRef.current === "live" && liveSessionRef.current) {
+                        liveSessionRef.current.interruptByUser();
+                      }
+                      return;
+                    }
                     if (micDeniedRef.current || langUnsupportedRef.current) {
                       // Tapping the circle retries the mic: clear the
                       // denied / unsupported flags and start listening
