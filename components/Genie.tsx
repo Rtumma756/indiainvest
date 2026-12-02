@@ -173,6 +173,7 @@ type TalkNoteKey =
   | "micDenied"
   | "langNotSupported"
   | "retry"
+  | "stopped"
   | "unsupported"
   | "cloudVoiceUnavailable"
   | "fallbackNoKey"
@@ -182,6 +183,7 @@ const TALK_NOTE_KEYS: Record<TalkNoteKey, string> = {
   micDenied: "genieMicDenied",
   langNotSupported: "genieLangNotSupported",
   retry: "genieTalkRetry",
+  stopped: "genieTalkStopped",
   unsupported: "genieTalkUnsupported",
   cloudVoiceUnavailable: "genieCloudVoiceUnavailable",
   fallbackNoKey: "genieLiveFallbackNoKey",
@@ -719,11 +721,17 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
         setTalkNote({ key: "langNotSupported" });
         return;
       }
-      // no-speech / network / audio-capture: keep Talk alive, retry.
+      // no-speech / network / audio-capture: keep Talk alive, retry —
+      // but only while the retry budget lasts. Once it is spent Talk
+      // has stopped, so the note must say that instead of "listening
+      // again", which would be untrue. Tapping the mic retries with a
+      // fresh budget (the mic handler resets the error count).
       errCountRef.current += 1;
-      setTalkNote({ key: "retry" });
       if (errCountRef.current < MAX_AUTO_RETRIES) {
+        setTalkNote({ key: "retry" });
         scheduleRestart(1000);
+      } else {
+        setTalkNote({ key: "stopped" });
       }
     };
     rec.onend = () => {
@@ -752,9 +760,14 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
     } catch {
       recognitionRef.current = null;
       setListening(false);
-      setTalkNote({ key: "retry" });
+      // start() throwing counts against the retry budget too — without
+      // this the path restarts forever and the note never turns terminal.
+      errCountRef.current += 1;
       if (errCountRef.current < MAX_AUTO_RETRIES) {
+        setTalkNote({ key: "retry" });
         scheduleRestart(1000);
+      } else {
+        setTalkNote({ key: "stopped" });
       }
     }
   }
@@ -1380,7 +1393,14 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
                       if (!liveSessionRef.current) startLiveTalk();
                       return;
                     }
-                    if (!listening) startListening();
+                    // A deliberate tap is a fresh attempt: reset the
+                    // error count, or a tap after the retry budget was
+                    // spent ("Talk stopped") would show "stopped" again
+                    // on the very next error with no retries at all.
+                    if (!listening) {
+                      errCountRef.current = 0;
+                      startListening();
+                    }
                   }}
                   aria-label={talkStatus}
                   data-testid="genie-listen-circle"

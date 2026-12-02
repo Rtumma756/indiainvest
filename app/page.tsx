@@ -293,7 +293,7 @@ function App() {
         setIndices(j.indices ?? []);
       }
     } catch { /* indices optional */ }
-    // 6-month history in batches of 20; score as data arrives.
+    // 2-year history in batches of 20; score as data arrives. Two years, not six months: the trend test needs a real 200-day average — on 6-month bars (~126 closes) SMA200 fell back to the last close and breadth read ~0%.
     // Price / 52-week data comes from the chart meta — the v7 quote
     // endpoint needs an authenticated session (401), so P/E, dividend
     // yield and market cap are not available from this free feed.
@@ -303,7 +303,7 @@ function App() {
       const batch = UNIVERSE.slice(i, i + 20);
       const results = await Promise.allSettled(
         batch.map(async (u) => {
-          const r = await fetch(`/api/history?symbol=${encodeURIComponent(u.yahoo)}&range=6mo`);
+          const r = await fetch(`/api/history?symbol=${encodeURIComponent(u.yahoo)}&range=2y`);
           if (!r.ok) throw new Error("no data");
           return { u, j: await r.json() };
         }),
@@ -317,7 +317,7 @@ function App() {
         const price = meta.price ?? bars[bars.length - 1].close;
         // Day change is strictly last close vs the previous trading day's close.
         // meta.prevClose (Yahoo chartPreviousClose) is the close BEFORE the
-        // requested range — ~6 months back for a 6mo fetch — so it must never
+        // requested range — ~2 years back for a 2y fetch — so it must never
         // be used as the day-change base (it once produced +149% "day" moves).
         const prevClose = bars[bars.length - 2]?.close ?? price;
         const extras: QuoteExtras = {
@@ -419,7 +419,7 @@ function App() {
     setLookupResult(null);
     const yahoo = raw.includes(".") ? raw : `${raw}.NS`;
     try {
-      const r = await fetch(`/api/history?symbol=${encodeURIComponent(yahoo)}&range=6mo`);
+      const r = await fetch(`/api/history?symbol=${encodeURIComponent(yahoo)}&range=2y`);
       if (!r.ok) throw new Error("not found");
       const j = await r.json();
       const bars: Bar[] = j.bars ?? [];
@@ -428,7 +428,7 @@ function App() {
       const price = meta.price ?? bars[bars.length - 1].close;
       // Day change is strictly last close vs the previous trading day's close.
       // meta.prevClose (Yahoo chartPreviousClose) is the close BEFORE the
-      // requested range — ~6 months back for a 6mo fetch — so it must never
+      // requested range — ~2 years back for a 2y fetch — so it must never
       // be used as the day-change base (it once produced +149% "day" moves).
       const prevClose = bars[bars.length - 2]?.close ?? price;
       const uni = findUniverse(raw.replace(".NS", "").replace(".BO", ""));
@@ -461,7 +461,7 @@ function App() {
     if (found) return found;
     const yahoo = q.includes(".") ? q : `${sym}.NS`;
     try {
-      const r = await fetch(`/api/history?symbol=${encodeURIComponent(yahoo)}&range=6mo`);
+      const r = await fetch(`/api/history?symbol=${encodeURIComponent(yahoo)}&range=2y`);
       if (!r.ok) return null;
       const j = await r.json();
       const bars: Bar[] = j.bars ?? [];
@@ -470,7 +470,7 @@ function App() {
       const price = meta.price ?? bars[bars.length - 1].close;
       // Day change is strictly last close vs the previous trading day's close.
       // meta.prevClose (Yahoo chartPreviousClose) is the close BEFORE the
-      // requested range — ~6 months back for a 6mo fetch — so it must never
+      // requested range — ~2 years back for a 2y fetch — so it must never
       // be used as the day-change base (it once produced +149% "day" moves).
       const prevClose = bars[bars.length - 2]?.close ?? price;
       const uni = findUniverse(sym);
@@ -1501,7 +1501,7 @@ function CompareView(props: {
   const busyRef = useRef(new Set<string>());
   const lastDataVersion = useRef(props.dataVersion);
 
-  // Re-score a compared stock from FRESH 6-month bars, never from the
+  // Re-score a compared stock from FRESH 2-year bars, never from the
   // universe data loaded at page load. The page-load scores go stale
   // (and a symbol that failed to load at page load has no scores at
   // all), which is how technicals ended up "Not available" in compare.
@@ -1510,14 +1510,14 @@ function CompareView(props: {
     const uni = findUniverse(sym);
     const existing = props.stocks.find((s) => s.symbol === sym);
     const yahoo = uni?.yahoo ?? existing?.yahoo ?? `${sym}.NS`;
-    const j = await fetchHistoryRetry(yahoo, "6mo");
+    const j = await fetchHistoryRetry(yahoo, "2y");
     const bars: Bar[] = (j.bars ?? []).map((b: Bar) => ({ ...b }));
     if (bars.length < 30) return null;
     const meta = j.meta ?? {};
     const price = (meta.price as number) ?? bars[bars.length - 1].close;
     // Day change is strictly last close vs the previous trading day's close.
     // meta.prevClose (Yahoo chartPreviousClose) is the close BEFORE the
-    // requested range — ~6 months back for a 6mo fetch — so it must never
+    // requested range — ~2 years back for a 2y fetch — so it must never
     // be used as the day-change base (it once produced +149% "day" moves).
     const prevClose = bars[bars.length - 2]?.close ?? price;
     const extras: QuoteExtras = {
@@ -1566,7 +1566,7 @@ function CompareView(props: {
       setLoadingSyms((p) => (p.includes(sym) ? p : [...p, sym]));
       (async () => {
         try {
-          // Always pull the latest data for this stock: fresh 6-month
+          // Always pull the latest data for this stock: fresh 2-year
           // bars re-score it (price, RSI, SMAs, ATR, zone, trend) and
           // fresh 2-year bars drive the technical factors. Nothing here
           // reuses the page-load universe data or a cached bar set.

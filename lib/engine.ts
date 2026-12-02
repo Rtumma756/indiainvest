@@ -126,6 +126,17 @@ export function scoreStock(
   const s20 = sma(closes, 20);
   const s50 = sma(closes, 50);
   const s200 = sma(closes, 200);
+  // SMA200 is only a real 200-day average when the window holds 200
+  // closes. sma() falls back to the last close on a short window, and
+  // treating that fallback as a 200-day average silently collapses the
+  // trend test — that is how breadth read ~0% on 6-month bars
+  // (~126 closes: s50 > last-close almost never holds, so no stock
+  // could be "up"). With fewer than 200 closes the long leg is not
+  // applied at all: the trend stays "flat" until the history exists,
+  // and quality compares price against the 50-day average instead of
+  // a phantom 200-day one.
+  const hasSma200 = closes.length >= 200;
+  const longSma = hasSma200 ? s200 : s50;
   const a = atr(bars);
   const m1 = pctChange(closes, 21);
   const m3 = pctChange(closes, 63);
@@ -138,13 +149,13 @@ export function scoreStock(
   const peScore = quote.trailingPE == null ? 50 : quote.trailingPE <= 15 ? 85 : quote.trailingPE <= 25 ? 65 : quote.trailingPE <= 40 ? 45 : 25;
   const value = Math.max(0, Math.min(100, Math.round((100 - rangePos) * 0.6 + peScore * 0.4)));
   // Quality proxy: steady uptrend, low drawdown from 52w high, reasonable volatility.
-  const quality = Math.max(0, Math.min(100, Math.round(50 + (price > s200 ? 15 : -10) + (m6 > 0 ? 12 : -8) + (a / price < 0.02 ? 8 : a / price > 0.04 ? -8 : 0))));
+  const quality = Math.max(0, Math.min(100, Math.round(50 + (price > longSma ? 15 : -10) + (m6 > 0 ? 12 : -8) + (a / price < 0.02 ? 8 : a / price > 0.04 ? -8 : 0))));
   const zones = computeZones(bars);
   const inDemand = price <= zones.demandHigh * 1.02;
   const sdSetup = Math.max(0, Math.min(100, Math.round((inDemand ? 70 : 35) + (r < 65 ? 10 : 0) + (price > s20 ? 10 : 0) + (bestZoneStrength(bars) ? 10 : 0))));
   const score = Math.round(momentum * 0.3 + value * 0.2 + quality * 0.2 + sdSetup * 0.3);
   const zone: Stock["zone"] = price <= zones.demandHigh ? "demand" : price >= zones.supplyLow ? "supply" : "mid";
-  const trend: Stock["trend"] = price > s50 && s50 > s200 ? "up" : price < s50 && s50 < s200 ? "down" : "flat";
+  const trend: Stock["trend"] = price > s50 && s50 > longSma ? "up" : price < s50 && s50 < longSma ? "down" : "flat";
   return {
     price,
     prevClose,
