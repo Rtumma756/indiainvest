@@ -27,9 +27,10 @@ import { explainStock, renderExplLine, signalsTrust, universeCounts, type StockE
 import { computeCompanyHealth, healthSummary, type CompanyHealth } from "../lib/health";
 import { detectPortfolioRisks, detectWatchlistRisks } from "../lib/risk";
 import { evaluateThesis, loadTheses, saveTheses, thesisStatusLine, type Thesis } from "../lib/thesis";
+import { checkRule, describeFired, describeRule, evaluateAlerts, loadAlertRules, loadFiredAlerts, loadWatchlists, saveAlertRules, saveFiredAlerts, saveWatchlists, type AlertKind, type AlertRule, type FiredAlert, type Watchlist } from "../lib/watchlist";
 import type { Bar, GttTrigger, IndexQuote, PaperPosition, PaperState, PaperTrade, RuleCondition, SavedRule, Signal, Stock } from "../lib/types";
 
-type View = "dashboard" | "signals" | "rankings" | "compare" | "sectors" | "screens" | "backtest" | "paper" | "rules" | "learn" | "health" | "risk" | "thesis";
+type View = "dashboard" | "signals" | "rankings" | "compare" | "sectors" | "screens" | "backtest" | "paper" | "rules" | "learn" | "health" | "risk" | "thesis" | "watchlists";
 
 /** Five top-level groups (nav cut, assessment §6). Every screen lives
  *  in exactly one group; no screen is dropped, only re-homed. */
@@ -52,6 +53,7 @@ const NAV_GROUPS: { id: GroupId; labelKey: string; views: { id: View; labelKey: 
       { id: "health", labelKey: "navHealth" },
       { id: "risk", labelKey: "navRisk" },
       { id: "thesis", labelKey: "navThesis" },
+      { id: "watchlists", labelKey: "navWatchlists" },
     ],
   },
   {
@@ -70,7 +72,7 @@ const NAV_GROUPS: { id: GroupId; labelKey: string; views: { id: View; labelKey: 
 const GROUP_OF_VIEW: Record<View, GroupId> = {
   dashboard: "home",
   signals: "discover", rankings: "discover", sectors: "discover", screens: "discover",
-  paper: "portfolio", health: "portfolio", risk: "portfolio", thesis: "portfolio",
+  paper: "portfolio", health: "portfolio", risk: "portfolio", thesis: "portfolio", watchlists: "portfolio",
   compare: "research",
   learn: "tools", backtest: "tools", rules: "tools",
 };
@@ -361,6 +363,10 @@ function App() {
   const [theses, setTheses] = useState<Thesis[]>([]);
   // Phase 2 — Company Health: the stock the Health view is showing.
   const [healthSymbol, setHealthSymbol] = useState("RELIANCE");
+  // Phase 3 — watchlists, alert rules, fired alerts (browser only).
+  const [watchlists, setWatchlists] = useState<Watchlist[]>([]);
+  const [alertRules, setAlertRules] = useState<AlertRule[]>([]);
+  const [firedAlerts, setFiredAlerts] = useState<FiredAlert[]>([]);
   const [minRR, setMinRR] = useState(MIN_RR_DEFAULT);
   const [lookupSymbol, setLookupSymbol] = useState("");
   const [lookupResult, setLookupResult] = useState<Stock | null>(null);
@@ -449,6 +455,12 @@ function App() {
     setPaper(loadPaper());
     setRules(loadRules());
     setTheses(loadTheses());
+    const wls = loadWatchlists();
+    // First run: seed one empty watchlist so the Home summary and the
+    // Watchlists screen have somewhere to put the first stock.
+    setWatchlists(wls.length ? wls : [{ id: "wl-default", name: "My watchlist", symbols: [], created: new Date().toISOString().slice(0, 10) }]);
+    setAlertRules(loadAlertRules());
+    setFiredAlerts(loadFiredAlerts());
     try {
       setDark(document.documentElement.getAttribute("data-bs-theme") === "dark");
     } catch { /* ignore */ }
@@ -466,6 +478,28 @@ function App() {
   useEffect(() => {
     saveTheses(theses);
   }, [theses]);
+
+  // Phase 3 — watchlists, alert rules and fired alerts persist in the browser.
+  useEffect(() => { saveWatchlists(watchlists); }, [watchlists]);
+  useEffect(() => { saveAlertRules(alertRules); }, [alertRules]);
+  useEffect(() => { saveFiredAlerts(firedAlerts); }, [firedAlerts]);
+
+  // Phase 3 — monitoring: on every completed data refresh (and when a
+  // rule is added or toggled), check the enabled alert rules against
+  // the fresh prices and scores. New firings toast once; a rule stays
+  // quiet while its condition holds.
+  const firedRef = useRef<FiredAlert[]>([]);
+  useEffect(() => { firedRef.current = firedAlerts; }, [firedAlerts]);
+  useEffect(() => {
+    if (loading || !stocks.length) return;
+    const { fired, newlyFired } = evaluateAlerts(alertRules, stocks, firedRef.current);
+    if (fired !== firedRef.current) {
+      firedRef.current = fired;
+      setFiredAlerts(fired);
+    }
+    for (const f of newlyFired) pushToast(`${t("alertToastFired")}: ${describeFired(f)}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, dataVersion, alertRules]);
 
   const toggleTheme = () => {
     const next = !dark;
@@ -776,7 +810,8 @@ function App() {
               onSelect={setDetail} lookupSymbol={lookupSymbol} setLookupSymbol={setLookupSymbol}
               onLookup={doLookup} lookupResult={lookupResult} lookupError={lookupError} lookupLoading={lookupLoading}
               compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare}
-              lang={lang} minRR={minRR}
+              lang={lang} minRR={minRR} watchlists={watchlists} firedAlerts={firedAlerts}
+              onViewWatchlists={() => setView("watchlists")}
             />
           )}
           {view === "signals" && (
@@ -809,6 +844,14 @@ function App() {
           )}
           {view === "thesis" && (
             <ThesisView t={t} theses={theses} setTheses={setTheses} stocks={stocks} paper={paper} pushToast={pushToast} onSelect={setDetail} />
+          )}
+          {view === "watchlists" && (
+            <WatchlistsView
+              t={t} stocks={stocks} watchlists={watchlists} setWatchlists={setWatchlists}
+              alertRules={alertRules} setAlertRules={setAlertRules}
+              firedAlerts={firedAlerts} setFiredAlerts={setFiredAlerts}
+              pushToast={pushToast} onSelect={setDetail}
+            />
           )}
           {view === "backtest" && <BacktestView t={t} stocks={stocks} />}
           {view === "paper" && (
@@ -904,6 +947,9 @@ function DashboardView(props: {
   onRemoveFromCompare: (sym: string) => void;
   lang: Lang;
   minRR: number;
+  watchlists: Watchlist[];
+  firedAlerts: FiredAlert[];
+  onViewWatchlists: () => void;
 }) {
   const { t } = props;
   const regimeKey = props.regime.label.startsWith("Risk-on") ? "regimeRiskOn" : props.regime.label.startsWith("Risk-off") ? "regimeRiskOff" : "regimeMixed";
@@ -1029,6 +1075,58 @@ function DashboardView(props: {
                   <p className="small text-secondary mb-0">{t("dataNote")}</p>
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="row g-3 mb-3">
+        <div className="col-md-6">
+          <div className="card h-100" data-testid="dashboard-alerts">
+            <div className="card-body">
+              <div className="d-flex justify-content-between align-items-center">
+                <h2 className="h6 mb-0">{t("dashAlerts")}</h2>
+                {props.firedAlerts.filter((f) => !f.read).length > 0 && (
+                  <span className="badge bg-danger">{props.firedAlerts.filter((f) => !f.read).length} {t("alertFired")}</span>
+                )}
+              </div>
+              {props.firedAlerts.length === 0 ? (
+                <p className="small text-secondary mt-2 mb-0">{t("dashAlertsEmpty")}</p>
+              ) : (
+                <ul className="small mt-2 mb-2 ps-3">
+                  {props.firedAlerts.slice(0, 3).map((f) => (
+                    <li key={f.id} className={f.read ? "text-secondary" : "fw-semibold"}>{describeFired(f)}</li>
+                  ))}
+                </ul>
+              )}
+              <button className="btn btn-sm btn-outline-primary" onClick={props.onViewWatchlists}>{t("dashViewWatchlists")}</button>
+            </div>
+          </div>
+        </div>
+        <div className="col-md-6">
+          <div className="card h-100" data-testid="dashboard-watchlist">
+            <div className="card-body">
+              <h2 className="h6">{t("dashWatchlist")}</h2>
+              {props.watchlists.length === 0 || props.watchlists.every((w) => w.symbols.length === 0) ? (
+                <p className="small text-secondary mb-2">{t("dashWatchlistEmpty")}</p>
+              ) : (
+                <div className="small">
+                  {props.watchlists.filter((w) => w.symbols.length > 0).slice(0, 1).map((w) => (
+                    <div key={w.id}>
+                      <div className="fw-semibold mb-1">{w.name}</div>
+                      {w.symbols.slice(0, 5).map((sym) => {
+                        const st = props.stocks.find((x) => x.symbol === sym);
+                        return (
+                          <div key={sym} className="d-flex justify-content-between">
+                            <span>{sym}</span>
+                            <span>{st ? `${inr(st.price)} · ${t("score")} ${st.score}` : "—"}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              )}
+              <button className="btn btn-sm btn-outline-primary mt-2" onClick={props.onViewWatchlists}>{t("dashViewWatchlists")}</button>
             </div>
           </div>
         </div>
@@ -1869,6 +1967,259 @@ function ThesisView(props: {
             </div>
           );
         })}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Watchlists & Alerts (Phase 3) ---------------- */
+
+const ALERT_KINDS: { id: AlertKind; labelKey: string }[] = [
+  { id: "priceAbove", labelKey: "alertKindPriceAbove" },
+  { id: "priceBelow", labelKey: "alertKindPriceBelow" },
+  { id: "scoreAbove", labelKey: "alertKindScoreAbove" },
+  { id: "scoreBelow", labelKey: "alertKindScoreBelow" },
+  { id: "scoreDrop", labelKey: "alertKindScoreDrop" },
+  { id: "rsiAbove", labelKey: "alertKindRsiAbove" },
+  { id: "rsiBelow", labelKey: "alertKindRsiBelow" },
+];
+
+function WatchlistsView(props: {
+  t: (k: string) => string;
+  stocks: Stock[];
+  watchlists: Watchlist[];
+  setWatchlists: (w: Watchlist[]) => void;
+  alertRules: AlertRule[];
+  setAlertRules: (r: AlertRule[]) => void;
+  firedAlerts: FiredAlert[];
+  setFiredAlerts: (f: FiredAlert[]) => void;
+  pushToast: (m: string) => void;
+  onSelect: (s: Stock) => void;
+}) {
+  const { t } = props;
+  const [activeId, setActiveId] = useState(props.watchlists[0]?.id ?? "");
+  const [newName, setNewName] = useState("");
+  const [addSymbol, setAddSymbol] = useState("");
+  const [ruleSymbol, setRuleSymbol] = useState("");
+  const [ruleKind, setRuleKind] = useState<AlertKind>("priceBelow");
+  const [ruleThreshold, setRuleThreshold] = useState(0);
+
+  // Keep the active watchlist valid when lists change (create/delete).
+  useEffect(() => {
+    if (!props.watchlists.length) { setActiveId(""); return; }
+    if (!props.watchlists.some((w) => w.id === activeId)) setActiveId(props.watchlists[0].id);
+  }, [props.watchlists]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const active = props.watchlists.find((w) => w.id === activeId) ?? props.watchlists[0] ?? null;
+  const today = () => new Date().toISOString().slice(0, 10);
+
+  const createWatchlist = () => {
+    const name = newName.trim();
+    if (!name) return;
+    const wl: Watchlist = { id: `wl-${Date.now()}`, name, symbols: [], created: today() };
+    props.setWatchlists([...props.watchlists, wl]);
+    setActiveId(wl.id);
+    setNewName("");
+  };
+
+  const deleteWatchlist = (id: string) => {
+    if (!window.confirm(t("wlDeleteConfirm"))) return;
+    props.setWatchlists(props.watchlists.filter((w) => w.id !== id));
+    // Rules on symbols only in this list stay — they are per-symbol,
+    // not per-list, so deleting a list never deletes an alert.
+  };
+
+  const addToWatchlist = () => {
+    const sym = addSymbol.trim().toUpperCase();
+    if (!active || !sym) return;
+    if (active.symbols.includes(sym)) return;
+    props.setWatchlists(props.watchlists.map((w) => w.id === active.id ? { ...w, symbols: [...w.symbols, sym] } : w));
+    setAddSymbol("");
+  };
+
+  const removeFromWatchlist = (sym: string) => {
+    if (!active) return;
+    props.setWatchlists(props.watchlists.map((w) => w.id === active.id ? { ...w, symbols: w.symbols.filter((s) => s !== sym) } : w));
+  };
+
+  const createRule = () => {
+    const sym = (ruleSymbol || active?.symbols[0] || "").trim().toUpperCase();
+    if (!sym || ruleThreshold <= 0) return;
+    const stock = props.stocks.find((s) => s.symbol === sym) ?? null;
+    const rule: AlertRule = {
+      id: `ar-${Date.now()}`, symbol: sym, kind: ruleKind, threshold: ruleThreshold,
+      baseline: ruleKind === "scoreDrop" && stock ? stock.score : undefined,
+      created: today(), enabled: true,
+    };
+    props.setAlertRules([...props.alertRules, rule]);
+    setRuleThreshold(0);
+    props.pushToast(t("alertCreate"));
+  };
+
+  const toggleRule = (id: string) => {
+    props.setAlertRules(props.alertRules.map((r) => r.id === id ? { ...r, enabled: !r.enabled } : r));
+  };
+
+  const deleteRule = (id: string) => {
+    props.setAlertRules(props.alertRules.filter((r) => r.id !== id));
+    props.setFiredAlerts(props.firedAlerts.filter((f) => f.ruleId !== id));
+  };
+
+  const unread = props.firedAlerts.filter((f) => !f.read).length;
+
+  return (
+    <div>
+      <h1 className="h4">{t("wlTitle")}</h1>
+      <p className="text-secondary">{t("wlIntro")}</p>
+      <Disclaimer text={t("disclaimerMain")} />
+
+      <div className="card mb-3">
+        <div className="card-body d-flex gap-2 flex-wrap align-items-end">
+          <div>
+            <label className="form-label" htmlFor="wl-name">{t("wlName")}</label>
+            <input id="wl-name" className="form-control" style={{ maxWidth: 300 }} value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={t("wlNamePlaceholder")} onKeyDown={(e) => { if (e.key === "Enter") createWatchlist(); }} />
+          </div>
+          <button className="btn btn-primary" onClick={createWatchlist} disabled={!newName.trim()}>{t("wlCreate")}</button>
+        </div>
+        {props.watchlists.length > 0 && (
+          <div className="card-footer d-flex gap-2 flex-wrap align-items-center">
+            <span className="small fw-semibold">{t("wlSelectWatchlist")}:</span>
+            {props.watchlists.map((w) => (
+              <button key={w.id} className={`btn btn-sm ${active?.id === w.id ? "btn-success" : "btn-outline-secondary"}`} onClick={() => setActiveId(w.id)}>
+                {w.name} ({w.symbols.length})
+              </button>
+            ))}
+            {active && props.watchlists.length > 1 && (
+              <button className="btn btn-sm btn-outline-danger ms-auto" onClick={() => deleteWatchlist(active.id)}>{t("wlDelete")}</button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {props.watchlists.length === 0 && <div className="alert alert-info">{t("wlNoWatchlists")}</div>}
+      {active && (
+        <div className="card mb-3" data-testid="watchlist-active">
+          <div className="card-header fw-semibold">{active.name} · {t("wlSymbols")}: {active.symbols.length}</div>
+          <div className="card-body">
+            <div className="d-flex gap-2 flex-wrap align-items-end mb-3">
+              <div>
+                <label className="form-label" htmlFor="wl-add">{t("wlAddSymbol")}</label>
+                <select id="wl-add" className="form-select" style={{ minWidth: 240 }} value={addSymbol} onChange={(e) => setAddSymbol(e.target.value)}>
+                  <option value="">{t("symbol")}</option>
+                  {props.stocks.filter((s) => !active.symbols.includes(s.symbol)).map((s) => (
+                    <option key={s.symbol} value={s.symbol}>{s.symbol} — {s.name} ({inr(s.price)})</option>
+                  ))}
+                </select>
+              </div>
+              <button className="btn btn-primary" onClick={addToWatchlist} disabled={!addSymbol}>{t("wlAdd")}</button>
+            </div>
+            {active.symbols.length === 0 ? (
+              <p className="small text-secondary mb-0">{t("wlEmpty")}</p>
+            ) : (
+              <div className="table-responsive">
+                <table className="table table-sm table-hover mb-0">
+                  <thead><tr><th>{t("symbol")}</th><th className="text-end">{t("price")}</th><th className="text-end">{t("change")}</th><th className="text-end">{t("score")}</th><th>{t("zone")}</th><th className="text-end">{t("rsi")}</th><th /></tr></thead>
+                  <tbody>
+                    {active.symbols.map((sym) => {
+                      const st = props.stocks.find((x) => x.symbol === sym);
+                      return (
+                        <tr key={sym} style={{ cursor: st ? "pointer" : undefined }} onClick={() => { if (st) props.onSelect(st); }}>
+                          <td className="fw-semibold">{sym}{st ? <span className="text-secondary fw-normal small"> — {st.name}</span> : ""}</td>
+                          <td className="text-end">{st ? inr(st.price) : "—"}</td>
+                          <td className={`text-end ${st && st.changePct >= 0 ? "text-success" : "text-danger"}`}>{st ? pct(st.changePct) : "—"}</td>
+                          <td className="text-end">{st ? `${st.score}/100` : "—"}</td>
+                          <td>{st ? <span className={`badge ${st.zone === "demand" ? "bg-success" : st.zone === "supply" ? "bg-danger" : "bg-secondary"}`}>{t(st.zone === "demand" ? "demandZone" : st.zone === "supply" ? "supplyZone" : "zone")}</span> : "—"}</td>
+                          <td className="text-end">{st ? st.rsi : "—"}</td>
+                          <td><button className="btn btn-sm btn-outline-danger" onClick={(e) => { e.stopPropagation(); removeFromWatchlist(sym); }}>{t("delete")}</button></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="card mb-3" data-testid="alert-rules">
+        <div className="card-header fw-semibold">{t("alertTitle")}</div>
+        <div className="card-body">
+          <p className="small text-secondary">{t("alertIntro")}</p>
+          <div className="d-flex gap-2 flex-wrap align-items-end mb-2">
+            <div>
+              <label className="form-label" htmlFor="al-symbol">{t("alertSymbol")}</label>
+              <select id="al-symbol" className="form-select" value={ruleSymbol} onChange={(e) => setRuleSymbol(e.target.value)}>
+                <option value="">{t("symbol")}</option>
+                {props.stocks.map((s) => (<option key={s.symbol} value={s.symbol}>{s.symbol} — {s.name}</option>))}
+              </select>
+            </div>
+            <div>
+              <label className="form-label" htmlFor="al-kind">{t("alertKind")}</label>
+              <select id="al-kind" className="form-select" value={ruleKind} onChange={(e) => setRuleKind(e.target.value as AlertKind)}>
+                {ALERT_KINDS.map((k) => (<option key={k.id} value={k.id}>{t(k.labelKey)}</option>))}
+              </select>
+            </div>
+            <div>
+              <label className="form-label" htmlFor="al-threshold">{t("alertThreshold")}</label>
+              <input id="al-threshold" type="number" className="form-control" style={{ maxWidth: 140 }} value={ruleThreshold || ""} onChange={(e) => setRuleThreshold(Number(e.target.value))} placeholder={ruleKind.startsWith("price") ? "1500" : ruleKind === "scoreDrop" ? "15" : "70"} />
+            </div>
+            <button className="btn btn-primary" onClick={createRule} disabled={ruleThreshold <= 0}>{t("alertCreate")}</button>
+          </div>
+          {ruleKind === "scoreDrop" && <p className="small text-secondary mb-2">{t("alertScoreDropHint")}</p>}
+          {props.alertRules.length === 0 ? (
+            <p className="small text-secondary mb-0">{t("alertFiredEmpty")}</p>
+          ) : (
+            <ul className="list-unstyled mb-0">
+              {props.alertRules.map((r) => {
+                const st = props.stocks.find((x) => x.symbol === r.symbol) ?? null;
+                const live = checkRule(r, st);
+                return (
+                  <li key={r.id} className="small border-bottom py-2 d-flex justify-content-between flex-wrap gap-2 align-items-center">
+                    <span>
+                      <span className={`badge ${r.enabled ? "bg-success" : "bg-secondary"} me-2`}>{r.enabled ? t("alertEnable") : t("alertDisable")}</span>
+                      {describeRule(r)}
+                      {st && live.value != null && <span className="text-secondary"> · {t("price")}: {inr(st.price)} · {t("score")}: {st.score} · RSI: {st.rsi}</span>}
+                    </span>
+                    <span className="d-flex gap-2">
+                      <button className="btn btn-sm btn-outline-secondary" onClick={() => toggleRule(r.id)}>{r.enabled ? t("alertDisable") : t("alertEnable")}</button>
+                      <button className="btn btn-sm btn-outline-danger" onClick={() => deleteRule(r.id)}>{t("alertDelete")}</button>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </div>
+
+      <div className="card mb-3" data-testid="fired-alerts">
+        <div className="card-header fw-semibold d-flex justify-content-between align-items-center flex-wrap gap-2">
+          <span>{t("alertFired")}{unread > 0 ? ` (${unread})` : ""}</span>
+          <span className="d-flex gap-2">
+            {unread > 0 && <button className="btn btn-sm btn-outline-secondary" onClick={() => props.setFiredAlerts(props.firedAlerts.map((f) => ({ ...f, read: true })))}>{t("alertMarkAllRead")}</button>}
+            {props.firedAlerts.some((f) => f.read) && (
+              <button className="btn btn-sm btn-outline-secondary" onClick={() => props.setFiredAlerts(props.firedAlerts.filter((f) => !f.read))}>{t("alertClearRead")}</button>
+            )}
+          </span>
+        </div>
+        <div className="card-body">
+          {props.firedAlerts.length === 0 ? (
+            <p className="small text-secondary mb-0">{t("alertFiredEmpty")}</p>
+          ) : (
+            <ul className="list-unstyled mb-0">
+              {props.firedAlerts.map((f) => (
+                <li key={f.id} className="small border-bottom py-2 d-flex justify-content-between flex-wrap gap-2 align-items-center">
+                  <span className={f.read ? "text-secondary" : "fw-semibold"}>
+                    {describeFired(f)}
+                    <span className="text-secondary"> · {t("alertFiredAt")} {fmtRefreshTime(f.firedAt, "en")}</span>
+                  </span>
+                  {!f.read && <button className="btn btn-sm btn-outline-secondary" onClick={() => props.setFiredAlerts(props.firedAlerts.map((x) => x.id === f.id ? { ...x, read: true } : x))}>{t("alertMarkRead")}</button>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </div>
     </div>
   );
