@@ -63,32 +63,89 @@ export function renderExplanationText(e: StockExplanation, lang: Lang = "en"): s
   return parts.join(" ");
 }
 
+/**
+ * Zone proximity — the "near" rule, defined once.
+ *
+ * The engine's zone field is coarse: zone === "supply" whenever the price
+ * is at or above the supply-zone low, and zone === "demand" whenever the
+ * price is at or below the demand-zone high. Calling either of those
+ * "near"/"in" the zone is wrong when the price sits far outside it
+ * (e.g. RELIANCE at ₹1,349 was called "near its supply zone
+ * ₹1,184–₹1,204" — 12% above it). So the wording is decided by the
+ * actual distance, not by the zone label:
+ *  - inside the zone -> "in"
+ *  - within NEAR_ZONE_PCT of the zone edge -> "just above/below ... by X%"
+ *  - further away -> "X% above/below ..." (never "near")
+ */
+export const NEAR_ZONE_PCT = 3;
+
+export type ZonePosition =
+  | { side: "in" }
+  | { side: "justAbove" | "above"; pct: number }
+  | { side: "justBelow" | "below"; pct: number };
+
+function zonePosition(price: number, low: number, high: number): ZonePosition {
+  if (price >= low && price <= high) return { side: "in" };
+  if (price > high) {
+    const pct = ((price - high) / high) * 100;
+    return pct <= NEAR_ZONE_PCT ? { side: "justAbove", pct } : { side: "above", pct };
+  }
+  const pct = ((low - price) / low) * 100;
+  return pct <= NEAR_ZONE_PCT ? { side: "justBelow", pct } : { side: "below", pct };
+}
+
+function pct1(pct: number): number {
+  return Math.round(pct * 10) / 10;
+}
+
 /** Plain-English explanation for one scored stock. Never invents figures. */
 export function explainStock(s: Stock): StockExplanation {
+  const supplyPos = zonePosition(s.price, s.supplyLow, s.supplyHigh);
+  const demandPos = zonePosition(s.price, s.demandLow, s.demandHigh);
+  const supplyParams = { name: s.name, low: s.supplyLow, high: s.supplyHigh, score: s.score, pct: pct1(supplyPos.side === "in" ? 0 : supplyPos.pct) };
+  const demandParams = { name: s.name, low: s.demandLow, high: s.demandHigh, score: s.score, pct: pct1(demandPos.side === "in" ? 0 : demandPos.pct) };
   const why: ExplLine =
     s.trend === "down"
       ? line("exWhyDown", { name: s.name, score: s.score })
       : s.zone === "demand"
-        ? line("exWhyDemand", { name: s.name, low: s.demandLow, high: s.demandHigh, score: s.score })
+        ? demandPos.side === "in"
+          ? line("exWhyDemand", demandParams)
+          : demandPos.side === "justBelow"
+            ? line("exWhyDemandJustBelow", demandParams)
+            : line("exWhyDemandBelow", demandParams)
         : s.zone === "supply"
-          ? line("exWhySupply", { name: s.name, low: s.supplyLow, high: s.supplyHigh, score: s.score })
+          ? supplyPos.side === "in"
+            ? line("exWhySupply", supplyParams)
+            : supplyPos.side === "justAbove"
+              ? line("exWhySupplyJustAbove", supplyParams)
+              : line("exWhySupplyAbove", supplyParams)
           : line("exWhyMid", { name: s.name, score: s.score });
 
   const attractive: ExplLine[] = [];
-  if (s.zone === "demand") attractive.push(line("exAttrDemand", { low: s.demandLow, high: s.demandHigh }));
+  if (s.zone === "demand") {
+    if (demandPos.side === "in") attractive.push(line("exAttrDemand", { low: s.demandLow, high: s.demandHigh }));
+    else if (demandPos.side === "justBelow") attractive.push(line("exAttrDemandJustBelow", { low: s.demandLow, high: s.demandHigh, pct: pct1(demandPos.pct) }));
+    else attractive.push(line("exAttrDemandBelow", { low: s.demandLow, high: s.demandHigh, pct: pct1(demandPos.pct) }));
+  }
   if (s.trend === "up" && s.price > s.sma50) attractive.push(line("exAttrUptrend"));
   if (s.momentum >= 65) attractive.push(line("exAttrMomentum", { m: s.momentum }));
   if (s.value >= 70) attractive.push(line("exAttrValue", { v: s.value }));
   if (s.quality >= 65) attractive.push(line("exAttrQuality", { q: s.quality }));
   if (s.divYield >= 3) attractive.push(line("exAttrDividend", { y: s.divYield }));
-  if (s.rsi < 35 && s.zone === "demand") attractive.push(line("exAttrOversold", { rsi: s.rsi }));
+  // "Oversold in a demand zone" only when the price is actually inside
+  // the zone — a stock that has fallen through it is not "in" it.
+  if (s.rsi < 35 && s.zone === "demand" && demandPos.side === "in") attractive.push(line("exAttrOversold", { rsi: s.rsi }));
   if (!attractive.length) attractive.push(line("exAttrNone"));
 
   const warnings: ExplLine[] = [];
   if (s.rsi > 70) warnings.push(line("exWarnOverbought", { rsi: s.rsi }));
   if (s.rsi < 30) warnings.push(line("exWarnRsiLow", { rsi: s.rsi }));
   if (s.trend === "down") warnings.push(line("exWarnDowntrend"));
-  if (s.zone === "supply") warnings.push(line("exWarnSupply", { low: s.supplyLow, high: s.supplyHigh }));
+  if (s.zone === "supply") {
+    if (supplyPos.side === "in") warnings.push(line("exWarnSupply", { low: s.supplyLow, high: s.supplyHigh }));
+    else if (supplyPos.side === "justAbove") warnings.push(line("exWarnSupplyJustAbove", { low: s.supplyLow, high: s.supplyHigh, pct: pct1(supplyPos.pct) }));
+    else warnings.push(line("exWarnSupplyAbove", { low: s.supplyLow, high: s.supplyHigh, pct: pct1(supplyPos.pct) }));
+  }
   if (s.atr / s.price > 0.04) warnings.push(line("exWarnHighVol", { v: Math.round((s.atr / s.price) * 1000) / 10 }));
   if (s.volume < 100000) warnings.push(line("exWarnLowLiq"));
   if (s.score < 45) warnings.push(line("exWarnLowScore", { score: s.score }));

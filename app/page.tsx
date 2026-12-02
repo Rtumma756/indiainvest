@@ -195,7 +195,7 @@ function ExplanationBlock({ t, lang, stock, compact }: {
 
 /** The published scoring methodology (Learn view). Text verified against lib/engine.ts scoreStock. */
 function MethodologySection({ t }: { t: (k: string) => string }) {
-  const items = ["methWeights", "methMomentum", "methValue", "methQuality", "methSd", "methSignalGate", "methLinkage", "methNotMean1", "methNotMean2", "methNotMean3", "methSources"];
+  const items = ["methWeights", "methMomentum", "methValue", "methQuality", "methSd", "methCompareNote", "methSignalGate", "methLinkage", "methNotMean1", "methNotMean2", "methNotMean3", "methSources"];
   return (
     <div className="card mb-3" id="methodology" data-testid="methodology">
       <div className="card-header fw-semibold">{t("methTitle")}</div>

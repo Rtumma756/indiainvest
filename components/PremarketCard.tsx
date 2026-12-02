@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { num, pct } from "../lib/format";
 import {
   confidenceWord,
+  fmtShortDate,
   msUntilNextOpenRefresh,
   verdictDir,
   type PremarketChip,
@@ -63,6 +64,14 @@ function planKey(v: Verdict, phase: PremarketData["phase"]): string {
   if (v === "gap-down") return post ? "planGapDownPost" : "planGapDownPre";
   if (v === "gap-up") return post ? "planGapUpPost" : "planGapUpPre";
   return post ? "planFlatPost" : "planFlatPre";
+}
+
+/** Format a chip's day-change base close the same way as its display value. */
+function fmtBaseClose(chip: PremarketChip): string {
+  if (chip.baseClose == null) return "—";
+  if (chip.id === "brent") return `$${chip.baseClose.toFixed(2)}`;
+  if (chip.id === "us") return chip.baseClose.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return chip.baseClose.toFixed(2);
 }
 
 function Chart({ points, stroke }: { points: [number, number][]; stroke: string }) {
@@ -135,6 +144,9 @@ export default function PremarketCard({ t }: { t: (key: string) => string }) {
     load();
   };
 
+  // The trading day every day-change on the card is measured against.
+  const basisDate = data?.chips.find((c) => c.baseDate)?.baseDate ?? null;
+
   return (
     <div className="card mb-3" data-testid="premarket-card">
       <div className="card-header d-flex justify-content-between align-items-center">
@@ -188,7 +200,10 @@ export default function PremarketCard({ t }: { t: (key: string) => string }) {
               </div>
               <p className="mb-1 mt-2">
                 <span className="fw-semibold">{t("giftNiftyLabel")} {num(data.gift.price, 2)}</span>
-                <span className="text-secondary small"> · {t("vsNiftyClose")} {data.nifty ? num(data.nifty.close, 2) : "—"}</span>
+                <span className="text-secondary small">
+                  {" "}· {t("vsNiftyClose")} {data.nifty ? num(data.nifty.close, 2) : "—"}
+                  {data.nifty ? ` (${fmtShortDate(data.nifty.closeDate)})` : ""}
+                </span>
               </p>
               <p className="small text-secondary mb-2">
                 {t("lastTrade")} {data.gift.lastTrade || data.istTime}
@@ -236,6 +251,11 @@ export default function PremarketCard({ t }: { t: (key: string) => string }) {
                       <div className="fw-semibold text-secondary">{t("chipUnavailable")}</div>
                     )}
                     {chip.id === "fii" && chip.date && <div className="small text-secondary">{chip.date}</div>}
+                    {chip.id !== "fii" && chip.asOf && (
+                      <div className="small text-secondary">
+                        {t("asOf")} {chip.asOf} IST
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -268,9 +288,20 @@ export default function PremarketCard({ t }: { t: (key: string) => string }) {
               )}
               {data.gift && (
                 <p className="small text-secondary mb-1">
-                  {t("giftOwnMove")}: {pct(data.gift.moveVsOwnPct)}
+                  {t("giftOwnMove")}: {pct(data.gift.moveVsOwnPct)} ({num(data.gift.prevClose, 2)}
+                  {data.gift.prevCloseDate ? ` · ${fmtShortDate(data.gift.prevCloseDate)}` : ""})
                 </p>
               )}
+              {basisDate && (
+                <p className="small text-secondary mb-1">{t("pmDayBasis").replace("{date}", fmtShortDate(basisDate))}</p>
+              )}
+              {data.chips
+                .filter((c) => c.available && c.baseClose != null && c.baseDate)
+                .map((c) => (
+                  <p key={c.id} className="small text-secondary mb-1">
+                    {t(CHIP_LABEL[c.id])}: {fmtBaseClose(c)} · {fmtShortDate(c.baseDate as string)}
+                  </p>
+                ))}
               <p className="small text-secondary mb-1">
                 <span className="fw-semibold">{t("sourcesLabel")}: </span>
                 {t("giftNiftyLabel")} — giftniftytoday.com (NSE IX); NIFTY 50, India VIX, Brent, US futures — Yahoo Finance;{" "}

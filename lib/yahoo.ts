@@ -25,6 +25,9 @@ export interface ChartData {
     fiftyTwoWeekHigh: number | null;
     fiftyTwoWeekLow: number | null;
     longName: string | null;
+    /** Last quote time (regular market) from Yahoo meta, epoch seconds.
+     * Drives the per-chip "as of" times on the pre-market card. */
+    marketTime: number | null;
   };
 }
 
@@ -112,6 +115,7 @@ export async function fetchChart(symbol: string, range: "6mo" | "2y" | "5d" = "6
           fiftyTwoWeekHigh: numOrNull("fiftyTwoWeekHigh"),
           fiftyTwoWeekLow: numOrNull("fiftyTwoWeekLow"),
           longName: typeof meta.longName === "string" ? meta.longName : null,
+          marketTime: typeof meta.regularMarketTime === "number" ? (meta.regularMarketTime as number) : null,
         },
       };
       chartCache.set(key, { at: Date.now(), data });

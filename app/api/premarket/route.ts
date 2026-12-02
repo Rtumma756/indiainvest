@@ -143,6 +143,7 @@ export async function GET() {
 
   /* ---- NIFTY 50 reference close ---- */
   let nifty: PremarketData["nifty"] = null;
+  let niftyPrevDate: string | null = null;
   if (niftyRes) {
     const bars = niftyRes.bars;
     const last = bars[bars.length - 1];
@@ -152,7 +153,11 @@ export async function GET() {
     // to let the bar settle). On a holiday there is no today bar at all,
     // so the last bar IS the latest close.
     const ref = last && last.date === ist.ymd && ist.minutes < 15 * 60 + 45 ? prev ?? last : last;
-    if (ref) nifty = { close: ref.close, closeDate: ref.date };
+    if (ref) {
+      nifty = { close: ref.close, closeDate: ref.date };
+      const refIdx = bars.indexOf(ref);
+      niftyPrevDate = bars[refIdx - 1]?.date ?? null;
+    }
   }
 
   /* ---- GIFT Nifty ---- */
@@ -163,6 +168,9 @@ export async function GET() {
     gift = {
       price: giftRaw.price,
       prevClose: giftRaw.prevClose,
+      // GIFT's own previous close is dated on the NSE calendar — the
+      // trading day before the NIFTY reference close.
+      prevCloseDate: niftyPrevDate,
       lastTrade: giftRaw.lastTrade,
       session: giftRaw.session,
       moveVsNiftyPct: ((giftRaw.price - nifty.close) / nifty.close) * 100,
@@ -170,14 +178,24 @@ export async function GET() {
     };
   }
 
-  /* ---- Day-change helper: live price vs the previous daily close ---- */
-  const dayChange = (res: Awaited<ReturnType<typeof fetchChart>>): { price: number; changePct: number } | null => {
+  /* ---- Day-change helper: live price vs the previous daily close ----
+   * The quote's own as-of time (Yahoo regularMarketTime, IST) and the
+   * base close's date/value travel with the result, so the card can show
+   * them — a quote without its time, and a day change without its base,
+   * is what made two loads look inconsistent. */
+  const dayChange = (res: Awaited<ReturnType<typeof fetchChart>>): { price: number; changePct: number; asOf: string | null; baseDate: string | null; baseClose: number | null } | null => {
     if (!res) return null;
     const bars = res.bars;
     const prev = bars[bars.length - 2];
     const price = res.meta.price || bars[bars.length - 1]?.close || 0;
     if (!price || !prev) return null;
-    return { price, changePct: ((price - prev.close) / prev.close) * 100 };
+    return {
+      price,
+      changePct: ((price - prev.close) / prev.close) * 100,
+      asOf: res.meta.marketTime ? istParts(new Date(res.meta.marketTime * 1000)).timeStr : null,
+      baseDate: prev.date,
+      baseClose: prev.close,
+    };
   };
 
   const vix = dayChange(vixRes);
@@ -208,13 +226,13 @@ export async function GET() {
         }
       : { id: "fii", display: "", changePct: null, dir: "neutral", available: false },
     vix
-      ? { id: "vix", display: vix.price.toFixed(2), changePct: vix.changePct, dir: chipDir("vix", vix.changePct), available: true }
+      ? { id: "vix", display: vix.price.toFixed(2), changePct: vix.changePct, dir: chipDir("vix", vix.changePct), asOf: vix.asOf, baseDate: vix.baseDate, baseClose: vix.baseClose, available: true }
       : { id: "vix", display: "", changePct: null, dir: "neutral", available: false },
     brent
-      ? { id: "brent", display: `$${brent.price.toFixed(2)}`, changePct: brent.changePct, dir: chipDir("brent", brent.changePct), available: true }
+      ? { id: "brent", display: `$${brent.price.toFixed(2)}`, changePct: brent.changePct, dir: chipDir("brent", brent.changePct), asOf: brent.asOf, baseDate: brent.baseDate, baseClose: brent.baseClose, available: true }
       : { id: "brent", display: "", changePct: null, dir: "neutral", available: false },
     es
-      ? { id: "us", display: es.price.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), changePct: es.changePct, dir: chipDir("us", es.changePct), available: true }
+      ? { id: "us", display: es.price.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), changePct: es.changePct, dir: chipDir("us", es.changePct), asOf: es.asOf, baseDate: es.baseDate, baseClose: es.baseClose, available: true }
       : { id: "us", display: "", changePct: null, dir: "neutral", available: false },
   ];
 

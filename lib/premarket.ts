@@ -31,6 +31,13 @@ export interface PremarketChip {
   dir: ChipDir;
   /** Date the figure covers, e.g. "1 Dec 2026" for the FII flow. */
   date?: string;
+  /** IST time the quote is as of, e.g. "7:12 PM" — from Yahoo
+   * regularMarketTime. Daily figures (FII) carry a date instead. */
+  asOf?: string | null;
+  /** The close the day change is measured against: its date (ISO) and
+   * value. Rendered in the expanded view so a move is never unexplained. */
+  baseDate?: string | null;
+  baseClose?: number | null;
   available: boolean;
 }
 
@@ -42,6 +49,7 @@ export interface PremarketData {
   gift: {
     price: number;
     prevClose: number; // GIFT's own previous close
+    prevCloseDate: string | null; // date of GIFT's own previous close (ISO)
     lastTrade: string; // e.g. "6:22 PM IST" — the quote's own time, not the fetch time
     session: string; // e.g. "Session 2 Normal Market Open"
     moveVsNiftyPct: number; // (gift - niftyClose) / niftyClose — the verdict measure
@@ -58,6 +66,15 @@ export interface PremarketData {
 
 export const VERDICT_UP = 0.5;
 export const VERDICT_DOWN = -0.5;
+
+/** "2026-12-02" -> "2 Dec 2026". Pure; used for every date the
+ *  pre-market card shows (close dates, day-change bases). */
+export function fmtShortDate(iso: string): string {
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const [y, m, d] = iso.split("-").map(Number);
+  if (!y || !m || !d || m < 1 || m > 12) return iso;
+  return `${d} ${months[m - 1]} ${y}`;
+}
 
 export function verdictFor(movePct: number): Verdict {
   if (movePct > VERDICT_UP) return "gap-up";
