@@ -24,9 +24,12 @@ import { marketStatus, MARKET_HOURS, NSE_HOLIDAYS_2026, NSE_WEEKEND_FESTIVALS_20
 import { inr, inr0, mcapCr, pct, num } from "../lib/format";
 import PremarketCard from "../components/PremarketCard";
 import { explainStock, renderExplLine, signalsTrust, universeCounts, type StockExplanation } from "../lib/explain";
+import { computeCompanyHealth, healthSummary, type CompanyHealth } from "../lib/health";
+import { detectPortfolioRisks, detectWatchlistRisks } from "../lib/risk";
+import { evaluateThesis, loadTheses, saveTheses, thesisStatusLine, type Thesis } from "../lib/thesis";
 import type { Bar, GttTrigger, IndexQuote, PaperPosition, PaperState, PaperTrade, RuleCondition, SavedRule, Signal, Stock } from "../lib/types";
 
-type View = "dashboard" | "signals" | "rankings" | "compare" | "sectors" | "screens" | "backtest" | "paper" | "rules" | "learn";
+type View = "dashboard" | "signals" | "rankings" | "compare" | "sectors" | "screens" | "backtest" | "paper" | "rules" | "learn" | "health" | "risk" | "thesis";
 type StrategyId = "trend" | "mean-reversion" | "sd-breakout" | "momentum";
 
 const PAPER_KEY = "indiainvest-paper";
@@ -310,6 +313,10 @@ function App() {
   const [toasts, setToasts] = useState<{ id: number; msg: string }[]>([]);
   const [paper, setPaper] = useState<PaperState>(defaultPaper);
   const [rules, setRules] = useState<SavedRule[]>([]);
+  // Phase 2 — Thesis Tracker state (browser only, like the paper account).
+  const [theses, setTheses] = useState<Thesis[]>([]);
+  // Phase 2 — Company Health: the stock the Health view is showing.
+  const [healthSymbol, setHealthSymbol] = useState("RELIANCE");
   const [minRR, setMinRR] = useState(MIN_RR_DEFAULT);
   const [lookupSymbol, setLookupSymbol] = useState("");
   const [lookupResult, setLookupResult] = useState<Stock | null>(null);
@@ -397,6 +404,7 @@ function App() {
   useEffect(() => {
     setPaper(loadPaper());
     setRules(loadRules());
+    setTheses(loadTheses());
     try {
       setDark(document.documentElement.getAttribute("data-bs-theme") === "dark");
     } catch { /* ignore */ }
@@ -409,6 +417,11 @@ function App() {
   useEffect(() => {
     try { localStorage.setItem(RULES_KEY, JSON.stringify(rules)); } catch { /* ignore */ }
   }, [rules]);
+
+  // Thesis Tracker persists in the browser, like the paper account.
+  useEffect(() => {
+    saveTheses(theses);
+  }, [theses]);
 
   const toggleTheme = () => {
     const next = !dark;
@@ -550,6 +563,9 @@ function App() {
     { id: "compare", labelKey: "navCompare" },
     { id: "sectors", labelKey: "navSectors" },
     { id: "screens", labelKey: "navScreens" },
+    { id: "health", labelKey: "navHealth" },
+    { id: "risk", labelKey: "navRisk" },
+    { id: "thesis", labelKey: "navThesis" },
     { id: "backtest", labelKey: "navBacktest" },
     { id: "paper", labelKey: "navPaper" },
     { id: "rules", labelKey: "navRules" },
@@ -726,6 +742,15 @@ function App() {
             <SectorsView t={t} stocks={stocks} loading={loading} lastRefreshAt={lastRefreshAt} dataAsOf={dataAsOf} sampleMode={sampleMode} lang={lang} onSelect={setDetail} onCompareSector={compareSectorTop} />
           )}
           {view === "screens" && <ScreensView t={t} screens={screens} stocks={stocks} lastRefreshAt={lastRefreshAt} dataAsOf={dataAsOf} sampleMode={sampleMode} lang={lang} onSelect={setDetail} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} />}
+          {view === "health" && (
+            <HealthView t={t} stocks={stocks} symbol={healthSymbol} onSymbolChange={setHealthSymbol} loading={loading} onSelect={setDetail} />
+          )}
+          {view === "risk" && (
+            <RiskView t={t} paper={paper} stocks={stocks} compareSyms={compareSyms} onSelect={setDetail} />
+          )}
+          {view === "thesis" && (
+            <ThesisView t={t} theses={theses} setTheses={setTheses} stocks={stocks} paper={paper} pushToast={pushToast} onSelect={setDetail} />
+          )}
           {view === "backtest" && <BacktestView t={t} stocks={stocks} />}
           {view === "paper" && (
             <PaperView t={t} paper={paper} setPaper={setPaper} stocks={stocks} signals={signals} pushToast={pushToast} />
@@ -743,7 +768,7 @@ function App() {
         </main>
       </div>
 
-      {detail && <StockDetailModal t={t} stock={detail} indices={indices} lang={lang} onMethodology={goMethodology} onClose={() => setDetail(null)} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} />}
+      {detail && <StockDetailModal t={t} stock={detail} indices={indices} lang={lang} onMethodology={goMethodology} onClose={() => setDetail(null)} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} onOpenHealth={(s) => { setDetail(null); setHealthSymbol(s.symbol); setView("health"); }} />}
 
       {/* The tray hides while a modal or the Genie panel is open — it
         * must never sit dimmed under another layer or cover the Genie
@@ -1273,6 +1298,518 @@ function ScreensView(props: {
             </table>
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Company Health (Phase 2) ---------------- */
+
+const HEALTH_BADGE: Record<string, string> = {
+  strong: "bg-success",
+  ok: "bg-primary",
+  watch: "bg-warning text-dark",
+  weak: "bg-danger",
+  unknown: "bg-secondary",
+};
+
+function healthStatusKey(status: string): string {
+  return status === "strong" ? "healthStatusStrong" : status === "ok" ? "healthStatusOk" : status === "watch" ? "healthStatusWatch" : status === "weak" ? "healthStatusWeak" : "healthStatusUnknown";
+}
+
+function HealthView(props: {
+  t: (k: string) => string;
+  stocks: Stock[];
+  symbol: string;
+  onSymbolChange: (sym: string) => void;
+  loading: boolean;
+  onSelect: (s: Stock) => void;
+}) {
+  const { t } = props;
+  const stock = props.stocks.find((s) => s.symbol === props.symbol) ?? props.stocks[0] ?? null;
+  const [fund, setFund] = useState<Fundamentals | null>(null);
+  const [fundLoading, setFundLoading] = useState(false);
+  const [fundTried, setFundTried] = useState(false);
+
+  // Fundamentals load on demand for the picked stock only — the same
+  // Screener.in fetch Compare uses, client-cached 15 min. A slow first
+  // load is normal; the price checks render while it is under way.
+  useEffect(() => {
+    if (!stock) return;
+    let alive = true;
+    setFund(null);
+    setFundTried(false);
+    setFundLoading(true);
+    fetchFundamentalsCached(stock.yahoo, stock.name).then((f) => {
+      if (!alive) return;
+      setFund(f);
+      setFundTried(true);
+      setFundLoading(false);
+    });
+    return () => { alive = false; };
+  }, [stock?.symbol]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const health: CompanyHealth | null = useMemo(
+    () => (stock ? computeCompanyHealth(stock, fund) : null),
+    [stock, fund],
+  );
+
+  return (
+    <div>
+      <h1 className="h4">{t("healthTitle")}</h1>
+      <p className="text-secondary">{t("healthIntro")}</p>
+      <Disclaimer text={t("disclaimerMain")} />
+      <div className="card mb-3">
+        <div className="card-body d-flex gap-2 flex-wrap align-items-end">
+          <div>
+            <label className="form-label" htmlFor="health-pick">{t("healthPick")}</label>
+            <select id="health-pick" className="form-select" style={{ minWidth: 260 }} value={stock?.symbol ?? ""} onChange={(e) => props.onSymbolChange(e.target.value)}>
+              {props.stocks.map((s) => (<option key={s.symbol} value={s.symbol}>{s.symbol} — {s.name}</option>))}
+            </select>
+          </div>
+          <span className="small text-secondary">{t("healthPickHint")}</span>
+        </div>
+      </div>
+      {props.loading && !stock && <div className="alert alert-info">{t("loading")}</div>}
+      {!stock && !props.loading && <div className="alert alert-info">{t("healthNoStock")}</div>}
+      {stock && health && (
+        <div data-testid="company-health">
+          <div className="card mb-3 border-primary">
+            <div className="card-body">
+              <div className="d-flex justify-content-between flex-wrap gap-2 align-items-start">
+                <div>
+                  <h2 className="h5 mb-0">{health.symbol} — {health.name}</h2>
+                  <div className="small text-secondary">{health.sector} · {inr(stock.price)} · {t("score")} {stock.score}/100</div>
+                </div>
+                <div className="text-end">
+                  <div className="small text-secondary">{t("healthOverall")}</div>
+                  <span className={`badge ${HEALTH_BADGE[health.overall]} fs-6`}>{t(healthStatusKey(health.overall))}{health.overallScore != null ? ` ${health.overallScore}/100` : ""}</span>
+                </div>
+              </div>
+              <p className="small text-secondary mt-2 mb-0">
+                {t("healthAsOf")} {health.priceAsOf || "—"} · {t("healthFundAsOf")} {health.fundAsOf ? fmtIst(health.fundAsOf) : t("healthSourceUnavailable")}
+                {fundLoading ? ` · ${t("healthLoadingFund")}` : ""}
+              </p>
+              {fundTried && !fund && !fundLoading && (
+                <div className="alert alert-warning py-2 mt-2 mb-0 small">{t("healthFundUnavailable")}</div>
+              )}
+              {health.sample && <div className="alert alert-info py-2 mt-2 mb-0 small">{t("sampleData")}</div>}
+            </div>
+          </div>
+          <div className="row g-3 mb-3">
+            {health.pillars.map((p) => (
+              <div className="col-md-6" key={p.id}>
+                <div className="card h-100">
+                  <div className="card-body">
+                    <div className="d-flex justify-content-between align-items-start gap-2">
+                      <h3 className="h6 mb-1">{t(p.labelKey)}</h3>
+                      <span className={`badge ${HEALTH_BADGE[p.status]}`}>{t(healthStatusKey(p.status))}</span>
+                    </div>
+                    <p className="small mb-1">{p.detail}</p>
+                    <p className="small text-secondary mb-0">
+                      {t("source")}: {p.source === "price" ? t("healthSourcePrice") : p.source === "fundamentals" ? t("healthSourceFund") : t("healthSourceUnavailable")}
+                      {p.valueText ? ` · ${p.valueText}` : ""}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="row g-3 mb-3">
+            <div className="col-md-6">
+              <div className="card h-100 border-success">
+                <div className="card-header fw-semibold text-success">{t("healthStrengths")}</div>
+                <div className="card-body">
+                  {health.strengths.length ? (
+                    <ul className="small mb-0 ps-3">{health.strengths.map((s, i) => (<li key={i}>{s}</li>))}</ul>
+                  ) : <p className="small text-secondary mb-0">—</p>}
+                </div>
+              </div>
+            </div>
+            <div className="col-md-6">
+              <div className="card h-100 border-warning">
+                <div className="card-header fw-semibold text-warning">{t("healthConcerns")}</div>
+                <div className="card-body">
+                  {health.concerns.length ? (
+                    <ul className="small mb-0 ps-3">{health.concerns.map((s, i) => (<li key={i}>{s}</li>))}</ul>
+                  ) : <p className="small text-secondary mb-0">—</p>}
+                </div>
+              </div>
+            </div>
+          </div>
+          {health.dataGaps.length > 0 && (
+            <div className="card mb-3">
+              <div className="card-header fw-semibold">{t("healthGaps")}</div>
+              <div className="card-body">
+                <ul className="small mb-0 ps-3">{health.dataGaps.map((g, i) => (<li key={i}>{g}</li>))}</ul>
+              </div>
+            </div>
+          )}
+          <button className="btn btn-sm btn-outline-primary" onClick={() => props.onSelect(stock)}>{t("viewAll")}</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Risk Detector (Phase 2) ---------------- */
+
+const RISK_BADGE: Record<string, string> = {
+  high: "bg-danger",
+  medium: "bg-warning text-dark",
+  low: "bg-info text-dark",
+};
+
+function RiskView(props: {
+  t: (k: string) => string;
+  paper: PaperState;
+  stocks: Stock[];
+  compareSyms: string[];
+  onSelect: (s: Stock) => void;
+}) {
+  const { t } = props;
+  const report = useMemo(() => detectPortfolioRisks(props.paper, props.stocks), [props.paper, props.stocks]);
+  const wlFlags = useMemo(() => detectWatchlistRisks(props.compareSyms, props.stocks), [props.compareSyms, props.stocks]);
+  const priceOf = (sym: string) => props.stocks.find((s) => s.symbol === sym)?.price ?? 0;
+
+  return (
+    <div>
+      <h1 className="h4">{t("riskTitle")}</h1>
+      <p className="text-secondary">{t("riskIntro")}</p>
+      <Disclaimer text={t("paperNote")} />
+      {report.holdings === 0 ? (
+        <div className="alert alert-info">{t("riskEmpty")}</div>
+      ) : (
+        <div data-testid="risk-report">
+          <div className="row g-3 mb-3">
+            {[
+              { label: t("riskTotalValue"), value: inr0(report.totalValue) },
+              { label: t("riskInvested"), value: inr0(report.investedValue) },
+              { label: t("riskCash"), value: `${inr0(report.cash)} (${report.cashPct.toFixed(0)}%)` },
+              { label: t("riskHoldings"), value: String(report.holdings) },
+            ].map((c) => (
+              <div className="col-6 col-lg-3" key={c.label}>
+                <div className="card h-100"><div className="card-body">
+                  <div className="small text-secondary">{c.label}</div>
+                  <div className="h5 mb-0">{c.value}</div>
+                </div></div>
+              </div>
+            ))}
+          </div>
+          <div className="card mb-3">
+            <div className="card-header fw-semibold d-flex justify-content-between">
+              <span>{t("riskFlagsTitle")}</span>
+              <span className="small">
+                <span className="badge bg-danger me-1">{t("riskHigh")}: {report.highCount}</span>
+                <span className="badge bg-warning text-dark me-1">{t("riskMedium")}: {report.mediumCount}</span>
+                <span className="badge bg-info text-dark">{t("riskLow")}: {report.lowCount}</span>
+              </span>
+            </div>
+            <div className="card-body">
+              {report.flags.length === 0 && <p className="small mb-0">{t("riskNoFlags")}</p>}
+              {report.flags.map((f) => (
+                <div key={f.id} className="border-bottom py-2">
+                  <div>
+                    <span className={`badge ${RISK_BADGE[f.severity]} me-2`}>{t(f.severity === "high" ? "riskHigh" : f.severity === "medium" ? "riskMedium" : "riskLow")}</span>
+                    <strong className="small">{f.title}</strong>
+                  </div>
+                  <p className="small text-secondary mb-1 mt-1">{f.detail}</p>
+                  {f.symbols.length > 0 && (
+                    <div className="small">
+                      {f.symbols.map((sym, i) => {
+                        const st = props.stocks.find((x) => x.symbol === sym);
+                        return (
+                          <span key={sym}>
+                            {i > 0 && " · "}
+                            {st ? <button className="btn btn-link p-0 small" onClick={() => props.onSelect(st)}>{sym}</button> : sym}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="card mb-3">
+            <div className="card-header fw-semibold">{t("openPositions")}</div>
+            <div className="table-responsive">
+              <table className="table table-sm table-hover mb-0">
+                <thead><tr><th>{t("symbol")}</th><th className="text-end">{t("avgPrice")}</th><th className="text-end">{t("price")}</th><th className="text-end">{t("pnl")}</th><th className="text-end">ATR %</th></tr></thead>
+                <tbody>
+                  {props.paper.positions.map((p) => {
+                    const st = props.stocks.find((x) => x.symbol === p.symbol);
+                    const cur = st?.price ?? 0;
+                    const pnl = (cur - p.avgPrice) * p.qty;
+                    const atrPct = st && st.price > 0 ? (st.atr / st.price) * 100 : null;
+                    return (
+                      <tr key={p.symbol} style={{ cursor: st ? "pointer" : undefined }} onClick={() => { if (st) props.onSelect(st); }}>
+                        <td className="fw-semibold">{p.symbol}</td>
+                        <td className="text-end">{inr(p.avgPrice)}</td>
+                        <td className="text-end">{cur ? inr(cur) : "—"}</td>
+                        <td className={`text-end ${pnl >= 0 ? "text-success" : "text-danger"}`}>{pnl >= 0 ? "+" : ""}{inr0(pnl)}</td>
+                        <td className="text-end">{atrPct != null ? `${atrPct.toFixed(1)}%` : "—"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+      <div className="card mb-3">
+        <div className="card-header fw-semibold">{t("riskWatchlistTitle")}</div>
+        <div className="card-body">
+          <p className="small text-secondary">{t("riskWatchlistHint")}</p>
+          {props.compareSyms.length === 0 && <p className="small mb-0">{t("riskWatchlistEmpty")}</p>}
+          {wlFlags.map((f) => (
+            <div key={f.id} className="border-bottom py-2">
+              <span className={`badge ${RISK_BADGE[f.severity]} me-2`}>{t(f.severity === "high" ? "riskHigh" : f.severity === "medium" ? "riskMedium" : "riskLow")}</span>
+              <strong className="small">{f.title}</strong>
+              <p className="small text-secondary mb-0 mt-1">{f.detail}</p>
+            </div>
+          ))}
+          {props.compareSyms.length > 0 && wlFlags.length === 0 && <p className="small mb-0">{t("riskNoFlags")}</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Thesis Tracker (Phase 2) ---------------- */
+
+function ThesisView(props: {
+  t: (k: string) => string;
+  theses: Thesis[];
+  setTheses: (ts: Thesis[]) => void;
+  stocks: Stock[];
+  paper: PaperState;
+  pushToast: (m: string) => void;
+  onSelect: (s: Stock) => void;
+}) {
+  const { t } = props;
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [step, setStep] = useState(0);
+  const [wSymbol, setWSymbol] = useState("");
+  const [wWhy, setWWhy] = useState("");
+  const [wChange, setWChange] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const touchX = useRef<number | null>(null);
+
+  const stockFor = (sym: string) => props.stocks.find((s) => s.symbol === sym) ?? null;
+  const today = () => new Date().toISOString().slice(0, 10);
+
+  const openNew = () => {
+    const first = props.paper.positions[0]?.symbol ?? props.stocks[0]?.symbol ?? "";
+    setWSymbol(first);
+    setWWhy("");
+    setWChange("");
+    setEditingId(null);
+    setStep(0);
+    setWizardOpen(true);
+  };
+
+  const openEdit = (th: Thesis) => {
+    setWSymbol(th.symbol);
+    setWWhy(th.why);
+    setWChange(th.changeMyMind);
+    setEditingId(th.id);
+    setStep(0);
+    setWizardOpen(true);
+  };
+
+  const canNext = step === 0 ? Boolean(wSymbol) : step === 1 ? wWhy.trim().length >= 10 : wChange.trim().length >= 10;
+  const next = () => { if (canNext && step < 2) setStep(step + 1); };
+  const back = () => { if (step > 0) setStep(step - 1); };
+
+  const save = () => {
+    const st = stockFor(wSymbol);
+    if (!st || !wWhy.trim() || !wChange.trim()) return;
+    if (editingId) {
+      props.setTheses(props.theses.map((th) => th.id === editingId ? { ...th, symbol: st.symbol, name: st.name, why: wWhy.trim(), changeMyMind: wChange.trim(), updated: today() } : th));
+    } else {
+      const th: Thesis = {
+        id: `th-${Date.now()}`, symbol: st.symbol, name: st.name,
+        why: wWhy.trim(), changeMyMind: wChange.trim(),
+        created: today(), updated: today(),
+        priceAtCreation: st.price, scoreAtCreation: st.score, status: "on-track",
+      };
+      props.setTheses([th, ...props.theses]);
+    }
+    setWizardOpen(false);
+    props.pushToast(t("thesisSaved"));
+  };
+
+  const setStatus = (id: string, status: Thesis["status"]) => {
+    props.setTheses(props.theses.map((th) => th.id === id ? { ...th, status, updated: today() } : th));
+  };
+
+  const remove = (id: string) => {
+    if (!window.confirm(t("thesisDeleteConfirm"))) return;
+    props.setTheses(props.theses.filter((th) => th.id !== id));
+  };
+
+  const reviewCount = props.theses.filter((th) => {
+    const check = evaluateThesis(th, stockFor(th.symbol));
+    return th.status !== "broken" && check.status === "review";
+  }).length;
+
+  return (
+    <div>
+      <h1 className="h4">{t("thesisTitle")}</h1>
+      <p className="text-secondary">{t("thesisIntro")}</p>
+      <Disclaimer text={t("disclaimerMain")} />
+      {reviewCount > 0 && (
+        <div className="alert alert-warning" role="alert" data-testid="thesis-review-nudge">
+          {reviewCount} {t("thesisReview").toLowerCase()} — {t("thesisNudges")}.
+        </div>
+      )}
+
+      <div className="card mb-3">
+        <div className="card-header fw-semibold">{t("thesisHowTitle")}</div>
+        <div className="card-body">
+          <div className="row g-2">
+            {[t("thesisHow1"), t("thesisHow2"), t("thesisHow3")].map((s, i) => (
+              <div className="col-md-4" key={i}>
+                <div className={`wizard-step-bg-${i + 1} rounded p-3 h-100`}>
+                  <div className="fw-bold mb-1">Step {i + 1}</div>
+                  <div className="small">{s}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="small text-secondary mt-2 mb-0">{t("thesisSwipeHint")}</p>
+        </div>
+      </div>
+
+      <div className="card mb-3">
+        <div className="card-header fw-semibold">{t("thesisExampleTitle")}</div>
+        <div className="card-body small">
+          <p className="mb-1"><strong>{t("thesisWhyLabel")}:</strong> {t("thesisExampleWhy")}</p>
+          <p className="mb-1"><strong>{t("thesisChangeLabel")}:</strong> {t("thesisExampleChange")}</p>
+          <p className="text-secondary mb-0">{t("thesisExampleNote")}</p>
+        </div>
+      </div>
+
+      <button className="btn btn-primary mb-3" onClick={openNew}>{t("thesisAdd")}</button>
+
+      {wizardOpen && (
+        <div className="card mb-3" data-testid="thesis-wizard">
+          <div className={`wizard-step-bg-${step + 1} card-header`}>
+            <div className="d-flex justify-content-between align-items-center">
+              <span className="fw-semibold">{t(step === 0 ? "thesisStep1" : step === 1 ? "thesisStep2" : "thesisStep3")}</span>
+              <span className="small">{step + 1} / 3</span>
+            </div>
+            <div className="progress mt-2" style={{ height: 6 }}>
+              <div className="progress-bar bg-success" style={{ width: `${((step + 1) / 3) * 100}%` }} />
+            </div>
+          </div>
+          <div
+            className="card-body wizard-swipe"
+            onTouchStart={(e) => { touchX.current = e.touches[0].clientX; }}
+            onTouchEnd={(e) => {
+              if (touchX.current == null) return;
+              const dx = e.changedTouches[0].clientX - touchX.current;
+              touchX.current = null;
+              if (dx < -50) next();
+              else if (dx > 50) back();
+            }}
+          >
+            {step === 0 && (
+              <div>
+                <label className="form-label" htmlFor="th-symbol">{t("thesisPickStock")}</label>
+                <select id="th-symbol" className="form-select" style={{ maxWidth: 360 }} value={wSymbol} onChange={(e) => setWSymbol(e.target.value)}>
+                  {props.paper.positions.length > 0 && (
+                    <optgroup label={t("openPositions")}>
+                      {props.paper.positions.map((p) => (<option key={p.symbol} value={p.symbol}>{p.symbol} — {p.name}</option>))}
+                    </optgroup>
+                  )}
+                  <optgroup label={t("all")}>
+                    {props.stocks.map((s) => (<option key={s.symbol} value={s.symbol}>{s.symbol} — {s.name}</option>))}
+                  </optgroup>
+                </select>
+                {(() => {
+                  const st = stockFor(wSymbol);
+                  return st ? (
+                    <p className="small text-secondary mt-2 mb-0">
+                      {st.name} · {inr(st.price)} · {t("score")} {st.score}/100 · {st.sector}
+                    </p>
+                  ) : null;
+                })()}
+              </div>
+            )}
+            {step === 1 && (
+              <div>
+                <label className="form-label" htmlFor="th-why">{t("thesisWhyLabel")}</label>
+                <textarea id="th-why" className="form-control" rows={4} value={wWhy} onChange={(e) => setWWhy(e.target.value)} placeholder={t("thesisWhyHint")} />
+                <p className="small text-secondary mt-1 mb-0">{t("thesisWhyHint")}</p>
+              </div>
+            )}
+            {step === 2 && (
+              <div>
+                <label className="form-label" htmlFor="th-change">{t("thesisChangeLabel")}</label>
+                <textarea id="th-change" className="form-control" rows={4} value={wChange} onChange={(e) => setWChange(e.target.value)} placeholder={t("thesisChangeHint")} />
+                <p className="small text-secondary mt-1 mb-0">{t("thesisChangeHint")}</p>
+              </div>
+            )}
+            <div className="d-flex gap-2 mt-3">
+              {step > 0 && <button className="btn btn-outline-secondary" onClick={back}>{t("thesisBack")}</button>}
+              {step < 2 && <button className="btn btn-primary" onClick={next} disabled={!canNext}>{t("thesisNext")}</button>}
+              {step === 2 && <button className="btn btn-success" onClick={save} disabled={!canNext}>{t("thesisSave")}</button>}
+              <button className="btn btn-outline-secondary ms-auto" onClick={() => setWizardOpen(false)}>{t("cancel")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {props.theses.length === 0 && !wizardOpen && <div className="alert alert-info">{t("thesisEmpty")}</div>}
+      <div className="row g-3">
+        {props.theses.map((th) => {
+          const st = stockFor(th.symbol);
+          const check = evaluateThesis(th, st);
+          const shownStatus = th.status === "broken" ? "broken" : check.status;
+          return (
+            <div className="col-md-6" key={th.id}>
+              <div className={`card h-100 ${shownStatus === "review" ? "border-warning" : shownStatus === "broken" ? "border-danger" : "border-success"}`}>
+                <div className="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                  <span className="fw-semibold">{th.symbol} — {th.name}</span>
+                  <span className={`badge ${shownStatus === "on-track" ? "bg-success" : shownStatus === "review" ? "bg-warning text-dark" : "bg-danger"}`}>
+                    {t(shownStatus === "on-track" ? "thesisOnTrack" : shownStatus === "review" ? "thesisReview" : "thesisBroken")}
+                  </span>
+                </div>
+                <div className="card-body">
+                  <p className="small mb-1"><strong>{t("thesisWhyLabel")}:</strong> {th.why}</p>
+                  <p className="small mb-2"><strong>{t("thesisChangeLabel")}:</strong> {th.changeMyMind}</p>
+                  <p className="small text-secondary mb-2">
+                    {t("thesisCreated")} {th.created} · {t("thesisPriceAt")} {inr(th.priceAtCreation)} · {t("thesisScoreAt")} {th.scoreAtCreation}/100
+                    {st ? ` · ${t("price")}: ${inr(st.price)} · ${t("score")} ${st.score}/100` : ""}
+                    {check.priceChangePct != null ? ` · ${check.priceChangePct >= 0 ? "+" : ""}${check.priceChangePct}%` : ""}
+                  </p>
+                  {th.status !== "broken" && check.nudges.length > 0 && (
+                    <div className="alert alert-warning py-2 small mb-2">
+                      <strong>{t("thesisNudges")}:</strong>
+                      <ul className="mb-0 ps-3">
+                        {check.nudges.map((n, i) => (<li key={i}>{n}</li>))}
+                      </ul>
+                    </div>
+                  )}
+                  {th.status !== "broken" && check.nudges.length === 0 && (
+                    <p className="small text-success mb-2">{thesisStatusLine(check)}</p>
+                  )}
+                  <div className="d-flex gap-2 flex-wrap">
+                    {st && <button className="btn btn-sm btn-outline-primary" onClick={() => props.onSelect(st)}>{t("viewAll")}</button>}
+                    {th.status !== "broken"
+                      ? <button className="btn btn-sm btn-outline-danger" onClick={() => setStatus(th.id, "broken")}>{t("thesisMarkBroken")}</button>
+                      : <button className="btn btn-sm btn-outline-success" onClick={() => setStatus(th.id, "on-track")}>{t("thesisMarkOnTrack")}</button>}
+                    <button className="btn btn-sm btn-outline-secondary" onClick={() => openEdit(th)}>{t("thesisEdit")}</button>
+                    <button className="btn btn-sm btn-outline-danger" onClick={() => remove(th.id)}>{t("thesisDelete")}</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -2080,7 +2617,7 @@ function CompareView(props: {
   );
 }
 
-function StockDetailModal(props: { t: (k: string) => string; stock: Stock; indices: IndexQuote[]; lang: Lang; onMethodology: () => void; onClose: () => void; compareSyms: string[]; onAddToCompare: (sym: string) => void; onRemoveFromCompare: (sym: string) => void }) {
+function StockDetailModal(props: { t: (k: string) => string; stock: Stock; indices: IndexQuote[]; lang: Lang; onMethodology: () => void; onClose: () => void; compareSyms: string[]; onAddToCompare: (sym: string) => void; onRemoveFromCompare: (sym: string) => void; onOpenHealth: (s: Stock) => void }) {
   const { t, stock: s } = props;
   return (
     <div className="modal-backdrop-custom" onClick={props.onClose}>
@@ -2128,6 +2665,7 @@ function StockDetailModal(props: { t: (k: string) => string; stock: Stock; indic
             </div>
             <div className="mt-3 d-flex gap-2 flex-wrap align-items-center">
               <CompareButton t={t} symbol={s.symbol} inCompare={props.compareSyms.includes(s.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} />
+              <button className="btn btn-sm btn-outline-success" onClick={() => props.onOpenHealth(s)}>{t("navHealth")}</button>
               <span className="small text-secondary">{displaySector(s)} · {t(capLabelKey(capCategory(s)))}</span>
             </div>
             {s.sample && <div className="alert alert-info small mt-3 mb-0">{t("sampleData")}</div>}

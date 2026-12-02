@@ -496,3 +496,34 @@ body, .card, .table, .btn, .nav-link, .sidebar-link, .form-control, .form-select
 @media print {
   .genie-fab, .genie-panel { display: none !important; }
 }
+
+/* ---------------- Phase 2: Thesis wizard (3-step flow) ---------------- */
+/* Each step has its own background + a slow drift animation, so the
+ * step is recognisable at a glance. Swipe works on touch (see
+ * ThesisView); Next/Back buttons do the same on desktop. */
+.wizard-step-bg-1 {
+  background: linear-gradient(135deg, #14532d 0%, #1a6b3c 55%, #22c55e 100%);
+  color: #fff;
+  animation: wizard-drift 9s ease-in-out infinite alternate;
+}
+.wizard-step-bg-2 {
+  background: linear-gradient(135deg, #0c4a6e 0%, #0369a1 55%, #38bdf8 100%);
+  color: #fff;
+  animation: wizard-drift 9s ease-in-out infinite alternate;
+}
+.wizard-step-bg-3 {
+  background: linear-gradient(135deg, #7c2d12 0%, #c2410c 55%, #f59e0b 100%);
+  color: #fff;
+  animation: wizard-drift 9s ease-in-out infinite alternate;
+}
+@keyframes wizard-drift {
+  from { background-position: 0% 0%; filter: saturate(1); }
+  to { background-position: 100% 100%; filter: saturate(1.15); }
+}
+.wizard-swipe {
+  touch-action: pan-y;
+  overscroll-behavior-x: contain;
+}
+@media (max-width: 767px) {
+  .wizard-swipe textarea, .wizard-swipe select { font-size: 16px; }
+}
