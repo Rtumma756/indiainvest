@@ -30,6 +30,50 @@ import { evaluateThesis, loadTheses, saveTheses, thesisStatusLine, type Thesis }
 import type { Bar, GttTrigger, IndexQuote, PaperPosition, PaperState, PaperTrade, RuleCondition, SavedRule, Signal, Stock } from "../lib/types";
 
 type View = "dashboard" | "signals" | "rankings" | "compare" | "sectors" | "screens" | "backtest" | "paper" | "rules" | "learn" | "health" | "risk" | "thesis";
+
+/** Five top-level groups (nav cut, assessment §6). Every screen lives
+ *  in exactly one group; no screen is dropped, only re-homed. */
+type GroupId = "home" | "discover" | "portfolio" | "research" | "tools";
+const NAV_GROUPS: { id: GroupId; labelKey: string; views: { id: View; labelKey: string }[] }[] = [
+  { id: "home", labelKey: "navGroupHome", views: [{ id: "dashboard", labelKey: "navDashboard" }] },
+  {
+    id: "discover", labelKey: "navGroupDiscover",
+    views: [
+      { id: "signals", labelKey: "navSignals" },
+      { id: "rankings", labelKey: "navRankings" },
+      { id: "sectors", labelKey: "navSectors" },
+      { id: "screens", labelKey: "navScreens" },
+    ],
+  },
+  {
+    id: "portfolio", labelKey: "navGroupPortfolio",
+    views: [
+      { id: "paper", labelKey: "navPaper" },
+      { id: "health", labelKey: "navHealth" },
+      { id: "risk", labelKey: "navRisk" },
+      { id: "thesis", labelKey: "navThesis" },
+    ],
+  },
+  {
+    id: "research", labelKey: "navGroupResearch",
+    views: [{ id: "compare", labelKey: "navCompare" }],
+  },
+  {
+    id: "tools", labelKey: "navGroupTools",
+    views: [
+      { id: "learn", labelKey: "navLearn" },
+      { id: "backtest", labelKey: "navBacktest" },
+      { id: "rules", labelKey: "navRules" },
+    ],
+  },
+];
+const GROUP_OF_VIEW: Record<View, GroupId> = {
+  dashboard: "home",
+  signals: "discover", rankings: "discover", sectors: "discover", screens: "discover",
+  paper: "portfolio", health: "portfolio", risk: "portfolio", thesis: "portfolio",
+  compare: "research",
+  learn: "tools", backtest: "tools", rules: "tools",
+};
 type StrategyId = "trend" | "mean-reversion" | "sd-breakout" | "momentum";
 
 const PAPER_KEY = "indiainvest-paper";
@@ -556,21 +600,23 @@ function App() {
   const signals = useMemo(() => todaysSignals(stocks, indices, minRR), [stocks, indices, minRR]);
   const screens = useMemo(() => runScreens(stocks), [stocks]);
   const status = marketStatus();
-  const navItems: { id: View; labelKey: string }[] = [
-    { id: "dashboard", labelKey: "navDashboard" },
-    { id: "signals", labelKey: "navSignals" },
-    { id: "rankings", labelKey: "navRankings" },
-    { id: "compare", labelKey: "navCompare" },
-    { id: "sectors", labelKey: "navSectors" },
-    { id: "screens", labelKey: "navScreens" },
-    { id: "health", labelKey: "navHealth" },
-    { id: "risk", labelKey: "navRisk" },
-    { id: "thesis", labelKey: "navThesis" },
-    { id: "backtest", labelKey: "navBacktest" },
-    { id: "paper", labelKey: "navPaper" },
-    { id: "rules", labelKey: "navRules" },
-    { id: "learn", labelKey: "navLearn" },
-  ];
+  const activeGroup = GROUP_OF_VIEW[view];
+  const activeGroupDef = NAV_GROUPS.find((g) => g.id === activeGroup) ?? NAV_GROUPS[0];
+  // Remember the last screen visited in each group, so switching
+  // groups returns the user to where they were instead of the group's
+  // first screen.
+  const [groupView, setGroupView] = useState<Partial<Record<GroupId, View>>>({});
+  useEffect(() => {
+    setGroupView((prev) => (prev[activeGroup] === view ? prev : { ...prev, [activeGroup]: view }));
+  }, [view, activeGroup]);
+  const goGroup = useCallback((g: GroupId) => {
+    const def = NAV_GROUPS.find((x) => x.id === g);
+    if (!def) return;
+    setView((cur) => {
+      if (GROUP_OF_VIEW[cur] === g) return cur;
+      return groupView[g] ?? def.views[0].id;
+    });
+  }, [groupView]);
 
   const doLookup = async () => {
     const raw = lookupSymbol.trim().toUpperCase();
@@ -660,9 +706,9 @@ function App() {
         <div className="sidebar-brand">IndiaInvest</div>
         <div className="text-secondary small sidebar-tag">{t("appTagline")}</div>
         <nav className="mt-4 d-grid gap-1">
-          {navItems.map((n) => (
-            <button key={n.id} className={`sidebar-link ${view === n.id ? "active" : ""}`} onClick={() => setView(n.id)}>
-              {t(n.labelKey)}
+          {NAV_GROUPS.map((g) => (
+            <button key={g.id} className={`sidebar-link ${activeGroup === g.id ? "active" : ""}`} onClick={() => goGroup(g.id)}>
+              {t(g.labelKey)}
             </button>
           ))}
         </nav>
@@ -698,12 +744,25 @@ function App() {
         </div>
 
         <div className="mobile-nav d-lg-none">
-          {navItems.map((n) => (
-            <button key={n.id} className={`btn btn-sm flex-shrink-0 ${view === n.id ? "btn-success" : "btn-outline-secondary"}`} onClick={() => setView(n.id)}>
-              {t(n.labelKey)}
+          {NAV_GROUPS.map((g) => (
+            <button key={g.id} className={`btn btn-sm flex-shrink-0 ${activeGroup === g.id ? "btn-success" : "btn-outline-secondary"}`} onClick={() => goGroup(g.id)}>
+              {t(g.labelKey)}
             </button>
           ))}
         </div>
+
+        {/* Sub-nav: the screens inside the active group. Every screen
+          * stays one tap away; the sidebar / mobile row only carries
+          * the five groups. */}
+        {activeGroupDef.views.length > 1 && (
+          <div className="sub-nav" role="navigation" aria-label={t(activeGroupDef.labelKey)}>
+            {activeGroupDef.views.map((v) => (
+              <button key={v.id} className={`btn btn-sm flex-shrink-0 ${view === v.id ? "btn-success" : "btn-outline-secondary"}`} onClick={() => setView(v.id)}>
+                {t(v.labelKey)}
+              </button>
+            ))}
+          </div>
+        )}
 
         <main className="app-content container-fluid py-3">
           {view === "dashboard" && (

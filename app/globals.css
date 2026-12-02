@@ -527,3 +527,13 @@ body, .card, .table, .btn, .nav-link, .sidebar-link, .form-control, .form-select
 @media (max-width: 767px) {
   .wizard-swipe textarea, .wizard-swipe select { font-size: 16px; }
 }
+
+/* ---------------- Nav cut: five groups + sub-nav ---------------- */
+.sub-nav {
+  display: flex;
+  gap: 0.4rem;
+  overflow-x: auto;
+  padding: 0.6rem 1rem;
+  border-bottom: 1px solid var(--bs-border-color);
+  background: var(--bs-body-bg);
+}
