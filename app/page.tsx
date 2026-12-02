@@ -30,7 +30,7 @@ import { evaluateThesis, loadTheses, saveTheses, thesisStatusLine, type Thesis }
 import { checkRule, describeFired, describeRule, evaluateAlerts, loadAlertRules, loadFiredAlerts, loadWatchlists, saveAlertRules, saveFiredAlerts, saveWatchlists, type AlertKind, type AlertRule, type FiredAlert, type Watchlist } from "../lib/watchlist";
 import type { Bar, GttTrigger, IndexQuote, PaperPosition, PaperState, PaperTrade, RuleCondition, SavedRule, Signal, Stock } from "../lib/types";
 
-type View = "dashboard" | "signals" | "rankings" | "compare" | "sectors" | "screens" | "backtest" | "paper" | "rules" | "learn" | "health" | "risk" | "thesis" | "watchlists";
+type View = "dashboard" | "signals" | "rankings" | "compare" | "sectors" | "screens" | "backtest" | "paper" | "rules" | "learn" | "health" | "risk" | "thesis" | "watchlists" | "research";
 
 /** Five top-level groups (nav cut, assessment §6). Every screen lives
  *  in exactly one group; no screen is dropped, only re-homed. */
@@ -58,7 +58,10 @@ const NAV_GROUPS: { id: GroupId; labelKey: string; views: { id: View; labelKey: 
   },
   {
     id: "research", labelKey: "navGroupResearch",
-    views: [{ id: "compare", labelKey: "navCompare" }],
+    views: [
+      { id: "research", labelKey: "navResearch" },
+      { id: "compare", labelKey: "navCompare" },
+    ],
   },
   {
     id: "tools", labelKey: "navGroupTools",
@@ -74,6 +77,7 @@ const GROUP_OF_VIEW: Record<View, GroupId> = {
   signals: "discover", rankings: "discover", sectors: "discover", screens: "discover",
   paper: "portfolio", health: "portfolio", risk: "portfolio", thesis: "portfolio", watchlists: "portfolio",
   compare: "research",
+  research: "research",
   learn: "tools", backtest: "tools", rules: "tools",
 };
 type StrategyId = "trend" | "mean-reversion" | "sd-breakout" | "momentum";
@@ -367,6 +371,9 @@ function App() {
   const [watchlists, setWatchlists] = useState<Watchlist[]>([]);
   const [alertRules, setAlertRules] = useState<AlertRule[]>([]);
   const [firedAlerts, setFiredAlerts] = useState<FiredAlert[]>([]);
+  // Phase 4 — bumped by the AI Research screen to open Genie straight
+  // into research mode (Talk-only is unchanged).
+  const [genieResearchTick, setGenieResearchTick] = useState(0);
   const [minRR, setMinRR] = useState(MIN_RR_DEFAULT);
   const [lookupSymbol, setLookupSymbol] = useState("");
   const [lookupResult, setLookupResult] = useState<Stock | null>(null);
@@ -853,6 +860,15 @@ function App() {
               pushToast={pushToast} onSelect={setDetail}
             />
           )}
+          {view === "research" && (
+            <ResearchView
+              t={t} theses={theses} watchlists={watchlists} firedAlerts={firedAlerts} paper={paper}
+              onAskGenie={() => setGenieResearchTick((v) => v + 1)}
+              onOpenHealth={() => setView("health")} onOpenRisk={() => setView("risk")}
+              onOpenThesis={() => setView("thesis")} onOpenWatchlists={() => setView("watchlists")}
+              onOpenCompare={() => setView("compare")}
+            />
+          )}
           {view === "backtest" && <BacktestView t={t} stocks={stocks} />}
           {view === "paper" && (
             <PaperView t={t} paper={paper} setPaper={setPaper} stocks={stocks} signals={signals} pushToast={pushToast} />
@@ -899,8 +915,10 @@ function App() {
         ctx={{
           stocks, signals, indices, loading, sampleMode, dataAsOf,
           regimeLabel: regime.label, minRR, compareSyms, paper,
+          theses, watchlists, firedAlerts,
         }}
         onOpenChange={setGenieOpen}
+        researchRequest={genieResearchTick}
       />
     </div>
   );
@@ -2219,6 +2237,95 @@ function WatchlistsView(props: {
               ))}
             </ul>
           )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- AI Research (Phase 4) ---------------- */
+
+function ResearchView(props: {
+  t: (k: string) => string;
+  theses: Thesis[];
+  watchlists: Watchlist[];
+  firedAlerts: FiredAlert[];
+  paper: PaperState;
+  onAskGenie: () => void;
+  onOpenHealth: () => void;
+  onOpenRisk: () => void;
+  onOpenThesis: () => void;
+  onOpenWatchlists: () => void;
+  onOpenCompare: () => void;
+}) {
+  const { t } = props;
+  const wlCount = props.watchlists.reduce((a, w) => a + w.symbols.length, 0);
+  const examples = ["researchExample1", "researchExample2", "researchExample3", "researchExample4", "researchExample5", "researchExample6"];
+
+  return (
+    <div>
+      <h1 className="h4">{t("researchTitle")}</h1>
+      <p className="text-secondary">{t("researchIntro")}</p>
+      <Disclaimer text={t("disclaimerMain")} />
+
+      <div className="card mb-3">
+        <div className="card-header fw-semibold">{t("researchHowTitle")}</div>
+        <div className="card-body">
+          <div className="row g-2">
+            {[t("researchStep1"), t("researchStep2"), t("researchStep3")].map((s, i) => (
+              <div className="col-md-4" key={i}>
+                <div className={`wizard-step-bg-${i + 1} rounded p-3 h-100`}>
+                  <div className="fw-bold mb-1">Step {i + 1}</div>
+                  <div className="small">{s}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <button className="btn btn-success mt-3" onClick={props.onAskGenie}>{t("researchAskGenie")}</button>
+          <p className="small text-secondary mt-2 mb-0">{t("researchNote")}</p>
+        </div>
+      </div>
+
+      <div className="card mb-3">
+        <div className="card-header fw-semibold">{t("researchExamplesTitle")}</div>
+        <div className="card-body">
+          <p className="small text-secondary">{t("researchIntro")}</p>
+          <ul className="list-unstyled mb-0">
+            {examples.map((k) => (
+              <li key={k} className="mb-2">
+                <button type="button" className="btn btn-link p-0 text-start" onClick={props.onAskGenie}>{t(k)}</button>
+              </li>
+            ))}
+          </ul>
+          <p className="small text-secondary mt-2 mb-0">{t("researchNote")}</p>
+        </div>
+      </div>
+
+      <div className="card mb-3" data-testid="research-counts">
+        <div className="card-header fw-semibold">{t("researchCountsTitle")}</div>
+        <div className="card-body">
+          <div className="row g-3">
+            {[
+              { label: t("researchCountsTheses"), value: String(props.theses.length) },
+              { label: t("researchCountsWatchlists"), value: String(wlCount) },
+              { label: t("researchCountsAlerts"), value: String(props.firedAlerts.length) },
+              { label: t("researchCountsHoldings"), value: String(props.paper.positions.length) },
+            ].map((c) => (
+              <div className="col-6 col-lg-3" key={c.label}>
+                <div className="card h-100"><div className="card-body">
+                  <div className="h5 mb-0">{c.value}</div>
+                  <div className="small text-secondary">{c.label}</div>
+                </div></div>
+              </div>
+            ))}
+          </div>
+          <div className="d-flex gap-2 flex-wrap mt-3">
+            <button className="btn btn-sm btn-outline-success" onClick={props.onOpenHealth}>{t("researchOpenHealth")}</button>
+            <button className="btn btn-sm btn-outline-success" onClick={props.onOpenRisk}>{t("researchOpenRisk")}</button>
+            <button className="btn btn-sm btn-outline-success" onClick={props.onOpenThesis}>{t("researchOpenThesis")}</button>
+            <button className="btn btn-sm btn-outline-success" onClick={props.onOpenWatchlists}>{t("researchOpenWatchlists")}</button>
+            <button className="btn btn-sm btn-outline-success" onClick={props.onOpenCompare}>{t("researchOpenCompare")}</button>
+          </div>
         </div>
       </div>
     </div>

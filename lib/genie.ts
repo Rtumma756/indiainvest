@@ -14,12 +14,34 @@
  */
 import { buildAnalystTake } from "./analyst";
 import { explainStock, renderExplLine, renderExplanationText } from "./explain";
+import { computeCompanyHealth, healthSummary } from "./health";
 import { inr0, mcapCr, pct } from "./format";
 import type { Fundamentals } from "./fundamentals";
 import type { Lang } from "./i18n";
 import type { MarketNewsResult } from "./market-news";
+import { detectPortfolioRisks, detectWatchlistRisks } from "./risk";
 import { sectorStats } from "./sectors";
+import { evaluateThesis, thesisStatusLine, type Thesis } from "./thesis";
 import type { IndexQuote, PaperState, Signal, Stock } from "./types";
+import { describeFired, type FiredAlert, type Watchlist } from "./watchlist";
+
+export interface GenieContext {
+  stocks: Stock[];
+  signals: Signal[];
+  indices: IndexQuote[];
+  loading: boolean;
+  sampleMode: boolean;
+  dataAsOf: string;
+  regimeLabel: string;
+  minRR: number;
+  compareSyms: string[];
+  paper: PaperState;
+  /** Phase 2–3 state, for the Phase 4 research mode. Optional so
+   *  older callers keep working. */
+  theses?: Thesis[];
+  watchlists?: Watchlist[];
+  firedAlerts?: FiredAlert[];
+}
 
 export interface GenieContext {
   stocks: Stock[];
@@ -195,6 +217,9 @@ function stockAnswer(stock: Stock, lang: Lang, text = ""): string {
     lower.includes("risk") || lower.includes("warn") || lower.includes("danger") || lower.includes("invalid") ||
     lower.includes("change the") || lower.includes("రిస్క్") || lower.includes("హెచ్చరిక") ||
     lower.includes("જોખમ") || lower.includes("ચેતવણી");
+  const wantsHealth =
+    lower.includes("health") || lower.includes("healthy") || lower.includes("financial strength") ||
+    lower.includes("weak company");
   const numbers = {
     en: `${stock.name} (${stock.symbol}, ${stock.sector}) — ${inr0(stock.price)}, ${pct(stock.changePct, 2)} today. Score ${stock.score}/100. Trend: ${z[stock.trend]}. RSI ${Math.round(stock.rsi)}. Price is in the ${z[stock.zone]} zone — demand ${inr0(stock.demandLow)}–${inr0(stock.demandHigh)}, supply ${inr0(stock.supplyLow)}–${inr0(stock.supplyHigh)}. Dividend yield ${stock.divYield ? stock.divYield.toFixed(1) + "%" : "not in the free feed"}, market cap ${stock.marketCapCr ? mcapCr(stock.marketCapCr) : "not in the free feed"}.`,
     te: `${stock.name} (${stock.symbol}, ${stock.sector}) — ${inr0(stock.price)}, ఈరోజు ${pct(stock.changePct, 2)}. స్కోరు ${stock.score}/100. ధోరణి: ${z[stock.trend]}. RSI ${Math.round(stock.rsi)}. ధర ${z[stock.zone]} జోన్‌లో ఉంది — డిమాండ్ ${inr0(stock.demandLow)}–${inr0(stock.demandHigh)}, సరఫరా ${inr0(stock.supplyLow)}–${inr0(stock.supplyHigh)}. డివిడెండ్ యీల్డ్ ${stock.divYield ? stock.divYield.toFixed(1) + "%" : "ఉచిత ఫీడ్‌లో లేదు"}, మార్కెట్ క్యాప్ ${stock.marketCapCr ? mcapCr(stock.marketCapCr) : "ఉచిత ఫీడ్‌లో లేదు"}.`,
@@ -213,7 +238,17 @@ function stockAnswer(stock: Stock, lang: Lang, text = ""): string {
     gu: "શું જોતા રહેવું કે આ વાત ક્યારે બદલાય તે પૂછો.",
   }[lang];
   let body: string;
-  if (wantsWatch) {
+  if (wantsHealth) {
+    // Company Health from price data only in the offline path — the
+    // fundamentals load on demand in the Company Health screen and in
+    // the Live tool. The reply says exactly that, never guesses.
+    const h = computeCompanyHealth(stock, null);
+    const label = h.overall === "strong" ? "Strong" : h.overall === "ok" ? "OK" : h.overall === "watch" ? "Needs watching" : h.overall === "weak" ? "Weak" : "Unknown";
+    body =
+      `${numbers} Health from price data: ${label}${h.overallScore != null ? `, ${h.overallScore}/100` : ""}. ` +
+      `${h.strengths.slice(0, 2).join(" ")} ${h.concerns.slice(0, 2).join(" ")} ` +
+      `Profitability, debt, cash flow, growth and promoter holding need Screener.in fundamentals — open the Company's Health screen and they load there.`;
+  } else if (wantsWatch) {
     body =
       `${numbers} ${renderExplLine(lang, e.monitor[0])} ${renderExplLine(lang, e.monitor[1])} ` +
       `${renderExplLine(lang, e.invalidates[0])} ${renderExplLine(lang, e.invalidates[1])}`;
@@ -228,6 +263,118 @@ function stockAnswer(stock: Stock, lang: Lang, text = ""): string {
       `${renderExplLine(lang, e.valuation)} ${offer}`;
   }
   return withDisclaimer(lang, [body, sampleNote].filter(Boolean).join(" "));
+}
+
+/* ---------------- Phase 4 research answers (offline Talk path) ----------------
+ * The browser-Talk path has no model and no fundamentals fetch — it
+ * answers from the app's live state only, with the same honesty rules
+ * as the UI: numbers from the data, gaps stated, never invented. */
+
+function thesisAnswer(lang: Lang, ctx: GenieContext): string {
+  const theses = ctx.theses ?? [];
+  if (!theses.length) {
+    return withDisclaimer(
+      lang,
+      {
+        en: "You have no theses yet. In Thesis Tracker, write why you bought a stock and what would change your mind — the app watches the price, trend and score and nudges you when the facts move.",
+        te: "మీకు ఇంకా థీసిస్‌లు లేవు. Thesis Trackerలో మీరు స్టాక్ ఎందుకు కొన్నారో, మీ మనసు ఏది మారుస్తుందో రాయండి — ధర, ధోరణి, స్కోరు మారినప్పుడు యాప్ మీకు గుర్తుచేస్తుంది.",
+        gu: "તમારી પાસે હજુ કોઈ થીસિસ નથી. Thesis Trackerમાં તમે શેર શા માટે ખરીદ્યો અને તમારો વિચાર શું બદલી શકે તે લખો — ભાવ, વલણ કે સ્કોર બદલાય ત્યારે એપ તમને યાદ કરાવશે.",
+      }[lang],
+    );
+  }
+  const lines = theses.slice(0, 5).map((th) => {
+    const stock = ctx.stocks.find((s) => s.symbol === th.symbol) ?? null;
+    const check = evaluateThesis(th, stock);
+    const status = th.status === "broken" ? "broken" : check.status;
+    const nudge = check.nudges[0] ?? "";
+    return {
+      en: `${th.symbol}: ${status === "on-track" ? "on track" : status === "review" ? "needs review" : "broken"}${nudge ? ` — ${nudge}` : ""}`,
+      te: `${th.symbol}: ${status === "on-track" ? "సరిగా ఉంది" : status === "review" ? "సమీక్ష అవసరం" : "విఫలమైంది"}${nudge ? ` — ${nudge}` : ""}`,
+      gu: `${th.symbol}: ${status === "on-track" ? "બરાબર છે" : status === "review" ? "સમીક્ષા જરૂરી" : "તૂટી ગઈ"}${nudge ? ` — ${nudge}` : ""}`,
+    }[lang];
+  });
+  const head = {
+    en: `You have ${theses.length} ${theses.length === 1 ? "thesis" : "theses"}.`,
+    te: `మీకు ${theses.length} థీసిస్‌లు ఉన్నాయి.`,
+    gu: `તમારી પાસે ${theses.length} થીસિસ છે.`,
+  }[lang];
+  return withDisclaimer(lang, [head, ...lines].join("\n"));
+}
+
+function alertsAnswer(lang: Lang, ctx: GenieContext): string {
+  const fired = ctx.firedAlerts ?? [];
+  const unread = fired.filter((f) => !f.read);
+  if (!fired.length) {
+    return withDisclaimer(
+      lang,
+      {
+        en: "No alerts have fired. Set one in Watchlists & Alerts — price, score or RSI — and it will appear here when its condition trips. Alerts never leave this browser.",
+        te: "ఇంకా ఏ అలర్ట్ మోగలేదు. Watchlists & Alertsలో ఒకటి పెట్టండి — ధర, స్కోరు లేదా RSI — షరతు నెరవేరినప్పుడు అది ఇక్కడ కనిపిస్తుంది. అలర్ట్‌లు ఈ బ్రౌజర్‌ను దాటవు.",
+        gu: "હજુ કોઈ અલર્ટ વાગ્યો નથી. Watchlists & Alertsમાં એક મૂકો — ભાવ, સ્કોર કે RSI — શરત પૂરી થાય ત્યારે તે અહીં દેખાશે. અલર્ટ ક્યારેય આ બ્રાઉઝરની બહાર જતા નથી.",
+      }[lang],
+    );
+  }
+  const lines = fired.slice(0, 5).map((f) => describeFired(f));
+  const head = {
+    en: `${unread.length} unread of ${fired.length} fired ${fired.length === 1 ? "alert" : "alerts"}. Latest:`,
+    te: `${fired.length} అలర్ట్‌లలో ${unread.length} చదవనివి. తాజాది:`,
+    gu: `${fired.length} અલર્ટમાંથી ${unread.length} ન વાંચેલા. તાજેતરનું:`,
+  }[lang];
+  return withDisclaimer(lang, [head, ...lines].join("\n"));
+}
+
+function portfolioRiskAnswer(lang: Lang, ctx: GenieContext): string {
+  if (!ctx.paper.positions.length) {
+    return withDisclaimer(
+      lang,
+      {
+        en: "Your paper portfolio is empty, so there is nothing to check for risk. Buy something in Paper Trading first — the Risk Detector then watches concentration, volatility, drawdown and stale data.",
+        te: "మీ పేపర్ పోర్ట్‌ఫోలియో ఖాళీగా ఉంది, కాబట్టి రిస్క్ చూడటానికి ఏమీ లేదు. ముందు Paper Tradingలో ఏదైనా కొనండి — Risk Detector అప్పుడు కేంద్రీకరణ, అస్థిరత, నష్టం, పాత డేటాను గమనిస్తుంది.",
+        gu: "તમારું પેપર પોર્ટફોલિયો ખાલી છે, એટલે જોખમ તપાસવા કંઈ નથી. પહેલા Paper Tradingમાં કંઈક ખરીદો — પછી Risk Detector કેન્દ્રીકરણ, અસ્થિરતા, ઘટાડો અને જૂનો ડેટા જોશે.",
+      }[lang],
+    );
+  }
+  const report = detectPortfolioRisks(ctx.paper, ctx.stocks);
+  const head = {
+    en: `Your paper portfolio is worth ${inr0(report.totalValue)} across ${report.holdings} ${report.holdings === 1 ? "holding" : "holdings"} — ${report.highCount} high, ${report.mediumCount} medium, ${report.lowCount} low risk flags.`,
+    te: `మీ పేపర్ పోర్ట్‌ఫోలియో విలువ ${inr0(report.totalValue)}, ${report.holdings} హోల్డింగ్‌లు — ${report.highCount} ఎక్కువ, ${report.mediumCount} మధ్యస్థం, ${report.lowCount} తక్కువ రిస్క్ ఫ్లాగ్‌లు.`,
+    gu: `તમારું પેપર પોર્ટફોલિયો ${inr0(report.totalValue)} નું છે, ${report.holdings} હોલ્ડિંગ — ${report.highCount} ઊંચા, ${report.mediumCount} મધ્યમ, ${report.lowCount} ઓછા જોખમના ફ્લેગ.`,
+  }[lang];
+  if (!report.flags.length) {
+    return withDisclaimer(
+      lang,
+      `${head} ${{ en: "No flag trips a check right now — that is not the same as no risk.", te: "ప్రస్తుతం ఏ ఫ్లాగ్ పరీక్షలో పడలేదు — అంటే రిస్క్ లేదని కాదు.", gu: "અત્યારે કોઈ ફ્લેગ તપાસમાં પડતો નથી — એટલે જોખમ નથી એવું નથી." }[lang]}`,
+    );
+  }
+  const lines = report.flags.slice(0, 3).map((f) => f.title);
+  return withDisclaimer(lang, [head, ...lines].join("\n"));
+}
+
+function watchlistLiveAnswer(lang: Lang, ctx: GenieContext): string {
+  const lists = ctx.watchlists ?? [];
+  const allSyms = lists.flatMap((w) => w.symbols);
+  if (!allSyms.length) {
+    return withDisclaimer(
+      lang,
+      {
+        en: "Your watchlists are empty. In Watchlists & Alerts, create a list and add stocks — I'll read their price and score here, and your alerts will fire when their conditions trip.",
+        te: "మీ వాచ్‌లిస్ట్‌లు ఖాళీగా ఉన్నాయి. Watchlists & Alertsలో జాబితా తయారుచేసి స్టాక్‌లు జోడించండి — వాటి ధర, స్కోరు ఇక్కడ చెబుతాను, షరతు నెరవేరినప్పుడు మీ అలర్ట్‌లు మోగుతాయి.",
+        gu: "તમારી વોચલિસ્ટ ખાલી છે. Watchlists & Alertsમાં યાદી બનાવી શેર ઉમેરો — હું અહીં તેમનો ભાવ અને સ્કોર કહીશ, અને શરત પૂરી થાય ત્યારે તમારા અલર્ટ વાગશે.",
+      }[lang],
+    );
+  }
+  const lines = allSyms.slice(0, 5).map((sym) => {
+    const st = ctx.stocks.find((s) => s.symbol === sym);
+    return st
+      ? `${sym} ${inr0(st.price)}, ${pct(st.changePct, 1)} today, score ${st.score}/100`
+      : `${sym}: no live data right now`;
+  });
+  const head = {
+    en: `You follow ${allSyms.length} ${allSyms.length === 1 ? "stock" : "stocks"} across ${lists.length} ${lists.length === 1 ? "watchlist" : "watchlists"}.`,
+    te: `మీరు ${lists.length} వాచ్‌లిస్ట్‌లలో ${allSyms.length} స్టాక్‌లను అనుసరిస్తున్నారు.`,
+    gu: `તમે ${lists.length} વોચલિસ્ટમાં ${allSyms.length} શેરને અનુસરો છો.`,
+  }[lang];
+  return withDisclaimer(lang, [head, ...lines].join("\n"));
 }
 
 /** Find a stock the user is asking about — by symbol, or by a word in its name. */
@@ -476,15 +623,38 @@ const INTENTS: Intent[] = [
   {
     id: "watchlist",
     keywords: {
-      en: ["watchlist", "watch list", "follow", "track a stock"],
+      en: ["watchlist", "watch list", "follow", "track a stock", "what am i watching", "what am i following"],
       te: ["వాచ్‌లిస్ట్", "వాచ్"],
       gu: ["વોચલિસ્ટ", "વોચ"],
     },
-    answer: fixed({
-      en: "IndiaInvest does not have a saved watchlist yet. To keep an eye on stocks you follow, use the search on the Dashboard to look a stock up, or tap '+ Compare' on its row — the compare tray at the bottom keeps your picks until you clear it, and you can compare up to 4 at a time. The Dashboard's Research Opportunities and Rankings always show the freshest scores.",
-      te: "IndiaInvestలో ఇంకా సేవ్ చేసిన వాచ్‌లిస్ట్ లేదు. మీరు అనుసరించే స్టాక్‌లను గమనించడానికి, Dashboardలో సెర్చ్‌తో స్టాక్‌ను వెతకండి, లేదా దాని వరుసలో '+ పోలిక' నొక్కండి — దిగువన ఉన్న పోలిక ట్రే మీ ఎంపికలను మీరు తొలగించేవరకు ఉంచుతుంది, ఒకేసారి 4 వరకు పోల్చవచ్చు. Dashboardలో పరిశోధన అవకాశాలు, Rankings ఎప్పుడూ తాజా స్కోర్‌లు చూపిస్తాయి.",
-      gu: "IndiaInvestમાં હજુ સાચવેલી વોચલિસ્ટ નથી. તમે જે શેરને અનુસરો છો તેના પર નજર રાખવા Dashboardમાં સર્ચથી શેર શોધો. અથવા તેની લાઇનમાં '+ સરખામણી' દબાવો. નીચેની સરખામણી ટ્રે તમારી પસંદગી તમે સાફ કરો ત્યાં સુધી રાખે છે. એકસાથે 4 સુધી સરખાવી શકો છો. Dashboardની સંશોધન તકો અને Rankings હંમેશા તાજા સ્કોર બતાવે છે.",
-    }),
+    answer: watchlistLiveAnswer,
+  },
+  {
+    id: "thesis",
+    keywords: {
+      en: ["thesis", "theses", "why did i buy", "my thesis", "what would change my mind", "investment thesis"],
+      te: ["థీసిస్", "థీసిస్‌లు"],
+      gu: ["થીસિસ"],
+    },
+    answer: thesisAnswer,
+  },
+  {
+    id: "alerts",
+    keywords: {
+      en: ["alert", "alerts", "fired", "notification", "notifications", "did any alert"],
+      te: ["అలర్ట్", "అలర్ట్‌లు"],
+      gu: ["અલર્ટ"],
+    },
+    answer: alertsAnswer,
+  },
+  {
+    id: "portfolioRisk",
+    keywords: {
+      en: ["my portfolio risk", "portfolio risk", "my risks", "what are my risks", "risk in my portfolio", "concentration", "drawdown"],
+      te: ["నా పోర్ట్‌ఫోలియో రిస్క్", "నా రిస్క్‌లు"],
+      gu: ["મારા પોર્ટફોલિયોનું જોખમ", "મારા જોખમ"],
+    },
+    answer: portfolioRiskAnswer,
   },
   {
     id: "factors",
@@ -718,6 +888,7 @@ export function buildLiveSnapshot(
   lang: Lang,
   news?: MarketNewsResult | null,
   newsState?: "loading" | "ready" | "unavailable",
+  researchMode = false,
 ): string {
   const L = SNAP_LABELS[lang];
   const lines: string[] = [];
@@ -800,6 +971,62 @@ export function buildLiveSnapshot(
     "What IndiaInvest is: a research helper for self-directed Indian retail investors. Promise: know what you own, understand what changes, see what matters. It helps find financially healthy companies, understand risks before investing, and check whether investments stay healthy. Free now, paid plans later. Signals only, paper-only, never advice. A healthy company is judged on financial strength, growth, profitability, debt, cash flow, valuation and governance; risk flags include excessive debt, falling cash flow, deteriorating margins, high valuation and falling promoter holding — explain what each flag means from the tool data, never from invented figures.",
   );
   lines.push(`${L.paper}: ${L.cash} ${inr0(ctx.paper.cash)}, ${ctx.paper.positions.length} ${L.positions}.`);
+  // Phase 4 — research mode: the snapshot also carries what the user
+  // owns and follows, so research answers cite the app's own data
+  // (health, risk, theses, watchlists, alerts) instead of the market
+  // alone. Everything below is computed from live app state.
+  if (researchMode) {
+    const risk = detectPortfolioRisks(ctx.paper, ctx.stocks);
+    if (ctx.paper.positions.length) {
+      lines.push(
+        `Portfolio risk (from the paper account, live prices): ${risk.highCount} high, ${risk.mediumCount} medium, ${risk.lowCount} low flags; total value ${inr0(risk.totalValue)}, invested ${inr0(risk.investedValue)}, cash ${inr0(risk.cash)} (${risk.cashPct.toFixed(0)}%).` +
+          (risk.flags.length ? ` Top flags: ${risk.flags.slice(0, 3).map((f) => f.title).join(" | ")}` : " No risk flag trips a check right now."),
+      );
+      // Health one-liners for holdings — price data only here; the
+      // getCompanyHealth tool loads Screener.in fundamentals on demand.
+      const healthLines = ctx.paper.positions.slice(0, 5).map((pos) => {
+        const st = ctx.stocks.find((s) => s.symbol === pos.symbol);
+        if (!st) return `${pos.symbol}: no live data`;
+        return healthSummary(computeCompanyHealth(st, null));
+      });
+      lines.push(`Holding health (price data only — fundamentals need the getCompanyHealth tool): ${healthLines.join(" | ")}`);
+    }
+    const theses = ctx.theses ?? [];
+    if (theses.length) {
+      const thesisLines = theses.slice(0, 5).map((th) => {
+        const st = ctx.stocks.find((s) => s.symbol === th.symbol) ?? null;
+        const check = evaluateThesis(th, st);
+        const status = th.status === "broken" ? "broken (user-marked)" : check.status;
+        return `${th.symbol}: ${status}; thesis "${th.why}"; would change mind if: "${th.changeMyMind}"${check.nudges.length ? `; what changed: ${check.nudges[0]}` : ""}`;
+      });
+      lines.push(`Theses (${theses.length}): ${thesisLines.join(" | ")}`);
+    } else {
+      lines.push("Theses: none written yet — the Thesis Tracker is empty.");
+    }
+    const lists = ctx.watchlists ?? [];
+    const allSyms = lists.flatMap((w) => w.symbols);
+    if (allSyms.length) {
+      const wlLines = allSyms.slice(0, 6).map((sym) => {
+        const st = ctx.stocks.find((s) => s.symbol === sym);
+        return st ? `${sym} ${inr0(st.price)} (${pct(st.changePct, 1)}), score ${st.score}/100, ${st.trend} trend, RSI ${Math.round(st.rsi)}` : `${sym}: no live data`;
+      });
+      lines.push(`Watchlists (${lists.length} lists, ${allSyms.length} stocks): ${wlLines.join("; ")}.`);
+      const wlRisks = detectWatchlistRisks(allSyms, ctx.stocks);
+      if (wlRisks.length) lines.push(`Watchlist risks: ${wlRisks.map((f) => f.title).join(" | ")}`);
+    } else {
+      lines.push("Watchlists: empty.");
+    }
+    const fired = ctx.firedAlerts ?? [];
+    const unread = fired.filter((f) => !f.read);
+    if (fired.length) {
+      lines.push(`Fired alerts (${unread.length} unread of ${fired.length}): ${fired.slice(0, 5).map((f) => describeFired(f)).join("; ")}.`);
+    } else {
+      lines.push("Fired alerts: none.");
+    }
+    lines.push(
+      "Research mode: answer from the app's own data in this snapshot and from tool results only. Lead with the figure, then its source (Yahoo Finance prices with the IST stamp above; Screener.in fundamentals with their as-of date; the app's own scoring, health, risk and thesis checks). When a figure is missing, say so instead of guessing. Never present a score as a verdict on the company — say what the score does and does not know.",
+    );
+  }
   // What each number comes from, so the model can cite its sources
   // instead of stating figures bare.
   lines.push(
@@ -846,7 +1073,7 @@ const LANG_NAME_EN: Record<Lang, string> = { en: "English", te: "Telugu", gu: "G
  * detail, getNews for today's headlines, getPaperPortfolio for the
  * paper account.
  */
-export function buildLiveSystemInstruction(snapshot: string, lang: Lang): string {
+export function buildLiveSystemInstruction(snapshot: string, lang: Lang, researchMode = false): string {
   const language = LANG_NAME_EN[lang];
   return [
     `You are Genie, the voice helper inside the IndiaInvest app (Indian stocks only: NSE/BSE). Reply in ${language}. Keep spoken replies short — one or two sentences where possible, plain numbers, no markdown, no lists unless asked. Speak for the ear: short plain-word sentences, never a long list read aloud. If the user wants more, offer to go deeper ("Want me to explain one part in detail?") and wait for them to ask.`,
@@ -854,6 +1081,11 @@ export function buildLiveSystemInstruction(snapshot: string, lang: Lang): string
     `When asked how a score is built, explain it in plain spoken words from the snapshot's methodology lines: the four parts, the weights, what each input means, and what a score does NOT mean. Never describe inputs or weights the snapshot does not list. When asked about a stock, explain it in plain words from its "explanation" in the tool result: why it appears, what is attractive, the warning signs, whether it looks expensive or reasonably valued, what to monitor, and what would change the view. For health and risk questions, explain what each flag means (debt, cash flow, margins, valuation, promoter holding, governance) from the tool data only — never from invented figures.`,
     `Cite the source and the details: when the user asks for fundamentals, a comparison, or details, give the actual figures with their source — fundamentals from Screener.in (with the as-of date in the tool result), prices and quotes from Yahoo Finance (with the IST as-of stamp), news from Google News RSS (outlet and IST time), backtest numbers from the app's own backtests, and signals and scores from the app's own scoring. Never give a bare signal or score without the underlying figures and their source when the question asks for fundamentals, a comparison, or details. If a figure's source or as-of date is missing from the data, say so instead of stating the figure as fact.`,
     `When the user asks about a stock's fundamentals, call getFundamentals with its ticker. To compare two stocks, call getComparison. For a screen ("stocks with P/E under 20", "RSI under 30"), call screenStocks — it runs over the app's real computed data; state how many stocks it covered. For a sector's detail, call getSector. For today's news, call getNews. For the paper portfolio, call getPaperPortfolio. For anything else not in the snapshot, call getMarketSnapshot.`,
+    ...(researchMode
+      ? [
+          `Research mode is ON. The user is doing research, not a quick check: answer from the app's own research data — the snapshot's research sections (portfolio risk, holding health, theses, watchlists, fired alerts) and the research tools. When asked about a company's health, call getCompanyHealth — it returns all eight health pillars with their evidence and source; read the strengths and concerns aloud, and say which pillars had no data. When asked about risks in the portfolio or a watchlist, call getPortfolioRisk. When asked about a thesis, call getThesisStatus — read the thesis back in the user's own words, then say what changed. Every research answer leads with the cited figure and its source, then one plain sentence on what it means.`,
+        ]
+      : []),
     `These are screening signals, never investment advice and never a recommendation to buy or sell. Say that once in your first reply of the session, briefly, in ${language}. The app never places a live order — everything is paper trading with virtual money.`,
     `If the user asks how to use a feature (signals, Compare, sectors, Analyst Take, backtesting, paper trading, GTT orders, baskets, rule builder), explain the steps briefly.`,
     `Live snapshot (data as stated inside it):\n${snapshot}`,
@@ -1212,6 +1444,99 @@ export function executePaperPortfolio(ctx: GenieContext): Record<string, unknown
  * Stock-specific questions are answered first (a named stock beats a topic
  * keyword); then the best keyword-matching intent; then the fallback.
  */
+/**
+ * Execute the getCompanyHealth tool: the eight-pillar health report
+ * for one stock, with each pillar's evidence and source. `fund` is
+ * the Screener.in result the caller fetched (null when it did not
+ * load — the pillars then honestly report "unknown").
+ */
+export function executeCompanyHealth(
+  ctx: GenieContext,
+  symbol: string,
+  fund: Fundamentals | null,
+): Record<string, unknown> {
+  const stock = findStock(symbol, ctx.stocks);
+  if (!stock) return { found: false, symbol, reason: "not_in_universe" };
+  const h = computeCompanyHealth(stock, fund);
+  return {
+    found: true,
+    symbol: h.symbol,
+    name: h.name,
+    sector: h.sector,
+    overall: h.overall,
+    overallScore: h.overallScore,
+    price: stock.price,
+    priceSource: "Yahoo Finance",
+    priceAsOf: h.priceAsOf || ctx.dataAsOf || null,
+    fundamentalsSource: fund ? "Screener.in" : null,
+    fundamentalsAsOf: h.fundAsOf,
+    pillars: h.pillars.map((p) => ({
+      pillar: p.id,
+      status: p.status,
+      detail: p.detail,
+      source: p.source === "price" ? "Yahoo Finance price data" : p.source === "fundamentals" ? "Screener.in" : "not available",
+      value: p.valueText || null,
+    })),
+    strengths: h.strengths,
+    concerns: h.concerns,
+    dataGaps: h.dataGaps,
+    sample: h.sample,
+  };
+}
+
+/** Execute the getPortfolioRisk tool: paper-portfolio + watchlist risk flags. */
+export function executePortfolioRisk(ctx: GenieContext): Record<string, unknown> {
+  const report = detectPortfolioRisks(ctx.paper, ctx.stocks);
+  const lists = ctx.watchlists ?? [];
+  const allSyms = lists.flatMap((w) => w.symbols);
+  return {
+    source: "IndiaInvest app risk checks, live prices",
+    asOf: ctx.dataAsOf || null,
+    totalValue: report.totalValue,
+    investedValue: report.investedValue,
+    cash: report.cash,
+    cashPct: Math.round(report.cashPct * 10) / 10,
+    holdings: report.holdings,
+    high: report.highCount,
+    medium: report.mediumCount,
+    low: report.lowCount,
+    flags: report.flags.map((f) => ({ severity: f.severity, kind: f.kind, title: f.title, detail: f.detail, symbols: f.symbols })),
+    watchlistSymbols: allSyms,
+    watchlistFlags: detectWatchlistRisks(allSyms, ctx.stocks).map((f) => ({ severity: f.severity, kind: f.kind, title: f.title, detail: f.detail, symbols: f.symbols })),
+  };
+}
+
+/** Execute the getThesisStatus tool: every thesis with its live check. */
+export function executeThesisStatus(ctx: GenieContext): Record<string, unknown> {
+  const theses = ctx.theses ?? [];
+  return {
+    source: "IndiaInvest Thesis Tracker (browser-stored) + live prices",
+    asOf: ctx.dataAsOf || null,
+    count: theses.length,
+    theses: theses.map((th) => {
+      const stock = ctx.stocks.find((s) => s.symbol === th.symbol) ?? null;
+      const check = evaluateThesis(th, stock);
+      return {
+        symbol: th.symbol,
+        name: th.name,
+        why: th.why,
+        changeMyMind: th.changeMyMind,
+        created: th.created,
+        userStatus: th.status,
+        liveStatus: th.status === "broken" ? "broken" : check.status,
+        statusLine: thesisStatusLine(check),
+        priceAtCreation: th.priceAtCreation,
+        scoreAtCreation: th.scoreAtCreation,
+        priceNow: stock?.price ?? null,
+        scoreNow: stock?.score ?? null,
+        priceChangePct: check.priceChangePct,
+        scoreChange: check.scoreChange,
+        nudges: check.nudges,
+      };
+    }),
+  };
+}
+
 export function answerQuestion(text: string, ctx: GenieContext, appLang: Lang, forceLang?: Lang): { text: string; lang: Lang } {
   const lang = forceLang ?? detectLang(text, appLang);
   const stock = findStock(text, ctx.stocks);

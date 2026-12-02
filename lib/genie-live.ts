@@ -985,8 +985,38 @@ export const MARKET_SNAPSHOT_TOOL: FunctionDeclaration = {
 };
 
 export function liveTools(): Tool[] {
-  return [{ functionDeclarations: [MARKET_SNAPSHOT_TOOL, FUNDAMENTALS_TOOL, COMPARISON_TOOL, SCREEN_TOOL, SECTOR_TOOL, PAPER_TOOL, NEWS_TOOL] }];
+  return [{ functionDeclarations: [MARKET_SNAPSHOT_TOOL, FUNDAMENTALS_TOOL, COMPARISON_TOOL, SCREEN_TOOL, SECTOR_TOOL, PAPER_TOOL, NEWS_TOOL, HEALTH_TOOL, RISK_TOOL, THESIS_TOOL] }];
 }
+
+/** Company Health: all eight health pillars with evidence and source. */
+export const HEALTH_TOOL: FunctionDeclaration = {
+  name: "getCompanyHealth",
+  description:
+    "Get the Company Health report for one Indian stock from the app's own data: eight pillars (trend & momentum, valuation, profitability, debt, cash flow, growth, ownership, volatility) each with a status, a plain-language evidence line, and its source (Yahoo Finance price data or Screener.in fundamentals). Pillars with no data report 'unknown' — never invented. Call this when the user asks whether a company is healthy, strong or weak, or what could go wrong with it. Cite each pillar's source and the as-of dates when you answer.",
+  parametersJsonSchema: {
+    type: "object",
+    properties: {
+      ticker: { type: "string", description: "NSE symbol, e.g. RELIANCE, TCS." },
+    },
+    required: ["ticker"],
+  },
+};
+
+/** Portfolio and watchlist risk flags. */
+export const RISK_TOOL: FunctionDeclaration = {
+  name: "getPortfolioRisk",
+  description:
+    "Get the Risk Detector report for the paper portfolio and the watchlists: concentration (single-stock and sector), volatility, drawdown vs average buy price, downtrends, stale data and idle cash — each flag with its numbers and a plain-language explanation. Call this when the user asks about risks in their portfolio, what could go wrong, or whether a holding is risky. Paper only — virtual money. Cite the numbers behind each flag.",
+  parametersJsonSchema: { type: "object", properties: {} },
+};
+
+/** Thesis Tracker status: each thesis with its live check. */
+export const THESIS_TOOL: FunctionDeclaration = {
+  name: "getThesisStatus",
+  description:
+    "Get the Thesis Tracker status: every thesis the user wrote (why they bought, what would change their mind) checked against the stock's live data — price vs the demand zone, trend, score and price moves since the thesis was written. Returns the user's own words plus the review nudges. Call this when the user asks about their theses, whether a thesis still holds, or what changed since they bought. Only the user can mark a thesis broken — never do it for them.",
+  parametersJsonSchema: { type: "object", properties: {} },
+};
 
 /** Fundamentals for one stock, from the app's Screener.in data. */
 export const FUNDAMENTALS_TOOL: FunctionDeclaration = {

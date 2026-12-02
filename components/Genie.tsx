@@ -36,7 +36,11 @@
  * getComparison, screenStocks, getSector, getPaperPortfolio, getNews,
  * getMarketSnapshot — all reading the app's live data. It answers
  * most trader questions from those, never invents numbers, signals
- * only, never a buy/sell recommendation.
+ * only, never a buy/sell recommendation. Research mode (Phase 4)
+ * adds the research sections to the snapshot (portfolio risk, holding
+ * health, theses, watchlists, fired alerts) and three more tools —
+ * getCompanyHealth, getPortfolioRisk, getThesisStatus — and the
+ * browser-Talk path answers the same questions from live app state.
  *
  * Real voice quality can only be confirmed on the user's own phone.
  */
@@ -48,10 +52,13 @@ import {
   buildLiveSnapshot,
   buildLiveSystemInstruction,
   detectLang,
+  executeCompanyHealth,
   executeMarketSnapshot,
   executePaperPortfolio,
+  executePortfolioRisk,
   executeScreenStocks,
   executeSector,
+  executeThesisStatus,
   findStock,
   formatFundamentals,
   stockTechnicals,
@@ -196,10 +203,23 @@ function nativeLangName(code: Lang): string {
   return code === "te" ? "తెలుగు" : code === "gu" ? "ગુજરાતી" : "English";
 }
 
-export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpenChange?: (open: boolean) => void }) {
+export default function Genie({ ctx, onOpenChange, researchRequest }: {
+  ctx: GenieContext;
+  onOpenChange?: (open: boolean) => void;
+  /** Bumped by the parent (AI Research screen) to open Genie straight
+   *  into research mode. Talk-only is unchanged — this only picks the
+   *  mode the voice session starts in. */
+  researchRequest?: number;
+}) {
   const { lang, setLang, t } = useLang();
   const [open, setOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
+  /** Research mode (Phase 4): the Live snapshot gains the research
+   *  sections (portfolio risk, holding health, theses, watchlists,
+   *  fired alerts) and the model gets the research tools. The offline
+   *  Talk path answers the same questions from live app state. */
+  const [researchMode, setResearchMode] = useState(false);
+  const researchModeRef = useRef(false);
   /** Talk turns for the CURRENT session only — in-memory, never
    * persisted. Talk is ephemeral: when the session ends (End button,
    * idle auto-end, mic-denied end, panel close, unmount) this list is
@@ -313,7 +333,7 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
   useEffect(() => {
     const live = liveSessionRef.current;
     if (!live) return;
-    const snapshot = buildLiveSnapshot(ctx, langRef.current, newsRef.current.data, newsRef.current.state);
+    const snapshot = buildLiveSnapshot(ctx, langRef.current, newsRef.current.data, newsRef.current.state, researchModeRef.current);
     if (snapshot !== lastSnapshotRef.current) {
       lastSnapshotRef.current = snapshot;
       live.pushSnapshot(snapshot);
@@ -326,6 +346,42 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
 
   // Stop everything on unmount.
   useEffect(() => () => stopAll(), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Mirror of `open` for the research-request effect (the effect only
+  // runs when the request counter changes, so it must not read a stale
+  // closure).
+  const openRef = useRef(false);
+  useEffect(() => { openRef.current = open; }, [open]);
+
+  // The AI Research screen asks Genie to open in research mode: set
+  // the mode first (the session seeds from it), then open — or restart
+  // the live session if the panel is already open.
+  const prevResearchReq = useRef(0);
+  useEffect(() => {
+    if (!researchRequest || researchRequest === prevResearchReq.current) return;
+    prevResearchReq.current = researchRequest;
+    researchModeRef.current = true;
+    setResearchMode(true);
+    if (!openRef.current) {
+      openPanel();
+    } else if (liveSessionRef.current) {
+      stopAll();
+      enterTalk();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [researchRequest]);
+
+  /** Switch Ask / Research mode. A live session restarts so the new
+   *  mode's snapshot and instruction seed it from the start. */
+  function switchMode(next: boolean) {
+    if (next === researchModeRef.current) return;
+    researchModeRef.current = next;
+    setResearchMode(next);
+    if (openRef.current && liveSessionRef.current) {
+      stopAll();
+      enterTalk();
+    }
+  }
 
   // The app language switcher (topbar) changes the shared provider
   // language: Genie must restart Talk cleanly in the new language too,
@@ -882,12 +938,12 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
     talkEngineRef.current = "live";
     setVoicePath("live");
     const lang = langRef.current;
-    const snapshot = buildLiveSnapshot(ctxRef.current, lang, newsRef.current.data, newsRef.current.state);
+    const snapshot = buildLiveSnapshot(ctxRef.current, lang, newsRef.current.data, newsRef.current.state, researchModeRef.current);
     lastSnapshotRef.current = snapshot;
     const session = new GenieLiveSession({
       fetchToken: fetchLiveToken,
       lang,
-      systemInstruction: buildLiveSystemInstruction(snapshot, lang),
+      systemInstruction: buildLiveSystemInstruction(snapshot, lang, researchModeRef.current),
       tools: liveTools(),
       onToolCall: async (name, args) => {
         const currentCtx = ctxRef.current;
@@ -932,6 +988,17 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
             }
             case "getPaperPortfolio":
               return executePaperPortfolio(currentCtx);
+            case "getCompanyHealth": {
+              const ticker = typeof args.ticker === "string" ? args.ticker : "";
+              const stock = findStock(ticker, currentCtx.stocks);
+              if (!stock) return { found: false, ticker, reason: "not_in_universe" };
+              const fund = await fetchFundamentalsCached(stock.yahoo, stock.name);
+              return executeCompanyHealth(currentCtx, ticker, fund);
+            }
+            case "getPortfolioRisk":
+              return executePortfolioRisk(currentCtx);
+            case "getThesisStatus":
+              return executeThesisStatus(currentCtx);
             case "getNews": {
               const newsData = await fetchMarketNewsCached();
               if (!newsData) return { state: "unavailable", items: [] };
@@ -1298,6 +1365,32 @@ export default function Genie({ ctx, onOpenChange }: { ctx: GenieContext; onOpen
 
           {!minimized && (
             <>
+              <div className="genie-mode-row">
+                <span className="small text-secondary">{t("genieMode")}</span>
+                <div className="genie-mode-switch btn-group btn-group-sm" role="group" aria-label={t("genieMode")}>
+                  <button
+                    type="button"
+                    data-testid="genie-mode-ask"
+                    className={`btn ${!researchMode ? "btn-success active" : "btn-outline-secondary"}`}
+                    onClick={() => switchMode(false)}
+                  >
+                    {t("genieAskMode")}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="genie-mode-research"
+                    className={`btn ${researchMode ? "btn-success active" : "btn-outline-secondary"}`}
+                    onClick={() => switchMode(true)}
+                  >
+                    {t("genieResearchMode")}
+                  </button>
+                </div>
+              </div>
+              {researchMode && (
+                <div className="genie-live-note px-3 pt-1" data-testid="genie-research-note">
+                  {t("genieResearchNote")}
+                </div>
+              )}
               <div className="genie-lang-row">
                 <span className="small text-secondary">{t("genieLanguage")}</span>
                 <div className="btn-group btn-group-sm" role="group" aria-label={t("genieLanguage")}>
