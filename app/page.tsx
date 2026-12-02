@@ -23,6 +23,7 @@ import Genie from "../components/Genie";
 import { marketStatus, MARKET_HOURS, NSE_HOLIDAYS_2026, NSE_WEEKEND_FESTIVALS_2026 } from "../lib/holidays";
 import { inr, inr0, mcapCr, pct, num } from "../lib/format";
 import PremarketCard from "../components/PremarketCard";
+import { explainStock, renderExplLine, signalsTrust, universeCounts, type StockExplanation } from "../lib/explain";
 import type { Bar, GttTrigger, IndexQuote, PaperPosition, PaperState, PaperTrade, RuleCondition, SavedRule, Signal, Stock } from "../lib/types";
 
 type View = "dashboard" | "signals" | "rankings" | "compare" | "sectors" | "screens" | "backtest" | "paper" | "rules" | "learn";
@@ -119,6 +120,136 @@ function FlagChips({ flags }: { flags: string[] }) {
   );
 }
 
+/** "2 Dec 2026, 4:32 p.m. IST" from an ISO timestamp (client-only render). */
+function fmtRefreshTime(iso: string, lang: Lang): string {
+  if (!iso) return "";
+  try {
+    const d = new Date(iso);
+    const locale = lang === "te" ? "te-IN" : lang === "gu" ? "gu-IN" : "en-IN";
+    const datePart = new Intl.DateTimeFormat(locale, { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" }).format(d);
+    const timePart = new Intl.DateTimeFormat(locale, { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: true }).format(d);
+    return `${datePart}, ${timePart} IST`;
+  } catch {
+    return iso.slice(0, 10);
+  }
+}
+
+/**
+ * Data stamp — one line on every dataset screen: when the data was last
+ * refreshed, how much of the universe loaded, the data date, and the
+ * delayed-price label. Never a bare counter with no explanation.
+ */
+function DataStamp({ t, lang, lastRefreshAt, loadedCount, dataAsOf, sampleMode }: {
+  t: (k: string) => string; lang: Lang; lastRefreshAt: string; loadedCount: number; dataAsOf: string; sampleMode: boolean;
+}) {
+  return (
+    <p className="small text-secondary mb-2" data-testid="data-stamp">
+      {lastRefreshAt ? `${t("lastRefresh")}: ${fmtRefreshTime(lastRefreshAt, lang)}` : ""}
+      {lastRefreshAt && " · "}
+      {t("loadedOf").replace("{n}", String(loadedCount)).replace("{total}", String(UNIVERSE.length))}
+      {dataAsOf ? ` · ${t("asOf")} ${dataAsOf}` : ""}
+      {` · ${t("delayedPrices")}`}
+      {sampleMode ? ` · ${t("sampleData")}` : ""}
+    </p>
+  );
+}
+
+/** Render one explanation line with its {params} replaced. */
+function expl(t: (k: string) => string, lang: Lang, l: { key: string; params?: Record<string, string | number> }): string {
+  return renderExplLine(lang, l);
+}
+
+function ExplanationBlock({ t, lang, stock, compact }: {
+  t: (k: string) => string; lang: Lang; stock: Stock; compact?: boolean;
+}) {
+  const e: StockExplanation = useMemo(() => explainStock(stock), [stock]);
+  const section = (titleKey: string, lines: { key: string; params?: Record<string, string | number> }[]) => (
+    <div className="mb-2">
+      <div className="small fw-semibold">{t(titleKey)}</div>
+      <ul className="small mb-0 ps-3">
+        {lines.map((l, i) => (<li key={i}>{expl(t, lang, l)}</li>))}
+      </ul>
+    </div>
+  );
+  if (compact) {
+    return (
+      <div className="small mt-2">
+        <p className="mb-1"><strong>{t("exWhy")}:</strong> {expl(t, lang, e.why)}</p>
+        <p className="mb-1"><strong>{t("exWarnings")}:</strong> {e.warnings.map((l) => expl(t, lang, l)).join(" ")}</p>
+        <p className="mb-0"><strong>{t("exValuation")}:</strong> {expl(t, lang, e.valuation)}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-3 pt-2 border-top" data-testid="stock-explanation">
+      <p className="mb-2"><strong>{t("exWhy")}:</strong> {expl(t, lang, e.why)}</p>
+      {section("exAttractive", e.attractive)}
+      {section("exWarnings", e.warnings)}
+      <p className="small mb-2"><strong>{t("exValuation")}:</strong> {expl(t, lang, e.valuation)}</p>
+      {section("exMonitor", e.monitor)}
+      {section("exInvalidates", e.invalidates)}
+      {section("exDataGaps", e.dataGaps)}
+    </div>
+  );
+}
+
+/** The published scoring methodology (Learn view). Text verified against lib/engine.ts scoreStock. */
+function MethodologySection({ t }: { t: (k: string) => string }) {
+  const items = ["methWeights", "methMomentum", "methValue", "methQuality", "methSd", "methSignalGate", "methLinkage", "methNotMean1", "methNotMean2", "methNotMean3", "methSources"];
+  return (
+    <div className="card mb-3" id="methodology" data-testid="methodology">
+      <div className="card-header fw-semibold">{t("methTitle")}</div>
+      <div className="card-body">
+        <p className="mb-2">{t("methIntro")}</p>
+        <ul className="small mb-0 ps-3">
+          {items.map((k) => (<li key={k} className="mb-1">{t(k)}</li>))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+/** The 200-stock universe, transparently: counts, selection rule, what is out and why, full list. */
+function UniverseCard({ t, stocks }: { t: (k: string) => string; stocks: Stock[] }) {
+  const [open, setOpen] = useState(false);
+  const counts = useMemo(() => universeCounts(), []);
+  const loadedSet = useMemo(() => new Set(stocks.map((s) => s.symbol)), [stocks]);
+  return (
+    <div className="card mb-3" data-testid="universe-card">
+      <div className="card-header fw-semibold">{t("uniTitle")}</div>
+      <div className="card-body">
+        <p className="small mb-1">{t("uniIntro")}</p>
+        <p className="small mb-1">
+          <strong>{t("uniCounts").replace("{n50}", String(counts.nifty50)).replace("{nNext}", String(counts.next50)).replace("{nMid}", String(counts.midcap))}</strong>
+        </p>
+        <p className="small mb-1">{t("uniRule")}</p>
+        <p className="small mb-2">{t("uniOut")}</p>
+        <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+          {open ? t("uniHideList") : t("uniShowList")} (200)
+        </button>
+        {open && (
+          <div className="table-responsive mt-2" style={{ maxHeight: 320, overflowY: "auto" }}>
+            <table className="table table-sm mb-0">
+              <thead><tr><th>{t("symbol")}</th><th>{t("company")}</th><th>{t("sector")}</th><th>{t("group")}</th><th>{t("status")}</th></tr></thead>
+              <tbody>
+                {UNIVERSE.map((u) => (
+                  <tr key={u.symbol}>
+                    <td className="fw-semibold">{u.symbol}</td>
+                    <td>{u.name}</td>
+                    <td>{u.sector}</td>
+                    <td>{u.group}</td>
+                    <td>{loadedSet.has(u.symbol) ? <span className="text-success">{t("uniLoaded")}</span> : <span className="text-warning">{t("uniMissing")}</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function CompareButton({ t, symbol, inCompare, onAdd, onRemove }: {
   t: (k: string) => string;
   symbol: string;
@@ -171,6 +302,11 @@ function App() {
   const [sampleMode, setSampleMode] = useState(false);
   const [dataAsOf, setDataAsOf] = useState("");
   const [dataBars, setDataBars] = useState(0);
+  // Last successful refresh (ISO). Shown on every dataset screen next
+  // to the delayed-price label, so a reader can always tell how fresh
+  // the numbers are.
+  const [lastRefreshAt, setLastRefreshAt] = useState("");
+  const [indicesFetchedAt, setIndicesFetchedAt] = useState("");
   const [toasts, setToasts] = useState<{ id: number; msg: string }[]>([]);
   const [paper, setPaper] = useState<PaperState>(defaultPaper);
   const [rules, setRules] = useState<SavedRule[]>([]);
@@ -292,6 +428,7 @@ function App() {
       if (r.ok) {
         const j = await r.json();
         setIndices(j.indices ?? []);
+        if (typeof j.fetchedAt === "string") setIndicesFetchedAt(j.fetchedAt);
       }
     } catch { /* indices optional */ }
     // 2-year history in batches of 20; score as data arrives. Two years, not six months: the trend test needs a real 200-day average — on 6-month bars (~126 closes) SMA200 fell back to the last close and breadth read ~0%.
@@ -347,6 +484,7 @@ function App() {
       setDataBars(maxBars);
       setDataAsOf(new Date().toISOString().slice(0, 10));
     }
+    setLastRefreshAt(new Date().toISOString());
     setDataVersion((v) => v + 1);
     setLoading(false);
     pushToast(t("toastRefreshed"));
@@ -396,6 +534,12 @@ function App() {
   }, [stocks]);
 
   const regime = useMemo(() => computeRegime(stocks), [stocks]);
+  // Hard rule (assessment §2D): never display a confident buy signal
+  // when the underlying data is incomplete or stale. Sample fallback
+  // or under half the universe -> withheld (no signal cards at all);
+  // half to full -> partial (signals shown with an amber warning).
+  const signalTrust = signalsTrust({ sampleMode, loadedCount: stocks.length });
+  const goMethodology = useCallback(() => setView("learn"), []);
   const signals = useMemo(() => todaysSignals(stocks, indices, minRR), [stocks, indices, minRR]);
   const screens = useMemo(() => runScreens(stocks), [stocks]);
   const status = marketStatus();
@@ -550,6 +694,8 @@ function App() {
             <DashboardView
               t={t} indices={indices} stocks={stocks} signals={signals} loading={loading}
               loadedCount={loadedCount} sampleMode={sampleMode} dataAsOf={dataAsOf} dataBars={dataBars}
+              lastRefreshAt={lastRefreshAt} indicesFetchedAt={indicesFetchedAt} signalTrust={signalTrust}
+              onMethodology={goMethodology}
               regime={regime} statusLabel={status.label} statusOpen={status.open}
               onViewSignals={() => setView("signals")} onViewRankings={() => setView("rankings")}
               onSelect={setDetail} lookupSymbol={lookupSymbol} setLookupSymbol={setLookupSymbol}
@@ -559,12 +705,14 @@ function App() {
             />
           )}
           {view === "signals" && (
-            <SignalsView t={t} signals={signals} minRR={minRR} setMinRR={setMinRR} onSelect={(s) => {
+            <SignalsView t={t} signals={signals} stocks={stocks} minRR={minRR} setMinRR={setMinRR} loading={loading}
+              signalTrust={signalTrust} loadedCount={stocks.length} lastRefreshAt={lastRefreshAt}
+              dataAsOf={dataAsOf} sampleMode={sampleMode} lang={lang} onMethodology={goMethodology} onSelect={(s) => {
               const st = stocks.find((x) => x.symbol === s.symbol);
               if (st) setDetail(st);
             }} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} />
           )}
-          {view === "rankings" && <RankingsView t={t} stocks={stocks} loading={loading} onSelect={setDetail} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} />}
+          {view === "rankings" && <RankingsView t={t} stocks={stocks} loading={loading} lastRefreshAt={lastRefreshAt} dataAsOf={dataAsOf} sampleMode={sampleMode} lang={lang} onMethodology={goMethodology} onSelect={setDetail} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} />}
           {view === "compare" && (
             <CompareView
               t={t} stocks={stocks} indices={indices} regimeLabel={regime.label} minRR={minRR}
@@ -575,9 +723,9 @@ function App() {
             />
           )}
           {view === "sectors" && (
-            <SectorsView t={t} stocks={stocks} loading={loading} onSelect={setDetail} onCompareSector={compareSectorTop} />
+            <SectorsView t={t} stocks={stocks} loading={loading} lastRefreshAt={lastRefreshAt} dataAsOf={dataAsOf} sampleMode={sampleMode} lang={lang} onSelect={setDetail} onCompareSector={compareSectorTop} />
           )}
-          {view === "screens" && <ScreensView t={t} screens={screens} stocks={stocks} onSelect={setDetail} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} />}
+          {view === "screens" && <ScreensView t={t} screens={screens} stocks={stocks} lastRefreshAt={lastRefreshAt} dataAsOf={dataAsOf} sampleMode={sampleMode} lang={lang} onSelect={setDetail} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} />}
           {view === "backtest" && <BacktestView t={t} stocks={stocks} />}
           {view === "paper" && (
             <PaperView t={t} paper={paper} setPaper={setPaper} stocks={stocks} signals={signals} pushToast={pushToast} />
@@ -586,6 +734,7 @@ function App() {
           {view === "learn" && <LearnView t={t} />}
           <footer className="mt-4 pt-3 border-top small text-secondary">
             <p>{t("aboutBody")}</p>
+            <p>{t("sourcePrices")} · {t("sourceFund")} · {t("sourceNews")}</p>
             <p className="mb-0">{t("universeNote")}</p>
           </footer>
           {compareSyms.length > 0 && !detail && !genieOpen && (
@@ -594,7 +743,7 @@ function App() {
         </main>
       </div>
 
-      {detail && <StockDetailModal t={t} stock={detail} indices={indices} onClose={() => setDetail(null)} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} />}
+      {detail && <StockDetailModal t={t} stock={detail} indices={indices} lang={lang} onMethodology={goMethodology} onClose={() => setDetail(null)} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} />}
 
       {/* The tray hides while a modal or the Genie panel is open — it
         * must never sit dimmed under another layer or cover the Genie
@@ -650,6 +799,10 @@ function DashboardView(props: {
   sampleMode: boolean;
   dataAsOf: string;
   dataBars: number;
+  lastRefreshAt: string;
+  indicesFetchedAt: string;
+  signalTrust: "trusted" | "partial" | "withheld";
+  onMethodology: () => void;
   regime: { label: string; detail: string };
   statusLabel: string;
   statusOpen: boolean;
@@ -694,15 +847,30 @@ function DashboardView(props: {
                 <div className="small text-secondary">{ix.name}</div>
                 <div className="h5 mb-0">{ix.price ? inr0(ix.price) : "—"}</div>
                 <div className={ix.changePct >= 0 ? "text-success small" : "text-danger small"}>{ix.price ? pct(ix.changePct) : "—"}</div>
+                <div className="small text-secondary">{ix.asOf ? `${t("asOf")} ${ix.asOf}` : t("delayedPrices")}</div>
               </div>
             </div>
           </div>
         ))}
       </div>
+      <DataStamp t={t} lang={props.lang} lastRefreshAt={props.lastRefreshAt} loadedCount={props.stocks.length} dataAsOf={props.dataAsOf} sampleMode={props.sampleMode} />
+      {props.signalTrust === "withheld" && !props.loading && (
+        <div className="alert alert-warning" role="alert" data-testid="signals-withheld">
+          {t("sigWithheld").replace("{n}", String(props.stocks.length)).replace("{total}", String(UNIVERSE.length))}
+        </div>
+      )}
+      {props.signalTrust === "partial" && !props.loading && (
+        <div className="alert alert-warning py-2" role="alert" data-testid="signals-partial">
+          {t("sigPartial").replace("{n}", String(props.stocks.length)).replace("{total}", String(UNIVERSE.length))}
+        </div>
+      )}
       <div className="card mb-3">
         <div className="card-header d-flex justify-content-between align-items-center">
           <span className="fw-semibold">{t("top20")}</span>
-          <button className="btn btn-sm btn-outline-primary" onClick={props.onViewSignals}>{t("viewAll")}</button>
+          <span className="d-flex gap-2">
+            <button className="btn btn-sm btn-link p-0" onClick={props.onMethodology}>{t("methHowLink")}</button>
+            <button className="btn btn-sm btn-outline-primary" onClick={props.onViewSignals}>{t("viewAll")}</button>
+          </span>
         </div>
         <div className="table-responsive">
           <table className="table table-hover align-middle mb-0">
@@ -712,7 +880,7 @@ function DashboardView(props: {
               </tr>
             </thead>
             <tbody>
-              {props.signals.slice(0, 10).map((s, i) => (
+              {props.signalTrust !== "withheld" && props.signals.slice(0, 10).map((s, i) => (
                 <tr key={s.symbol} onClick={() => { const st = props.stocks.find((x) => x.symbol === s.symbol); if (st) props.onSelect(st); }} style={{ cursor: "pointer" }}>
                   <td>{i + 1}</td>
                   <td className="fw-semibold">{s.symbol}</td>
@@ -724,8 +892,11 @@ function DashboardView(props: {
                   <td><CompareButton t={t} symbol={s.symbol} inCompare={props.compareSyms.includes(s.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} /></td>
                 </tr>
               ))}
-              {!props.signals.length && (
-                <tr><td colSpan={8} className="text-secondary">{props.loading ? t("loading") : t("noSignals")}</td></tr>
+              {props.signalTrust === "withheld" && !props.loading && (
+                <tr><td colSpan={8} className="text-secondary">{t("sigWithheld").replace("{n}", String(props.stocks.length)).replace("{total}", String(UNIVERSE.length))}</td></tr>
+              )}
+              {props.signalTrust !== "withheld" && !props.signals.length && (
+                <tr><td colSpan={8} className="text-secondary">{props.loading ? t("loadExplaining").replace("{n}", String(props.loadedCount)).replace("{total}", String(UNIVERSE.length)) : t("noSignals")}</td></tr>
               )}
             </tbody>
           </table>
@@ -748,18 +919,32 @@ function DashboardView(props: {
         <div className="col-md-6">
           <div className="card h-100">
             <div className="card-body">
-              <h2 className="h6">{t("dataDepth")}</h2>
-              <p className="small mb-1">
-                {props.loading
-                  ? `${t("loading")} ${props.loadedCount}/200`
-                  : props.sampleMode
-                    ? t("sampleData")
-                    : `${t("liveData")} · ${props.dataBars} ${t("dataDepthNote")} · ${t("asOf")} ${props.dataAsOf}`}
-              </p>
-              {!props.loading && !props.sampleMode && props.loadedCount > 0 && props.loadedCount < 200 && (
-                <p className="small text-warning mb-1">{t("partialLoad").replace("{n}", String(props.loadedCount))}</p>
+              <h2 className="h6">{t("dataDepth")} · {t("dataQuality")}</h2>
+              {props.loading ? (
+                <div>
+                  <p className="small mb-2">{t("loadExplaining").replace("{n}", String(props.loadedCount)).replace("{total}", String(UNIVERSE.length))}</p>
+                  <div className="progress" role="progressbar" aria-valuenow={props.loadedCount} aria-valuemin={0} aria-valuemax={UNIVERSE.length}>
+                    <div className="progress-bar" style={{ width: `${Math.round((props.loadedCount / UNIVERSE.length) * 100)}%` }} />
+                  </div>
+                  <p className="small text-secondary mt-2 mb-0">{t("sourcePrices")}</p>
+                </div>
+              ) : (
+                <div>
+                  <p className="small mb-1">
+                    {props.sampleMode
+                      ? t("sampleData")
+                      : `${t("loadedOf").replace("{n}", String(props.loadedCount)).replace("{total}", String(UNIVERSE.length))} · ${props.dataBars} ${t("dataDepthNote")} · ${t("asOf")} ${props.dataAsOf}`}
+                  </p>
+                  <p className="small mb-1">
+                    {props.lastRefreshAt ? `${t("lastRefresh")}: ${fmtRefreshTime(props.lastRefreshAt, props.lang)}` : ""}
+                  </p>
+                  {!props.loading && !props.sampleMode && props.loadedCount > 0 && props.loadedCount < UNIVERSE.length && (
+                    <p className="small text-warning mb-1">{t("partialLoad").replace("{n}", String(props.loadedCount))}</p>
+                  )}
+                  <p className="small text-secondary mb-1">{t("sourcePrices")} · {t("sourceFund")}</p>
+                  <p className="small text-secondary mb-0">{t("dataNote")}</p>
+                </div>
               )}
-              <p className="small text-secondary mb-0">{t("dataNote")}</p>
             </div>
           </div>
         </div>
@@ -782,7 +967,7 @@ function DashboardView(props: {
           {props.lookupError && <div className="alert alert-danger mt-2 mb-0 py-2 small">{props.lookupError}</div>}
           {props.lookupResult && (
             <div className="mt-3">
-              <LookupCard t={t} stock={props.lookupResult} onSelect={props.onSelect} compareSyms={props.compareSyms} onAddToCompare={props.onAddToCompare} onRemoveFromCompare={props.onRemoveFromCompare} />
+              <LookupCard t={t} stock={props.lookupResult} lang={props.lang} onMethodology={props.onMethodology} onSelect={props.onSelect} compareSyms={props.compareSyms} onAddToCompare={props.onAddToCompare} onRemoveFromCompare={props.onRemoveFromCompare} />
             </div>
           )}
         </div>
@@ -791,7 +976,7 @@ function DashboardView(props: {
   );
 }
 
-function LookupCard({ t, stock, onSelect, compareSyms, onAddToCompare, onRemoveFromCompare }: { t: (k: string) => string; stock: Stock; onSelect: (s: Stock) => void; compareSyms: string[]; onAddToCompare: (sym: string) => void; onRemoveFromCompare: (sym: string) => void }) {
+function LookupCard({ t, stock, lang, onMethodology, onSelect, compareSyms, onAddToCompare, onRemoveFromCompare }: { t: (k: string) => string; stock: Stock; lang: Lang; onMethodology: () => void; onSelect: (s: Stock) => void; compareSyms: string[]; onAddToCompare: (sym: string) => void; onRemoveFromCompare: (sym: string) => void }) {
   return (
     <div className="border rounded p-3">
       <div className="d-flex justify-content-between flex-wrap gap-2">
@@ -809,6 +994,8 @@ function LookupCard({ t, stock, onSelect, compareSyms, onAddToCompare, onRemoveF
       <ScoreBar value={stock.value} label={t("valueFactor")} />
       <ScoreBar value={stock.quality} label={t("quality")} />
       <ScoreBar value={stock.sdSetup} label={t("sdSetup")} />
+      <ExplanationBlock t={t} lang={lang} stock={stock} compact />
+      <p className="small text-secondary mt-2 mb-0">{t("delayedPrices")} · {t("asOf")} {stock.dataAsOf || "—"} · <button type="button" className="btn btn-link btn-sm p-0" onClick={onMethodology}>{t("methHowLink")}</button></p>
       <button className="btn btn-sm btn-outline-primary mt-2 me-2" onClick={() => onSelect(stock)}>{t("viewAll")}</button>
       <CompareButton t={t} symbol={stock.symbol} inCompare={compareSyms.includes(stock.symbol)} onAdd={onAddToCompare} onRemove={onRemoveFromCompare} />
     </div>
@@ -820,8 +1007,17 @@ function LookupCard({ t, stock, onSelect, compareSyms, onAddToCompare, onRemoveF
 function SignalsView(props: {
   t: (k: string) => string;
   signals: Signal[];
+  stocks: Stock[];
   minRR: number;
   setMinRR: (v: number) => void;
+  loading: boolean;
+  signalTrust: "trusted" | "partial" | "withheld";
+  loadedCount: number;
+  lastRefreshAt: string;
+  dataAsOf: string;
+  sampleMode: boolean;
+  lang: Lang;
+  onMethodology: () => void;
   onSelect: (s: Signal) => void;
   compareSyms: string[];
   onAddToCompare: (sym: string) => void;
@@ -832,7 +1028,22 @@ function SignalsView(props: {
     <div>
       <h1 className="h4">{t("todaysSignals")}</h1>
       <p className="text-secondary">{t("signalsIntro")}</p>
+      <DataStamp t={t} lang={props.lang} lastRefreshAt={props.lastRefreshAt} loadedCount={props.loadedCount} dataAsOf={props.dataAsOf} sampleMode={props.sampleMode} />
+      <p className="small"><button type="button" className="btn btn-link btn-sm p-0" onClick={props.onMethodology}>{t("methHowLink")}</button></p>
       <Disclaimer text={t("disclaimerSignals")} />
+      {props.loading && (
+        <div className="alert alert-info">{t("loadExplaining").replace("{n}", String(props.loadedCount)).replace("{total}", String(UNIVERSE.length))}</div>
+      )}
+      {!props.loading && props.signalTrust === "withheld" && (
+        <div className="alert alert-warning" role="alert" data-testid="signals-withheld">
+          {t("sigWithheld").replace("{n}", String(props.loadedCount)).replace("{total}", String(UNIVERSE.length))}
+        </div>
+      )}
+      {!props.loading && props.signalTrust === "partial" && (
+        <div className="alert alert-warning py-2" role="alert" data-testid="signals-partial">
+          {t("sigPartial").replace("{n}", String(props.loadedCount)).replace("{total}", String(UNIVERSE.length))}
+        </div>
+      )}
       <div className="card mb-3">
         <div className="card-body d-flex align-items-center gap-3 flex-wrap">
           <label className="form-label mb-0" htmlFor="minrr">{t("minRR")}</label>
@@ -844,9 +1055,9 @@ function SignalsView(props: {
           <span className="small text-secondary">{t("adjustRR")}</span>
         </div>
       </div>
-      {!props.signals.length && <div className="alert alert-info">{t("noSignals")}</div>}
+      {!props.loading && props.signalTrust !== "withheld" && !props.signals.length && <div className="alert alert-info">{t("noSignals")}</div>}
       <div className="row g-3">
-        {props.signals.map((s) => (
+        {props.signalTrust !== "withheld" && props.signals.map((s) => (
           <div className="col-md-6" key={s.symbol}>
             <div className="card card-lift h-100">
               <div className="card-body">
@@ -861,7 +1072,7 @@ function SignalsView(props: {
                   </div>
                 </div>
                 <div className="mt-2 small">
-                  <div>{t("price")}: <strong>{inr(s.price)}</strong> · {t("entry")}: {inr(s.entry)} · {t("stopLoss")}: {inr(s.stop)} · {t("target")}: {inr(s.target)}</div>
+                  <div>{t("price")}: <strong>{inr(s.price)}</strong> <span className="text-secondary">({t("delayedPrices")})</span> · {t("entry")}: {inr(s.entry)} · {t("stopLoss")}: {inr(s.stop)} · {t("target")}: {inr(s.target)}</div>
                   <div>{t("demandZone")}: {inr(s.demandLow, 0)}–{inr(s.demandHigh, 0)} · {t("riskReward")}: <strong>{s.rr}:1</strong></div>
                 </div>
                 <div className="mt-2">
@@ -873,6 +1084,10 @@ function SignalsView(props: {
                 <p className="small mt-2 mb-1">{s.reason}</p>
                 <p className="small mb-1"><strong>{t("linkage")}:</strong> {s.linkageNote}</p>
                 <p className="small text-secondary mb-2"><strong>{t("caution")}:</strong> {s.caution}</p>
+                {(() => {
+                  const st = props.stocks.find((x) => x.symbol === s.symbol);
+                  return st ? <ExplanationBlock t={t} lang={props.lang} stock={st} compact /> : null;
+                })()}
                 <FlagChips flags={s.flags} />
                 <button className="btn btn-sm btn-outline-primary mt-2 me-2" onClick={() => props.onSelect(s)}>{t("viewAll")}</button>
                 <span className="d-inline-block mt-2"><CompareButton t={t} symbol={s.symbol} inCompare={props.compareSyms.includes(s.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} /></span>
@@ -887,7 +1102,7 @@ function SignalsView(props: {
 
 /* ---------------- Rankings ---------------- */
 
-function RankingsView(props: { t: (k: string) => string; stocks: Stock[]; loading: boolean; onSelect: (s: Stock) => void; compareSyms: string[]; onAddToCompare: (sym: string) => void; onRemoveFromCompare: (sym: string) => void }) {
+function RankingsView(props: { t: (k: string) => string; stocks: Stock[]; loading: boolean; lastRefreshAt: string; dataAsOf: string; sampleMode: boolean; lang: Lang; onMethodology: () => void; onSelect: (s: Stock) => void; compareSyms: string[]; onAddToCompare: (sym: string) => void; onRemoveFromCompare: (sym: string) => void }) {
   const { t } = props;
   const [query, setQuery] = useState("");
   const [sector, setSector] = useState("");
@@ -910,6 +1125,9 @@ function RankingsView(props: { t: (k: string) => string; stocks: Stock[]; loadin
     <div>
       <h1 className="h4">{t("rankedList")}</h1>
       <p className="text-secondary">{t("rankedIntro")}</p>
+      <DataStamp t={t} lang={props.lang} lastRefreshAt={props.lastRefreshAt} loadedCount={props.stocks.length} dataAsOf={props.dataAsOf} sampleMode={props.sampleMode} />
+      <p className="small"><button type="button" className="btn btn-link btn-sm p-0" onClick={props.onMethodology}>{t("methHowLink")}</button></p>
+      <UniverseCard t={t} stocks={props.stocks} />
       <div className="card mb-3">
         <div className="card-body d-flex gap-2 flex-wrap">
           <input className="form-control" style={{ maxWidth: 260 }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("search")} aria-label={t("search")} />
@@ -964,7 +1182,7 @@ function RankingsView(props: { t: (k: string) => string; stocks: Stock[]; loadin
               </tr>
             ))}
             {!filtered.length && (
-              <tr><td colSpan={12} className="text-secondary">{props.loading ? t("loading") : t("noMatches")}</td></tr>
+              <tr><td colSpan={12} className="text-secondary">{props.loading ? t("loadExplaining").replace("{n}", String(props.stocks.length)).replace("{total}", String(UNIVERSE.length)) : t("noMatches")}</td></tr>
             )}
           </tbody>
         </table>
@@ -982,6 +1200,10 @@ function ScreensView(props: {
   t: (k: string) => string;
   screens: Record<string, { symbol: string; name: string; sector: string; price: number; score: number; detail: string }[]>;
   stocks: Stock[];
+  lastRefreshAt: string;
+  dataAsOf: string;
+  sampleMode: boolean;
+  lang: Lang;
   onSelect: (s: Stock) => void;
   compareSyms: string[];
   onAddToCompare: (sym: string) => void;
@@ -998,6 +1220,7 @@ function ScreensView(props: {
     <div>
       <h1 className="h4">{t("screensTitle")}</h1>
       <p className="text-secondary">{t("screensIntro")}</p>
+      <DataStamp t={t} lang={props.lang} lastRefreshAt={props.lastRefreshAt} loadedCount={props.stocks.length} dataAsOf={props.dataAsOf} sampleMode={props.sampleMode} />
       <div className="row g-3">
         {screenDefs.map((sd) => (
           <div className="col-md-6" key={sd.key}>
@@ -1187,6 +1410,10 @@ function SectorsView(props: {
   t: (k: string) => string;
   stocks: Stock[];
   loading: boolean;
+  lastRefreshAt: string;
+  dataAsOf: string;
+  sampleMode: boolean;
+  lang: Lang;
   onSelect: (s: Stock) => void;
   onCompareSector: (sector: string) => void;
 }) {
@@ -1196,9 +1423,10 @@ function SectorsView(props: {
     <div>
       <h1 className="h4">{t("sectorsTitle")}</h1>
       <p className="text-secondary">{t("sectorsIntro")}</p>
+      <DataStamp t={t} lang={props.lang} lastRefreshAt={props.lastRefreshAt} loadedCount={props.stocks.length} dataAsOf={props.dataAsOf} sampleMode={props.sampleMode} />
       <p className="small text-secondary">{t("capNote")}</p>
       {!stats.length && (
-        <div className="alert alert-info">{props.loading ? t("loading") : t("noMatches")}</div>
+        <div className="alert alert-info">{props.loading ? t("loadExplaining").replace("{n}", String(props.stocks.length)).replace("{total}", String(UNIVERSE.length)) : t("noMatches")}</div>
       )}
       <div className="row g-3">
         {stats.map((s) => (
@@ -1375,7 +1603,7 @@ function AnalystTakePanel(props: {
           )}
         </div>
         <hr className="my-2" />
-        {props.loading && <p className="small text-secondary mb-0">{t("loading")}…</p>}
+        {props.loading && <p className="small text-secondary mb-0">{t("loadExplaining").replace("{n}", String(props.stocks.length)).replace("{total}", String(UNIVERSE.length))}</p>}
         {!props.loading && !take.hasData && <p className="small mb-0">{t("atNoData")}</p>}
         {!props.loading && take.hasData && (
           <div className="small">
@@ -1852,7 +2080,7 @@ function CompareView(props: {
   );
 }
 
-function StockDetailModal(props: { t: (k: string) => string; stock: Stock; indices: IndexQuote[]; onClose: () => void; compareSyms: string[]; onAddToCompare: (sym: string) => void; onRemoveFromCompare: (sym: string) => void }) {
+function StockDetailModal(props: { t: (k: string) => string; stock: Stock; indices: IndexQuote[]; lang: Lang; onMethodology: () => void; onClose: () => void; compareSyms: string[]; onAddToCompare: (sym: string) => void; onRemoveFromCompare: (sym: string) => void }) {
   const { t, stock: s } = props;
   return (
     <div className="modal-backdrop-custom" onClick={props.onClose}>
@@ -1867,10 +2095,12 @@ function StockDetailModal(props: { t: (k: string) => string; stock: Stock; indic
               <div>
                 <div className="h4 mb-0">{inr(s.price)}</div>
                 <div className={s.changePct >= 0 ? "text-success small" : "text-danger small"}>{pct(s.changePct)} · {s.sector} · {s.group}</div>
+                <div className="small text-secondary">{t("delayedPrices")} · {t("asOf")} {s.dataAsOf || "—"}</div>
               </div>
               <div className="text-end">
                 <div className="small text-secondary">{t("score")}</div>
                 <div className="h4 mb-0">{s.score}/100</div>
+                <button type="button" className="btn btn-link btn-sm p-0" onClick={props.onMethodology}>{t("methHowLink")}</button>
               </div>
             </div>
             <div className="mt-3">
@@ -1885,12 +2115,13 @@ function StockDetailModal(props: { t: (k: string) => string; stock: Stock; indic
               <div className="col-6">{t("rsi")}: {s.rsi}</div>
               <div className="col-6">ATR: {inr(s.atr)}</div>
               <div className="col-6">50-DMA: {inr(s.sma50)}</div>
-              <div className="col-6">200-DMA: {inr(s.sma200)}</div>
-              <div className="col-6">{t("divYield")}: {s.divYield}%</div>
-              <div className="col-6">{t("mcap")}: {s.marketCapCr ? mcapCr(s.marketCapCr) : "—"}</div>
+              <div className="col-6">200-DMA: {s.bars >= 200 ? inr(s.sma200) : `${t("missingData")} (${t("barsUsed")}: ${s.bars})`}</div>
+              <div className="col-6">{t("divYield")}: {s.divYield ? `${s.divYield}%` : t("missingData")}</div>
+              <div className="col-6">{t("mcap")}: {s.marketCapCr ? mcapCr(s.marketCapCr) : t("missingData")}</div>
               <div className="col-6">{t("barsUsed")}: {s.bars}</div>
               <div className="col-6">{t("asOf")}: {s.dataAsOf || "—"}</div>
             </div>
+            <ExplanationBlock t={t} lang={props.lang} stock={s} />
             <div className="mt-3">
               <div className="small fw-semibold mb-1">{t("flags")}</div>
               {flagStock(s).length ? <FlagChips flags={flagStock(s)} /> : <span className="small text-secondary">{t("noFlags")}</span>}
@@ -2375,6 +2606,7 @@ function LearnView(props: { t: (k: string) => string }) {
   return (
     <div>
       <h1 className="h4">{t("learnTitle")}</h1>
+      <MethodologySection t={t} />
       <div className="card mb-3">
         <div className="card-header fw-semibold">{t("taxRef")}</div>
         <div className="card-body">

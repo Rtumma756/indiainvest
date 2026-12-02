@@ -13,6 +13,7 @@
  * is still loading or unavailable it says so.
  */
 import { buildAnalystTake } from "./analyst";
+import { explainStock, renderExplLine, renderExplanationText } from "./explain";
 import { inr0, mcapCr, pct } from "./format";
 import type { Fundamentals } from "./fundamentals";
 import type { Lang } from "./i18n";
@@ -127,6 +128,18 @@ function todayAnswer(lang: Lang, ctx: GenieContext): string {
 }
 
 function suggestAnswer(lang: Lang, ctx: GenieContext): string {
+  // Hard rule (assessment §2D, same as the UI): never voice a confident
+  // signal when the data is incomplete or stale.
+  if (ctx.sampleMode || (ctx.stocks.length > 0 && ctx.stocks.length < 100)) {
+    return withDisclaimer(
+      lang,
+      {
+        en: "I can't read out signals right now — the data is incomplete, so the app hides the list instead of showing a confident score. Press Refresh data at the top, then ask me again.",
+        te: "ప్రస్తుతం సిగ్నల్స్ చెప్పలేను — డేటా అసంపూర్ణంగా ఉంది, కాబట్టి నమ్మకంగా కనిపించే స్కోరు చూపించకుండా యాప్ జాబితాను దాచింది. పైన Refresh data నొక్కి మళ్లీ అడగండి.",
+        gu: "હું અત્યારે સિગ્નલ કહી શકતો નથી — ડેટા અધૂરો છે, એટલે ભરોસાપાત્ર લાગતો સ્કોર બતાવવાને બદલે એપે યાદી છુપાવી છે. ઉપરનું Refresh data દબાવો અને ફરી પૂછો.",
+      }[lang],
+    );
+  }
   if (ctx.loading || !ctx.stocks.length) {
     return {
       en: "The data is still loading — ask me again in a few seconds and I'll read out the top signals.",
@@ -163,14 +176,58 @@ function suggestAnswer(lang: Lang, ctx: GenieContext): string {
   return withDisclaimer(lang, [head, ...lines, compareNote].filter(Boolean).join("\n"));
 }
 
-function stockAnswer(stock: Stock, lang: Lang): string {
+/**
+ * Spoken stock answer — numbers first, then the plain-English
+ * explanation from lib/explain.ts (why it appears, what is attractive,
+ * warning signs, valuation), all from data the app already fetches.
+ * Short by design: voice answers stay to a few sentences, and the reply
+ * offers to go deeper. When the question asks what to watch (or what
+ * would change the view), those sections lead instead.
+ */
+function stockAnswer(stock: Stock, lang: Lang, text = ""): string {
   const z = ZONE_LABEL[lang];
-  const body = {
-    en: `${stock.name} (${stock.symbol}, ${stock.sector}) — ${inr0(stock.price)}, ${pct(stock.changePct, 2)} today. Score ${stock.score}/100. Trend: ${z[stock.trend]}. RSI ${Math.round(stock.rsi)}. Price is in the ${z[stock.zone]} zone — demand ${inr0(stock.demandLow)}–${inr0(stock.demandHigh)}, supply ${inr0(stock.supplyLow)}–${inr0(stock.supplyHigh)}. Dividend yield ${stock.divYield ? stock.divYield.toFixed(1) + "%" : "—"}, market cap ${stock.marketCapCr ? mcapCr(stock.marketCapCr) : "—"}.`,
-    te: `${stock.name} (${stock.symbol}, ${stock.sector}) — ${inr0(stock.price)}, ఈరోజు ${pct(stock.changePct, 2)}. స్కోరు ${stock.score}/100. ధోరణి: ${z[stock.trend]}. RSI ${Math.round(stock.rsi)}. ధర ${z[stock.zone]} జోన్‌లో ఉంది — డిమాండ్ ${inr0(stock.demandLow)}–${inr0(stock.demandHigh)}, సరఫరా ${inr0(stock.supplyLow)}–${inr0(stock.supplyHigh)}. డివిడెండ్ యీల్డ్ ${stock.divYield ? stock.divYield.toFixed(1) + "%" : "—"}, మార్కెట్ క్యాప్ ${stock.marketCapCr ? mcapCr(stock.marketCapCr) : "—"}.`,
-    gu: `${stock.name} (${stock.symbol}, ${stock.sector}). ભાવ ${inr0(stock.price)}. આજે ${pct(stock.changePct, 2)}. સ્કોર ${stock.score}/100. વલણ: ${z[stock.trend]}. RSI ${Math.round(stock.rsi)}. ભાવ ${z[stock.zone]} ઝોનમાં છે. ડિમાન્ડ ${inr0(stock.demandLow)} થી ${inr0(stock.demandHigh)}. સપ્લાય ${inr0(stock.supplyLow)} થી ${inr0(stock.supplyHigh)}. ડિવિડન્ડ યીલ્ડ ${stock.divYield ? stock.divYield.toFixed(1) + "%" : "—"}. માર્કેટ કેપ ${stock.marketCapCr ? mcapCr(stock.marketCapCr) : "—"}.`,
+  const e = explainStock(stock);
+  const lower = text.toLowerCase();
+  const wantsWatch =
+    lower.includes("watch") || lower.includes("monitor") || lower.includes("track") ||
+    lower.includes("గమనించ") || lower.includes("జాగ్రత్త") || lower.includes("જોતા") || lower.includes("ધ્યાન");
+  const wantsRisk =
+    lower.includes("risk") || lower.includes("warn") || lower.includes("danger") || lower.includes("invalid") ||
+    lower.includes("change the") || lower.includes("రిస్క్") || lower.includes("హెచ్చరిక") ||
+    lower.includes("જોખમ") || lower.includes("ચેતવણી");
+  const numbers = {
+    en: `${stock.name} (${stock.symbol}, ${stock.sector}) — ${inr0(stock.price)}, ${pct(stock.changePct, 2)} today. Score ${stock.score}/100. Trend: ${z[stock.trend]}. RSI ${Math.round(stock.rsi)}. Price is in the ${z[stock.zone]} zone — demand ${inr0(stock.demandLow)}–${inr0(stock.demandHigh)}, supply ${inr0(stock.supplyLow)}–${inr0(stock.supplyHigh)}. Dividend yield ${stock.divYield ? stock.divYield.toFixed(1) + "%" : "not in the free feed"}, market cap ${stock.marketCapCr ? mcapCr(stock.marketCapCr) : "not in the free feed"}.`,
+    te: `${stock.name} (${stock.symbol}, ${stock.sector}) — ${inr0(stock.price)}, ఈరోజు ${pct(stock.changePct, 2)}. స్కోరు ${stock.score}/100. ధోరణి: ${z[stock.trend]}. RSI ${Math.round(stock.rsi)}. ధర ${z[stock.zone]} జోన్‌లో ఉంది — డిమాండ్ ${inr0(stock.demandLow)}–${inr0(stock.demandHigh)}, సరఫరా ${inr0(stock.supplyLow)}–${inr0(stock.supplyHigh)}. డివిడెండ్ యీల్డ్ ${stock.divYield ? stock.divYield.toFixed(1) + "%" : "ఉచిత ఫీడ్‌లో లేదు"}, మార్కెట్ క్యాప్ ${stock.marketCapCr ? mcapCr(stock.marketCapCr) : "ఉచిత ఫీడ్‌లో లేదు"}.`,
+    gu: `${stock.name} (${stock.symbol}, ${stock.sector}). ભાવ ${inr0(stock.price)}. આજે ${pct(stock.changePct, 2)}. સ્કોર ${stock.score}/100. વલણ: ${z[stock.trend]}. RSI ${Math.round(stock.rsi)}. ભાવ ${z[stock.zone]} ઝોનમાં છે. ડિમાન્ડ ${inr0(stock.demandLow)} થી ${inr0(stock.demandHigh)}. સપ્લાય ${inr0(stock.supplyLow)} થી ${inr0(stock.supplyHigh)}. ડિવિડન્ડ યીલ્ડ ${stock.divYield ? stock.divYield.toFixed(1) + "%" : "મફત ફીડમાં નથી"}. માર્કેટ કેપ ${stock.marketCapCr ? mcapCr(stock.marketCapCr) : "મફત ફીડમાં નથી"}.`,
   }[lang];
-  return withDisclaimer(lang, body);
+  const sampleNote = stock.sample
+    ? {
+        en: "Note: this is sample data — the live feed failed, so treat these figures as illustrative only.",
+        te: "గమనిక: ఇది నమూనా డేటా — లైవ్ ఫీడ్ విఫలమైంది, కాబట్టి ఈ సంఖ్యలను ఉదాహరణగా మాత్రమే చూడండి.",
+        gu: "નોંધ: આ નમૂનાનો ડેટા છે — લાઇવ ફીડ નિષ્ફળ ગઈ છે, એટલે આ આંકડા ફક્ત ઉદાહરણ તરીકે જુઓ.",
+      }[lang]
+    : "";
+  const offer = {
+    en: "Ask me what to watch, or what would change the view.",
+    te: "ఏమి గమనించాలో, లేదా ఈ అభిప్రాయం ఎప్పుడు మారుతుందో అడగండి.",
+    gu: "શું જોતા રહેવું કે આ વાત ક્યારે બદલાય તે પૂછો.",
+  }[lang];
+  let body: string;
+  if (wantsWatch) {
+    body =
+      `${numbers} ${renderExplLine(lang, e.monitor[0])} ${renderExplLine(lang, e.monitor[1])} ` +
+      `${renderExplLine(lang, e.invalidates[0])} ${renderExplLine(lang, e.invalidates[1])}`;
+  } else if (wantsRisk) {
+    body =
+      `${numbers} ${e.warnings.map((l) => renderExplLine(lang, l)).join(" ")} ` +
+      `${renderExplLine(lang, e.valuation)} ${e.dataGaps.map((l) => renderExplLine(lang, l)).join(" ")}`;
+  } else {
+    body =
+      `${numbers} ${renderExplLine(lang, e.why)} ` +
+      `${renderExplLine(lang, e.attractive[0])} ${renderExplLine(lang, e.warnings[0])} ` +
+      `${renderExplLine(lang, e.valuation)} ${offer}`;
+  }
+  return withDisclaimer(lang, [body, sampleNote].filter(Boolean).join(" "));
 }
 
 /** Find a stock the user is asking about — by symbol, or by a word in its name. */
@@ -271,9 +328,9 @@ const INTENTS: Intent[] = [
       withDisclaimer(
         lang,
         fixed({
-          en: `Today's Buy Signals lists the setups the screen found today. Each signal shows its entry price, stop-loss, target and risk-to-reward — the app only shows setups with R:R of ${ctx.minRR} or more (you can change that minimum on the Signals page). It also shows why it flagged the stock and any caution flags, like overbought or downtrend. A signal is a screening result, not a buy order — the app never places a live order.`,
-          te: `నేటి కొనుగోలు సిగ్నల్స్‌లో ఈరోజు స్క్రీన్ కనుగొన్న సెటప్‌లు ఉంటాయి. ప్రతి సిగ్నల్‌లో ఎంట్రీ ధర, స్టాప్-లాస్, లక్ష్యం, రిస్క్:రివార్డ్ ఉంటాయి — యాప్ R:R ${ctx.minRR} లేదా అంతకంటే ఎక్కువ ఉన్న సెటప్‌లను మాత్రమే చూపిస్తుంది (Signals పేజీలో ఈ కనీసాన్ని మార్చవచ్చు). స్టాక్‌ను ఎందుకు గుర్తించిందో, ఓవర్‌బాట్ లేదా డౌన్‌ట్రెండ్ వంటి హెచ్చరికలు కూడా కనిపిస్తాయి. సిగ్నల్ అంటే స్క్రీనింగ్ ఫలితం, కొనుగోలు ఆర్డర్ కాదు — యాప్ నిజమైన ఆర్డర్ వేయదు.`,
-          gu: `આજના ખરીદી સિગ્નલમાં આજે સ્ક્રીને શોધેલા સેટઅપ છે. દરેક સિગ્નલમાં એન્ટ્રી કિંમત, સ્ટોપ-લોસ, લક્ષ્ય અને રિસ્ક:રિવોર્ડ હોય છે. એપ ફક્ત એવા સેટઅપ બતાવે છે જેમનો R:R ${ctx.minRR} કે તેથી વધુ હોય. આ ઓછામાં ઓછો R:R તમે Signals પેજ પર બદલી શકો છો. શેર કેમ પસંદ થયો અને ઓવરબોટ કે ડાઉનટ્રેન્ડ જેવી ચેતવણીઓ પણ દેખાય છે. સિગ્નલ એટલે સ્ક્રીનિંગનું પરિણામ, ખરીદીનો ઓર્ડર નહીં. એપ ક્યારેય ખરો ઓર્ડર મૂકતી નથી.`,
+          en: `Research Opportunities lists the setups the screen found today. Each one shows its entry price, stop-loss, target and risk-to-reward — the app only shows setups with R:R of ${ctx.minRR} or more (you can change that minimum on the Signals page). It also shows why it flagged the stock and any caution flags, like overbought or downtrend. If the data is incomplete, the list hides and the app says so instead of showing a confident score. A signal is a screening result, not a buy order — the app never places a live order.`,
+          te: `పరిశోధన అవకాశాలలో ఈరోజు స్క్రీన్ కనుగొన్న సెటప్‌లు ఉంటాయి. ప్రతి సెటప్‌లో ఎంట్రీ ధర, స్టాప్-లాస్, లక్ష్యం, రిస్క్:రివార్డ్ ఉంటాయి — యాప్ R:R ${ctx.minRR} లేదా అంతకంటే ఎక్కువ ఉన్న సెటప్‌లను మాత్రమే చూపిస్తుంది (Signals పేజీలో ఈ కనీసాన్ని మార్చవచ్చు). స్టాక్‌ను ఎందుకు గుర్తించిందో, ఓవర్‌బాట్ లేదా డౌన్‌ట్రెండ్ వంటి హెచ్చరికలు కూడా కనిపిస్తాయి. డేటా అసంపూర్ణంగా ఉంటే జాబితా దాచబడుతుంది, నమ్మకంగా కనిపించే స్కోరు చూపించరు. సిగ్నల్ అంటే స్క్రీనింగ్ ఫలితం, కొనుగోలు ఆర్డర్ కాదు — యాప్ నిజమైన ఆర్డర్ వేయదు.`,
+          gu: `સંશોધન તકોમાં આજે સ્ક્રીને શોધેલા સેટઅપ છે. દરેક સેટઅપમાં એન્ટ્રી કિંમત, સ્ટોપ-લોસ, લક્ષ્ય અને રિસ્ક:રિવોર્ડ હોય છે. એપ ફક્ત એવા સેટઅપ બતાવે છે જેમનો R:R ${ctx.minRR} કે તેથી વધુ હોય. આ ઓછામાં ઓછો R:R તમે Signals પેજ પર બદલી શકો છો. શેર કેમ પસંદ થયો અને ઓવરબોટ કે ડાઉનટ્રેન્ડ જેવી ચેતવણીઓ પણ દેખાય છે. ડેટા અધૂરો હોય તો યાદી છુપાવી દેવાય છે — ભરોસાપાત્ર લાગતો સ્કોર બતાવવામાં આવતો નથી. સિગ્નલ એટલે સ્ક્રીનિંગનું પરિણામ, ખરીદીનો ઓર્ડર નહીં. એપ ક્યારેય ખરો ઓર્ડર મૂકતી નથી.`,
         })(lang),
       ),
   },
@@ -424,9 +481,9 @@ const INTENTS: Intent[] = [
       gu: ["વોચલિસ્ટ", "વોચ"],
     },
     answer: fixed({
-      en: "IndiaInvest does not have a saved watchlist yet. To keep an eye on stocks you follow, use the search on the Dashboard to look a stock up, or tap '+ Compare' on its row — the compare tray at the bottom keeps your picks until you clear it, and you can compare up to 4 at a time. The Dashboard's Top 20 and Rankings always show the freshest scores.",
-      te: "IndiaInvestలో ఇంకా సేవ్ చేసిన వాచ్‌లిస్ట్ లేదు. మీరు అనుసరించే స్టాక్‌లను గమనించడానికి, Dashboardలో సెర్చ్‌తో స్టాక్‌ను వెతకండి, లేదా దాని వరుసలో '+ పోలిక' నొక్కండి — దిగువన ఉన్న పోలిక ట్రే మీ ఎంపికలను మీరు తొలగించేవరకు ఉంచుతుంది, ఒకేసారి 4 వరకు పోల్చవచ్చు. Dashboardలో Top 20, Rankings ఎప్పుడూ తాజా స్కోర్‌లు చూపిస్తాయి.",
-      gu: "IndiaInvestમાં હજુ સાચવેલી વોચલિસ્ટ નથી. તમે જે શેરને અનુસરો છો તેના પર નજર રાખવા Dashboardમાં સર્ચથી શેર શોધો. અથવા તેની લાઇનમાં '+ સરખામણી' દબાવો. નીચેની સરખામણી ટ્રે તમારી પસંદગી તમે સાફ કરો ત્યાં સુધી રાખે છે. એકસાથે 4 સુધી સરખાવી શકો છો. Dashboardના Top 20 અને Rankings હંમેશા તાજા સ્કોર બતાવે છે.",
+      en: "IndiaInvest does not have a saved watchlist yet. To keep an eye on stocks you follow, use the search on the Dashboard to look a stock up, or tap '+ Compare' on its row — the compare tray at the bottom keeps your picks until you clear it, and you can compare up to 4 at a time. The Dashboard's Research Opportunities and Rankings always show the freshest scores.",
+      te: "IndiaInvestలో ఇంకా సేవ్ చేసిన వాచ్‌లిస్ట్ లేదు. మీరు అనుసరించే స్టాక్‌లను గమనించడానికి, Dashboardలో సెర్చ్‌తో స్టాక్‌ను వెతకండి, లేదా దాని వరుసలో '+ పోలిక' నొక్కండి — దిగువన ఉన్న పోలిక ట్రే మీ ఎంపికలను మీరు తొలగించేవరకు ఉంచుతుంది, ఒకేసారి 4 వరకు పోల్చవచ్చు. Dashboardలో పరిశోధన అవకాశాలు, Rankings ఎప్పుడూ తాజా స్కోర్‌లు చూపిస్తాయి.",
+      gu: "IndiaInvestમાં હજુ સાચવેલી વોચલિસ્ટ નથી. તમે જે શેરને અનુસરો છો તેના પર નજર રાખવા Dashboardમાં સર્ચથી શેર શોધો. અથવા તેની લાઇનમાં '+ સરખામણી' દબાવો. નીચેની સરખામણી ટ્રે તમારી પસંદગી તમે સાફ કરો ત્યાં સુધી રાખે છે. એકસાથે 4 સુધી સરખાવી શકો છો. Dashboardની સંશોધન તકો અને Rankings હંમેશા તાજા સ્કોર બતાવે છે.",
     }),
   },
   {
@@ -436,15 +493,117 @@ const INTENTS: Intent[] = [
       te: ["స్కోరు", "స్కోర్", "ఫ్యాక్టర్"],
       gu: ["સ્કોર", "ફેક્ટર"],
     },
+    // True weights from lib/engine.ts scoreStock — Momentum 30, Value
+    // 20, Quality 20, S&D setup 30 — with the honest proxy definitions.
+    // (An earlier draft quoted the Compare weights here; fixed Dec 2026.)
     answer: (lang, ctx) =>
       withDisclaimer(
         lang,
         fixed({
-          en: "Every stock gets a score out of 100 from four groups. Value (30%) — is the price reasonable for what the company earns? Quality (25%) — is the business growing and profitable? Momentum (25%) — is the price in an uptrend with strength? Supply & demand (20%) — is the price near a demand zone with room to a target? The score is a screening number, not a verdict — always read it with the trend, the zone and the flags.",
-          te: "ప్రతి స్టాక్‌కు నాలుగు సమూహాల నుండి 100కి స్కోరు వస్తుంది. విలువ (30%) — కంపెనీ సంపాదనకు ధర సరైనదా? నాణ్యత (25%) — వ్యాపారం పెరుగుతూ, లాభదాయకంగా ఉందా? మొమెంటం (25%) — ధర బలంతో పైకి వెళ్తున్న ధోరణిలో ఉందా? సరఫరా & డిమాండ్ (20%) — ధర డిమాండ్ జోన్ దగ్గర, లక్ష్యానికి చోటుతో ఉందా? స్కోరు అనేది స్క్రీనింగ్ సంఖ్య, తీర్పు కాదు — దాన్ని ధోరణి, జోన్, ఫ్లాగ్‌లతో కలిపి చదవండి.",
-          gu: "દરેક શેરને ચાર જૂથોમાંથી 100માંથી સ્કોર મળે છે. મૂલ્ય 30%: કંપનીની કમાણી માટે ભાવ વાજબી છે? ગુણવત્તા 25%: ધંધો વધી રહ્યો છે અને નફો કરે છે? મોમેન્ટમ 25%: ભાવ મજબૂતાઈ સાથે ઉપર જઈ રહ્યો છે? સપ્લાય અને ડિમાન્ડ 20%: ભાવ ડિમાન્ડ ઝોન પાસે છે અને લક્ષ્ય સુધી જગ્યા છે? સ્કોર એ સ્ક્રીનિંગનો આંકડો છે, ચુકાદો નહીં. તેને વલણ, ઝોન અને ફ્લેગ સાથે વાંચો.",
+          en: "Every stock gets a score out of 100 from four parts: Momentum 30, Value 20, Quality 20, and the supply-and-demand setup 30. Momentum is recent price moves over 1, 3 and 6 months, the trend, and RSI. Value is where the price sits in its 52-week range — the free feed has no P/E, so that half stays neutral, never guessed. Quality is the trend, the six-month return, and how jumpy the price is. The setup is whether the price is in a demand zone, where buyers stepped in before. The score is a screening number, not a verdict — always read it with the trend, the zone and the flags. The full method is on the Learn page, under How scores work.",
+          te: "ప్రతి స్టాక్‌కు నాలుగు భాగాల నుండి 100కి స్కోరు వస్తుంది: మొమెంటం 30, విలువ 20, నాణ్యత 20, సరఫరా-డిమాండ్ సెటప్ 30. మొమెంటం అంటే 1, 3, 6 నెలల ధరల కదలికలు, ధోరణి, RSI. విలువ అంటే ధర 52 వారాల పరిధిలో ఎక్కడ ఉందో — ఉచిత ఫీడ్‌లో P/E లేదు, కాబట్టి ఆ సగం తటస్థంగా ఉంటుంది, ఊహించం. నాణ్యత అంటే ధోరణి, 6 నెలల రాబడి, ధర ఎంతగా ఎగుడుదిగుడులు చేస్తుందో. సెటప్ అంటే ధర డిమాండ్ జోన్‌లో ఉందా — ఇంతకు ముందు కొనుగోలుదారులు వచ్చిన చోట. స్కోరు స్క్రీనింగ్ సంఖ్య, తీర్పు కాదు — దాన్ని ధోరణి, జోన్, ఫ్లాగ్‌లతో కలిపి చదవండి. పూర్తి విధానం Learn పేజీలో 'స్కోర్లు ఎలా లెక్కిస్తారు' కింద ఉంది.",
+          gu: "દરેક શેરને ચાર ભાગોમાંથી 100માંથી સ્કોર મળે છે: મોમેન્ટમ 30, મૂલ્ય 20, ગુણવત્તા 20, સપ્લાય-ડિમાન્ડ સેટઅપ 30. મોમેન્ટમ એટલે 1, 3 અને 6 મહિનાની ભાવની ચાલ, વલણ અને RSI. મૂલ્ય એટલે ભાવ 52 અઠવાડિયાની રેન્જમાં ક્યાં છે — મફત ફીડમાં P/E નથી, એટલે તે અડધો ભાગ તટસ્થ રહે છે, અનુમાન નથી. ગુણવત્તા એટલે વલણ, 6 મહિનાનું વળતર અને ભાવ કેટલો ઊછળે છે. સેટઅપ એટલે ભાવ ડિમાન્ડ ઝોનમાં છે કે નહીં — જ્યાં પહેલાં ખરીદદારો આવ્યા હતા. સ્કોર સ્ક્રીનિંગનો આંકડો છે, ચુકાદો નહીં — તેને વલણ, ઝોન અને ફ્લેગ સાથે વાંચો. આખી પદ્ધતિ Learn પેજમાં 'સ્કોર કેવી રીતે બને છે' નીચે છે.",
         })(lang),
       ),
+  },
+  {
+    id: "methodology",
+    keywords: {
+      en: ["methodology", "how is the score", "how are scores", "how the score is", "how do you calculate", "calculated", "calculation", "how scores work", "what does the score mean", "what does a score mean"],
+      te: ["స్కోరు ఎలా", "స్కోరింగ్", "పద్ధతి", "స్కోరు అర్థం"],
+      gu: ["સ્કોર કેવી રીતે", "પદ્ધતિ", "સ્કોરનો અર્થ"],
+    },
+    answer: (lang, ctx) =>
+      withDisclaimer(
+        lang,
+        fixed({
+          en: "A score out of 100 comes from four parts: momentum 30, value 20, quality 20, and the supply-and-demand setup 30. Momentum is recent price moves and the trend. Value is where the price sits in its 52-week range — the free feed has no P/E, so that half stays neutral, never guessed. Quality is the trend, the six-month return and how jumpy the price is. The setup is whether the price is in a demand zone, where buyers stepped in before. A stock only becomes a research opportunity at a score of 45 or more, in a demand zone, and not in a downtrend. And what a score does NOT mean: it does not mean the company is good, cheap or safe — it knows nothing about profits, debt or management. The full method is on the Learn page, under How scores work. Want me to explain one part in detail?",
+          te: "100కి స్కోరు నాలుగు భాగాల నుంచి వస్తుంది: మొమెంటం 30, విలువ 20, నాణ్యత 20, సరఫరా-డిమాండ్ సెటప్ 30. మొమెంటం అంటే ఇటీవలి ధరల కదలికలు, ధోరణి. విలువ అంటే ధర 52 వారాల పరిధిలో ఎక్కడ ఉందో — ఉచిత ఫీడ్‌లో P/E లేదు, కాబట్టి ఆ సగం తటస్థంగా ఉంటుంది, ఊహించం. నాణ్యత అంటే ధోరణి, 6 నెలల రాబడి, ధర ఎంతగా ఎగుడుదిగుడులు చేస్తుందో. సెటప్ అంటే ధర డిమాండ్ జోన్‌లో ఉందా — ఇంతకు ముందు కొనుగోలుదారులు వచ్చిన చోట. స్కోరు 45 లేదా అంతకంటే ఎక్కువ ఉండి, స్టాక్ డిమాండ్ జోన్‌లో ఉండి, డౌన్‌ట్రెండ్‌లో లేనప్పుడే అది పరిశోధన అవకాశం అవుతుంది. స్కోరు అర్థం కానిది: కంపెనీ మంచిదని, చౌకని, సురక్షితమని కాదు — లాభాలు, అప్పు, నిర్వహణ గురించి దీనికి ఏమీ తెలియదు. పూర్తి విధానం Learn పేజీలో 'స్కోర్లు ఎలా లెక్కిస్తారు' కింద ఉంది. ఒక భాగాన్ని వివరంగా చెప్పమంటారా?",
+          gu: "100માંથી સ્કોર ચાર ભાગોમાંથી બને છે: મોમેન્ટમ 30, મૂલ્ય 20, ગુણવત્તા 20, સપ્લાય-ડિમાન્ડ સેટઅપ 30. મોમેન્ટમ એટલે તાજેતરની ભાવની ચાલ અને વલણ. મૂલ્ય એટલે ભાવ 52 અઠવાડિયાની રેન્જમાં ક્યાં છે — મફત ફીડમાં P/E નથી, એટલે તે અડધો ભાગ તટસ્થ રહે છે, અનુમાન નથી. ગુણવત્તા એટલે વલણ, 6 મહિનાનું વળતર અને ભાવ કેટલો ઊછળે છે. સેટઅપ એટલે ભાવ ડિમાન્ડ ઝોનમાં છે કે નહીં — જ્યાં પહેલાં ખરીદદારો આવ્યા હતા. શેર ત્યારે જ સંશોધન તક બને છે જ્યારે સ્કોર 45 કે વધુ હોય, તે ડિમાન્ડ ઝોનમાં હોય અને ડાઉનટ્રેન્ડમાં ન હોય. અને સ્કોરનો અર્થ શું નથી: કંપની સારી, સસ્તી કે સલામત છે એવું નથી — તે નફો, દેવું કે સંચાલન વિશે કંઈ જાણતો નથી. આખી પદ્ધતિ Learn પેજમાં 'સ્કોર કેવી રીતે બને છે' નીચે છે. એક ભાગ વિગતે સમજાવું?",
+        })(lang),
+      ),
+  },
+  {
+    id: "about",
+    keywords: {
+      en: ["what is indiainvest", "about this app", "about the app", "what does this app do", "who is it for", "what is this app"],
+      te: ["ఈ యాప్ ఏమిటి", "యాప్ గురించి", "ఎవరి కోసం"],
+      gu: ["આ એપ શું છે", "એપ વિશે", "કોના માટે"],
+    },
+    answer: (lang, ctx) =>
+      withDisclaimer(
+        lang,
+        fixed({
+          en: "IndiaInvest is a research helper for self-directed Indian retail investors — people who invest themselves but don't have time to research every company deeply. Its promise is: know what you own, understand what changes, see what matters. It helps you find financially healthy companies, understand the risks before investing, and check whether your investments stay healthy. It is free now, with paid plans later. Everything is signals and paper trading only — never advice, never a live order.",
+          te: "IndiaInvest అనేది స్వయంగా పెట్టుబడి పెట్టే భారతీయ రిటైల్ పెట్టుబడిదారులకు పరిశోధన సహాయకుడు — ప్రతి కంపెనీని లోతుగా పరిశోధించడానికి సమయం లేని వారికి. దీని వాగ్దానం: మీకు ఉన్నది తెలుసుకోండి, ఏమి మారుతుందో అర్థం చేసుకోండి, ముఖ్యమైనది చూడండి. ఆర్థికంగా ఆరోగ్యకరమైన కంపెనీలను కనుగొనడానికి, పెట్టుబడికి ముందు రిస్క్‌లు అర్థం చేసుకోవడానికి, మీ పెట్టుబడులు ఆరోగ్యంగా ఉన్నాయో లేదో చూడటానికి ఇది సహాయపడుతుంది. ఇప్పుడు ఉచితం, తర్వాత చెల్లింపు ప్లాన్లు వస్తాయి. అంతా సిగ్నల్స్, పేపర్ ట్రేడింగ్ మాత్రమే — సలహా కాదు, నిజమైన ఆర్డర్ కాదు.",
+          gu: "IndiaInvest એ પોતાની રીતે રોકાણ કરતા ભારતીય રિટેલ રોકાણકારો માટે સંશોધન મદદગાર છે — જેમની પાસે દરેક કંપનીનો ઊંડો અભ્યાસ કરવાનો સમય નથી. તેનું વચન છે: તમારી પાસે શું છે તે જાણો, શું બદલાય છે તે સમજો, શું મહત્વનું છે તે જુઓ. તે તમને નાણાકીય રીતે મજબૂત કંપનીઓ શોધવામાં, રોકાણ પહેલાં જોખમ સમજવામાં અને તમારા રોકાણ મજબૂત રહે છે કે નહીં તે તપાસવામાં મદદ કરે છે. અત્યારે મફત છે, પછી પેઇડ પ્લાન આવશે. બધું ફક્ત સિગ્નલ અને પેપર ટ્રેડિંગ છે — સલાહ નહીં, ખરો ઓર્ડર નહીં.",
+        })(lang),
+      ),
+  },
+  {
+    id: "risks",
+    keywords: {
+      en: ["risk", "risks", "danger", "red flag", "red flags", "debt", "healthy", "health", "is it safe", "what could go wrong"],
+      te: ["రిస్క్", "రిస్కులు", "అప్పు", "ఆరోగ్యం", "ప్రమాదం"],
+      gu: ["જોખમ", "દેવું", "સ્વસ્થ", "ખતરો"],
+    },
+    answer: (lang, ctx) =>
+      withDisclaimer(
+        lang,
+        fixed({
+          en: "A healthy company is strong on seven things: financial strength, growth, profitability, debt, cash flow, valuation and governance. The risk flags I can check from real data are: too much debt, falling cash flow, shrinking margins, a price far above its usual range, and falling promoter holding — each from Screener.in, only for stocks you open in Compare. The score on this app knows none of that — it uses price and trend only — so ask me about a stock by name and I'll explain its flags from the data we actually have. Want me to explain what one flag means?",
+          te: "ఆరోగ్యకరమైన కంపెనీ ఏడు విషయాల్లో బలంగా ఉంటుంది: ఆర్థిక బలం, వృద్ధి, లాభదాయకత, అప్పు, నగదు ప్రవాహం, విలువ అంచనా, నిర్వహణ. నిజమైన డేటా నుంచి నేను చూడగలిగే రిస్క్ ఫ్లాగ్‌లు: ఎక్కువ అప్పు, తగ్గుతున్న నగదు ప్రవాహం, తగ్గుతున్న మార్జిన్‌లు, సాధారణ పరిధికి చాలా పైన ఉన్న ధర, తగ్గుతున్న ప్రమోటర్ వాటా — ప్రతిదీ Screener.in నుంచి, మీరు పోలికలో తెరిచే స్టాక్‌లకు మాత్రమే. ఈ యాప్ స్కోరుకు ఇవేమీ తెలియదు — అది ధర, ధోరణి మాత్రమే వాడుతుంది — కాబట్టి ఒక స్టాక్ పేరు చెప్పి అడగండి, మన దగ్గర ఉన్న డేటా నుంచి దాని ఫ్లాగ్‌లు వివరిస్తాను. ఒక ఫ్లాగ్ అర్థం వివరంగా చెప్పమంటారా?",
+          gu: "સ્વસ્થ કંપની સાત બાબતમાં મજબૂત હોય છે: નાણાકીય મજબૂતી, વૃદ્ધિ, નફાકારકતા, દેવું, રોકડ પ્રવાહ, કિંમતનું મૂલ્યાંકન અને સંચાલન. સાચા ડેટા પરથી હું આ જોખમના સંકેતો તપાસી શકું છું: વધુ પડતું દેવું, ઘટતો રોકડ પ્રવાહ, ઘટતા માર્જિન, સામાન્ય રેન્જથી ઘણી ઉપરનો ભાવ અને ઘટતી પ્રમોટર હિસ્સેદારી — દરેક Screener.in પરથી, ફક્ત તમે સરખામણીમાં ખોલો તે શેર માટે. આ એપના સ્કોરને આમાંનું કંઈ ખબર નથી — તે માત્ર ભાવ અને વલણ વાપરે છે — એટલે મને શેરનું નામ કહીને પૂછો, આપણી પાસે જે ડેટા છે તેના પરથી તેના સંકેતો સમજાવીશ. એક સંકેત વિગતે સમજાવું?",
+        })(lang),
+      ),
+  },
+  {
+    id: "data",
+    keywords: {
+      en: ["delayed", "delay", "live price", "real time", "fresh", "stale", "old data", "as of", "where does the data", "data source", "is the data"],
+      te: ["ఆలస్యం", "లైవ్ ధర", "డేటా మూలం"],
+      gu: ["મોડું", "લાઇવ ભાવ", "ડેટા સ્રોત"],
+    },
+    answer: (lang, ctx) => {
+      if (ctx.loading || !ctx.stocks.length) {
+        return {
+          en: "The market data is still loading — give it a few seconds, then ask me again.",
+          te: "మార్కెట్ డేటా ఇంకా లోడ్ అవుతోంది — కొన్ని సెకన్లు ఆగి మళ్లీ అడగండి.",
+          gu: "માર્કેટનો ડેટા હજુ આવી રહ્યો છે. થોડી વાર રાહ જુઓ, પછી ફરી પૂછો.",
+        }[lang];
+      }
+      if (ctx.sampleMode) {
+        return withDisclaimer(
+          lang,
+          {
+            en: "Right now the app is showing sample data — the live feed failed, so these figures are illustrative only, not real prices. Press Refresh data at the top to retry the live feed.",
+            te: "ప్రస్తుతం యాప్ నమూనా డేటా చూపిస్తోంది — లైవ్ ఫీడ్ విఫలమైంది, కాబట్టి ఈ సంఖ్యలు ఉదాహరణకు మాత్రమే, నిజమైన ధరలు కావు. లైవ్ ఫీడ్ మళ్లీ ప్రయత్నించడానికి పైన Refresh data నొక్కండి.",
+            gu: "અત્યારે એપ નમૂનાનો ડેટા બતાવે છે — લાઇવ ફીડ નિષ્ફળ ગઈ છે, એટલે આ આંકડા ફક્ત ઉદાહરણ માટે છે, સાચા ભાવ નથી. લાઇવ ફીડ ફરી અજમાવવા ઉપરનું Refresh data દબાવો.",
+          }[lang],
+        );
+      }
+      return withDisclaimer(
+        lang,
+        {
+          en: `Prices here are delayed — free Yahoo Finance data, not live. The numbers on screen are as of ${ctx.dataAsOf || "today"}. Fundamentals come from Screener.in, news from Google News. If a value is missing, the app says 'Not available' instead of guessing. Press Refresh data at the top for the latest pull.`,
+          te: `ఇక్కడ ధరలు ఆలస్యమైనవి — ఉచిత Yahoo Finance డేటా, లైవ్ కాదు. స్క్రీన్‌పై సంఖ్యలు ${ctx.dataAsOf || "నేటి"} నాటివి. ప్రాథమిక అంశాలు Screener.in నుంచి, వార్తలు Google News నుంచి వస్తాయి. ఏ విలువ అందుబాటులో లేకపోతే యాప్ ఊహించకుండా 'Not available' అని చెబుతుంది. తాజా డేటా కోసం పైన ఉన్న Refresh data నొక్కండి.`,
+          gu: `અહીં ભાવ મોડા છે — મફત Yahoo Finance ડેટા, લાઇવ નહીં. સ્ક્રીન પરના આંકડા ${ctx.dataAsOf || "આજના"} છે. મૂળભૂત આંકડા Screener.in પરથી, સમાચાર Google News પરથી આવે છે. કોઈ મૂલ્ય ન મળે તો એપ અનુમાન લગાવવાને બદલે 'Not available' કહે છે. તાજા ડેટા માટે ઉપરનું Refresh data દબાવો.`,
+        }[lang],
+      );
+    },
+  },
+  {
+    id: "universe",
+    keywords: {
+      en: ["universe", "200 stocks", "which stocks", "coverage", "how many stocks"],
+      te: ["యూనివర్స్", "200 స్టాక్‌లు", "ఎన్ని స్టాక్‌లు"],
+      gu: ["યુનિવર્સ", "200 શેર", "કેટલા શેર"],
+    },
+    answer: fixed({
+      en: "The app scores a fixed list of 200 NSE stocks: 49 from NIFTY 50, 50 from NIFTY Next 50, and 101 liquid midcaps. NIFTY 50 has 49 names here because Tata Motors left after its October 2025 split — Yahoo lists the old symbol as delisted. One extra midcap keeps the total at 200. You can see the full list on the Rankings page, under The 200-stock universe.",
+      te: "యాప్ 200 NSE స్టాక్‌ల స్థిర జాబితాను స్కోరు చేస్తుంది: NIFTY 50 నుంచి 49, NIFTY Next 50 నుంచి 50, 101 లిక్విడ్ మిడ్‌క్యాప్‌లు. అక్టోబర్ 2025 విభజన తర్వాత Tata Motors వెళ్లిపోవడంతో NIFTY 50లో ఇక్కడ 49 పేర్లు ఉన్నాయి — పాత గుర్తు డీలిస్ట్ అయినట్టు Yahoo చెబుతుంది. మరో మిడ్‌క్యాప్‌తో మొత్తం 200 అవుతుంది. పూర్తి జాబితా Rankings పేజీలో '200 స్టాక్‌ల యూనివర్స్' కింద చూడవచ్చు.",
+      gu: "એપ 200 NSE શેરની નક્કી યાદીને સ્કોર કરે છે: NIFTY 50માંથી 49, NIFTY Next 50માંથી 50 અને 101 લિક્વિડ મિડકેપ. ઓક્ટોબર 2025ના વિભાજન પછી Tata Motors ગયો એટલે NIFTY 50માં અહીં 49 નામ છે — Yahoo જૂનું સિમ્બોલ ડિલિસ્ટેડ બતાવે છે. એક વધારાના મિડકેપથી કુલ 200 થાય છે. આખી યાદી Rankings પેજમાં '200 શેરનું યુનિવર્સ' નીચે જોઈ શકો છો.",
+    }),
   },
   {
     id: "limits",
@@ -573,7 +732,11 @@ export function buildLiveSnapshot(
   const vixIx = ctx.indices.find((i) => i.symbol === "^INDIAVIX");
   const vix = vixIx && vixIx.price ? `${Math.round(vixIx.price)}` : "—";
   lines.push(`${L.market}: ${regime}. ${take.breadthPct}% ${L.uptrend}, ${L.avgScore} ${take.avgScore}/100. ${L.vix}: ${vix}.`);
-  const top = ctx.signals.slice(0, 5);
+  // Hard rule (assessment §2D, same as the UI): never voice a confident
+  // signal when the data is incomplete or stale — sample mode or under
+  // half the universe loaded means no top-signal lines at all.
+  const trustedSignals = ctx.sampleMode || ctx.stocks.length < 100 ? [] : ctx.signals;
+  const top = trustedSignals.slice(0, 5);
   if (top.length) {
     lines.push(
       `${L.topSignals}: ` +
@@ -621,6 +784,20 @@ export function buildLiveSnapshot(
   }
   lines.push(
     "Backtests: no backtest result is stored in this session — backtests run on demand in the Backtest view over 2 years of real daily bars. Never invent a backtest result; if asked, explain what a backtest would show and how to run it.",
+  );
+  // Phase 1 trust grounding — the product itself, so Genie can explain
+  // it verbally: methodology, data honesty, universe, positioning.
+  lines.push(
+    "How scores work (say this in plain words, never other weights): composite 0–100 = Momentum 30%, Value 20%, Quality 20%, S&D setup 30%. Momentum is 1/3/6-month price moves, trend and RSI. Value is where the price sits in its 52-week range — the free feed has no P/E, so that half is neutral (50/100), never guessed. Quality is trend, 6-month return and volatility (ATR). S&D setup is whether the price is in a demand zone, where buyers stepped in before. A stock becomes a research opportunity only at score 45+, in a demand zone, not in a downtrend. A score does NOT mean the company is good, cheap or safe — it knows nothing about profits, debt or management. Full method: Learn page, 'How scores work'.",
+  );
+  lines.push(
+    `Data honesty: prices are delayed free Yahoo Finance data (as of ${ctx.dataAsOf || "—"} IST); ${ctx.stocks.length} of 200 universe stocks loaded${ctx.sampleMode ? "; SAMPLE DATA — the live feed failed, figures are illustrative only" : ""}. When data is incomplete or stale, hide confident scores and say so plainly. P/E, dividend yield and market cap are NOT in the free price feed, so scores use no company financials — only price, trend and range. Fundamentals (Screener.in) exist only for stocks opened in Compare.`,
+  );
+  lines.push(
+    "Universe: 200 NSE stocks — 49 NIFTY 50 (Tata Motors out after the Oct 2025 demerger), 50 NIFTY Next 50, 101 liquid midcaps.",
+  );
+  lines.push(
+    "What IndiaInvest is: a research helper for self-directed Indian retail investors. Promise: know what you own, understand what changes, see what matters. It helps find financially healthy companies, understand risks before investing, and check whether investments stay healthy. Free now, paid plans later. Signals only, paper-only, never advice. A healthy company is judged on financial strength, growth, profitability, debt, cash flow, valuation and governance; risk flags include excessive debt, falling cash flow, deteriorating margins, high valuation and falling promoter holding — explain what each flag means from the tool data, never from invented figures.",
   );
   lines.push(`${L.paper}: ${L.cash} ${inr0(ctx.paper.cash)}, ${ctx.paper.positions.length} ${L.positions}.`);
   // What each number comes from, so the model can cite its sources
@@ -672,8 +849,9 @@ const LANG_NAME_EN: Record<Lang, string> = { en: "English", te: "Telugu", gu: "G
 export function buildLiveSystemInstruction(snapshot: string, lang: Lang): string {
   const language = LANG_NAME_EN[lang];
   return [
-    `You are Genie, the voice helper inside the IndiaInvest app (Indian stocks only: NSE/BSE). Reply in ${language}. Keep spoken replies short — one or two sentences where possible, plain numbers, no markdown, no lists unless asked.`,
-    `Use ONLY the numbers in the live snapshot below, and numbers returned by the tools. Never invent a price, score, entry, stop, target, fundamental or percentage. If a number is missing or the data has not loaded, say so plainly instead of guessing.`,
+    `You are Genie, the voice helper inside the IndiaInvest app (Indian stocks only: NSE/BSE). Reply in ${language}. Keep spoken replies short — one or two sentences where possible, plain numbers, no markdown, no lists unless asked. Speak for the ear: short plain-word sentences, never a long list read aloud. If the user wants more, offer to go deeper ("Want me to explain one part in detail?") and wait for them to ask.`,
+    `Use ONLY the numbers in the live snapshot below, and numbers returned by the tools. Never invent a price, score, entry, stop, target, fundamental or percentage. If a number is missing or the data has not loaded, say so plainly instead of guessing. When data is delayed, incomplete or missing, say so plainly instead of sounding confident — never present a stale number as fresh.`,
+    `When asked how a score is built, explain it in plain spoken words from the snapshot's methodology lines: the four parts, the weights, what each input means, and what a score does NOT mean. Never describe inputs or weights the snapshot does not list. When asked about a stock, explain it in plain words from its "explanation" in the tool result: why it appears, what is attractive, the warning signs, whether it looks expensive or reasonably valued, what to monitor, and what would change the view. For health and risk questions, explain what each flag means (debt, cash flow, margins, valuation, promoter holding, governance) from the tool data only — never from invented figures.`,
     `Cite the source and the details: when the user asks for fundamentals, a comparison, or details, give the actual figures with their source — fundamentals from Screener.in (with the as-of date in the tool result), prices and quotes from Yahoo Finance (with the IST as-of stamp), news from Google News RSS (outlet and IST time), backtest numbers from the app's own backtests, and signals and scores from the app's own scoring. Never give a bare signal or score without the underlying figures and their source when the question asks for fundamentals, a comparison, or details. If a figure's source or as-of date is missing from the data, say so instead of stating the figure as fact.`,
     `When the user asks about a stock's fundamentals, call getFundamentals with its ticker. To compare two stocks, call getComparison. For a screen ("stocks with P/E under 20", "RSI under 30"), call screenStocks — it runs over the app's real computed data; state how many stocks it covered. For a sector's detail, call getSector. For today's news, call getNews. For the paper portfolio, call getPaperPortfolio. For anything else not in the snapshot, call getMarketSnapshot.`,
     `These are screening signals, never investment advice and never a recommendation to buy or sell. Say that once in your first reply of the session, briefly, in ${language}. The app never places a live order — everything is paper trading with virtual money.`,
@@ -728,11 +906,18 @@ export function executeMarketSnapshot(
         supply: [stock.supplyLow, stock.supplyHigh],
         divYield: stock.divYield ?? null,
         marketCapCr: stock.marketCapCr ?? null,
+        // Plain-English explanation (Phase 1, lib/explain.ts) — the
+        // spoken answer for "why is this stock appearing / what are
+        // its risks". Never invents figures; states its data gaps.
+        explanation: renderExplanationText(explainStock(stock), "en"),
       };
     });
   }
   if (want("signals")) {
-    out.topSignals = ctx.signals.slice(0, 5).map((s) => ({
+    // Same hard rule as the UI and the snapshot: no confident signals
+    // on incomplete or sample data.
+    const trusted = ctx.sampleMode || ctx.stocks.length < 100 ? [] : ctx.signals;
+    out.topSignals = trusted.slice(0, 5).map((s) => ({
       symbol: s.symbol,
       score: s.score,
       entry: s.entry,
@@ -844,6 +1029,9 @@ export function stockTechnicals(s: Stock, priceAsOf?: string | null): Record<str
     supply: [s.supplyLow, s.supplyHigh],
     divYield: s.divYield ?? null,
     marketCapCr: s.marketCapCr ?? null,
+    // Plain-English explanation (Phase 1, lib/explain.ts) for spoken
+    // stock answers in Compare and Live Talk.
+    explanation: renderExplanationText(explainStock(s), "en"),
   };
 }
 
@@ -1027,7 +1215,7 @@ export function executePaperPortfolio(ctx: GenieContext): Record<string, unknown
 export function answerQuestion(text: string, ctx: GenieContext, appLang: Lang, forceLang?: Lang): { text: string; lang: Lang } {
   const lang = forceLang ?? detectLang(text, appLang);
   const stock = findStock(text, ctx.stocks);
-  if (stock) return { text: stockAnswer(stock, lang), lang };
+  if (stock) return { text: stockAnswer(stock, lang, text), lang };
   const lower = text.toLowerCase();
   let best: Intent | null = null;
   let bestHits = 0;
