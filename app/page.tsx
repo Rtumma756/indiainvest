@@ -22,6 +22,7 @@ import type { MarketNewsResult } from "../lib/market-news";
 import Genie from "../components/Genie";
 import { marketStatus, MARKET_HOURS, NSE_HOLIDAYS_2026, NSE_WEEKEND_FESTIVALS_2026 } from "../lib/holidays";
 import { inr, inr0, mcapCr, pct, num } from "../lib/format";
+import PremarketCard from "../components/PremarketCard";
 import type { Bar, GttTrigger, IndexQuote, PaperPosition, PaperState, PaperTrade, RuleCondition, SavedRule, Signal, Stock } from "../lib/types";
 
 type View = "dashboard" | "signals" | "rankings" | "compare" | "sectors" | "screens" | "backtest" | "paper" | "rules" | "learn";
@@ -676,6 +677,7 @@ function DashboardView(props: {
         <p className="mb-0">{t("appTagline")}</p>
       </div>
       <Disclaimer text={t("disclaimerMain")} />
+      <PremarketCard t={t} />
       {props.sampleMode && (
         <div className="alert alert-info disclaimer" role="alert">{t("sampleData")}</div>
       )}
