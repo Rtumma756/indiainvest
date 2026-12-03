@@ -1,0 +1,226 @@
+# IndiaInvest quality bar — the good aspects, kept
+
+This file is the permanent record of what is good about IndiaInvest and must
+never be lost to a new fix. IndiaInvest is a facilitator tool, never
+investment advice: signals only, paper-only. Every item is covered by the
+regression suite (`tests/regression-checklist.md`,
+`scripts/regression-smoke.mjs`), and no fix or update ships unless the
+suite is green. Items marked **[phone]** cannot be verified without his
+phone — they are never claimed verified by a code or live-site check alone.
+Last updated: Dec 3, 2026.
+
+Positioning (assessment Dec 2, 2026): **"Know what you own. Understand
+what changes. See what matters."** Audience confirmed Dec 2, 08:10:
+self-directed Indian retail investors. Objective confirmed the same day:
+both — the best free product AND commercial potential.
+
+## Never advice, never live (standing rules — never drop)
+
+1. **Signals only, paper-only, never advice.** Everything is signals /
+   screening results / hypothetical backtests. No broker is connected,
+   no live order is ever placed, nothing auto-executes. (README;
+   `lib/tiers.ts` holds tier flags only — no billing, no paywall, no
+   accounts, no database.)
+2. **Disclaimers on every page.** Signal, strategy, portfolio, compare
+   and backtest views each carry the disclaimer: informational and
+   educational only, not investment advice; past performance and
+   backtests do not guarantee future results; paper trading only.
+   (`app/page.tsx` Disclaimer components; `lib/i18n.ts`
+   `disclaimerMain`.)
+3. **Personal mode relaxes nothing about execution.** Personal mode is
+   the default and is primarily for his own use; it relaxes only the
+   tailoring of signals to his own holdings and goals — never the
+   execution ban.
+4. **Indian stocks only.** NSE and BSE exclusively — no US or Canadian
+   stocks anywhere in it. Universe: 200 NSE stocks — NIFTY 50 (49
+   names; Tata Motors out after its Oct 2025 demerger until the new
+   Yahoo symbol is confirmed) + NIFTY Next 50 + liquid midcaps.
+   (`lib/universe.ts`; README.)
+
+## Data trust (never drop)
+
+1. **Hard trust rule: never show a confident signal on thin or sample
+   data.** If the feed fails and the app is in sample mode, or fewer
+   than half the universe loaded (<100/200), signal cards are withheld;
+   a partial load is labelled partial. (`lib/explain.ts`
+   `signalsTrust`; Phase 1, live Dec 2.)
+2. **Data stamps everywhere.** Every dataset carries its last-updated
+   time, its source, and its depth (daily bars actually served, e.g.
+   61/199). A labelled sample fallback is shown instead of fake live
+   data when Yahoo is unreachable. (Phase 1, live Dec 2.)
+3. **Breadth is real, from real bars.** Breadth was stuck at ~0% and
+   was fixed Dec 2 to a score trend from real 2-year bars: 0.0% →
+   30.7% (61/199) on the live fix.
+4. **Zone wording is decided by actual distance, not by the zone
+   label.** In-zone → "in"; within 3% of the zone edge →
+   "just above/below by X%"; further → "X% above/below".
+   (`lib/explain.ts` `NEAR_ZONE_PCT = 3`.) RELIANCE at ₹1,349.10 vs
+   its supply zone ₹1,184–₹1,204.3 reads "12% above its supply zone",
+   never "near". Reconciliation commit `d32a2d4` (Dec 2); confirmed
+   live by the parent browser check Dec 2, 9:05 a.m. EST.
+5. **Every pre-market value carries its time and basis.** GIFT Nifty
+   vs NIFTY 50 close, GIFT vs its own previous close, per-chip as-of
+   IST times and day-change bases (close dates and values) are all
+   shown, so a move across loads is explainable, never a mystery.
+   (Reconciliation commit `d32a2d4`; confirmed live Dec 2, 9:05 a.m.
+   EST — GIFT 25,806.50 vs NIFTY close 25,670.00, 2 Dec 2026, chips
+   with per-chip as-of times.)
+6. **Methodology is published and agrees everywhere.** The engine, the
+   methodology page, the stock detail view and Genie all state the same
+   four weights — see "Scoring" below. The one real confusion hazard,
+   the second weight set, is labelled as what it is: the Compare
+   composite (see item 3 under Scoring). (Reconciliation commit
+   `d32a2d4`; confirmed live Dec 2, 9:05 a.m. EST.)
+
+## Scoring & methodology (never drop)
+
+1. **Four weights, one set: Momentum 30 / Value 20 / Quality 20 /
+   S&D setup 30.** Score 0–100. Published at Learn → "How scores
+   work" in EN/TE/GU (`lib/i18n.ts` `methWeights`), in the engine
+   (`lib/engine.ts` `scoreStock`), and in Genie (`lib/genie.ts`).
+2. **Value is honest about what the free feed lacks.** The Yahoo v7
+   quote endpoint 401s without auth, so P/E, dividend yield and market
+   cap are unavailable from that feed; the value score is a price-based
+   proxy (where the price sits in its 52-week range) and the UI says so
+   — the missing half stays neutral, never guessed.
+3. **Compare has its own composite, labelled as such.** Compare
+   (2–4 stocks, 29 factors) blends Value 30 / Quality 25 / Momentum 25
+   / S&D 20. The methodology page states this explicitly and the
+   Compare footer is prefixed "Compare composite weights:" — the two
+   weight sets must never be confused. (`lib/genie.ts`, `lib/i18n.ts`
+   `methCompareNote`.)
+4. **A research opportunity has a rule, not a feeling.** Score 45+,
+   in a demand zone, and not in a downtrend. A score does NOT mean the
+   company is good, cheap or safe — it knows nothing about profits,
+   debt or management. Genie says this in plain words.
+5. **Every stock explains itself.** Each stock carries a plain-English
+   explanation: why it appears, what is attractive, what the warning
+   signs are, and what to monitor. (Phase 1, live Dec 2; `lib/explain.ts`.)
+6. **Backtests are labelled hypothetical and tested honestly.**
+   Walk-forward on real 2-year daily bars from Yahoo Finance (tune on
+   the first half, test on the unseen second half), with overfit
+   flagging. A strategy that only works in-sample is flagged, not
+   hidden. (README; `app/page.tsx` "Walk-forward testing, honestly".)
+
+## Pre-market signal card (never drop)
+
+1. **Verdict first, then reason, then supporting checks** — the answer
+   in about 2 seconds. (User direction, Dec 2.)
+2. **Fixed thresholds: ±0.5%.** GIFT Nifty move vs the previous NIFTY 50
+   close: above +0.5% → gap-up, −0.5% to +0.5% → flat, below −0.5% →
+   gap-down. (`lib/premarket.ts` `VERDICT_UP` / `VERDICT_DOWN`.)
+3. **Leads the dashboard.** The card is the first thing on the
+   dashboard. Fixed Dec 2, live the same day.
+4. **At most 4 chips** (FII, VIX, Brent, US futures), coloured by what
+   the move means for India — Brent up is red (costlier crude), VIX up
+   is red (more fear) — not by the raw direction of the number.
+   Refreshes every 10 minutes and again at 9:15:30 IST after the
+   pre-open. (`components/PremarketCard.tsx`.)
+5. **Futures basis is visible.** GIFT Nifty is a futures contract and
+   normally trades at a small premium to the NIFTY 50 spot close; the
+   expanded view shows GIFT vs its own previous close so nobody is
+   misled by the basis.
+
+## Genie — Talk only (never drop)
+
+1. **Talk only: voice, no typing.** User rule, Nov 29, 2026. Gemini
+   Live first, browser-voice fallback. There is NO typing fallback: if
+   no voice path works, Genie says so in plain words.
+   (`components/Genie.tsx` header comment; no text input in the
+   component.)
+2. **Talk is ephemeral.** Transcripts live in memory only for the
+   session and are discarded when the session ends; every Talk starts
+   fresh. (User rule, Nov 29; `components/Genie.tsx`.)
+3. **Grounded in the app's own research, never invented.** Genie
+   answers from the app's own research/curation and live app data
+   (Screener.in fundamentals with source and as-of date, technicals,
+   scores, zones); figures carry their source. If fundamentals are not
+   loaded, the answer says so — it never invents them.
+   (User rule, Nov 29; `lib/genie-live.ts` tool descriptions.)
+4. **Trilingual: EN/TE/GU.** English, Telugu, Gujarati — same Talk
+   path in all three.
+5. **Live voice confirmed by his phone test Nov 29: "It's good".**
+   His bar, unchanged since: live talk quality must be as good as
+   Muse, ChatGPT or Claude voice. **[phone]** — only his phone test
+   proves this; a deploy check never does.
+6. **Free tier, session-capped.** Gemini Live $0 in EN/TE/GU; the
+   client reconnects proactively before the server session cap
+   (`lib/genie-live.ts` `LIVE_MAX_SESSION_MS`). Paid cliff ~$0.84/mo
+   at 60 min (Nov 29). See open note on the cap figure.
+
+## Product shape — the five groups (never drop)
+
+Nav cut Dec 2 (assessment §6; commit `bd8f276`): 10+ items → **5 groups,
+no screen lost**. Every screen lives in exactly one group.
+(`app/page.tsx` `NAV_GROUPS`.)
+
+1. **Home** — dashboard, daily Analyst Take, market news, breadth.
+2. **Discover** — signals, rankings, sectors (21), screens & flags.
+3. **My Portfolio** — paper trading (virtual ₹10,00,000), Company
+   Health, Risk Detector, Thesis Tracker, watchlists.
+4. **AI Research** — research assistant on Genie Talk-only, Compare.
+5. **Learn & Tools** — Learn (methodology, tax), backtest, no-code
+   rule builder.
+
+Phase 2 (live Dec 2, commit `5c0f371`): Company Health report
+(`lib/health.ts`), Risk Detector (`lib/risk.ts`), Thesis Tracker
+(`lib/thesis.ts`). Phase 3 (live Dec 2, commit `9a8a43e`): watchlists,
+monitoring, alerts (`lib/watchlist.ts`). Phase 4 (live Dec 2, commit
+`eb2f23b`): AI Research Assistant on Genie Talk-only.
+
+Paper trading keeps its shape: virtual ₹10,00,000, paper buys/sells,
+holdings, trade journal, GTT-style triggers (target + stop, checked on
+refresh), basket paper-buy, no-code rule builder, P&L with Indian tax
+estimates (STCG 20%, LTCG 12.5% above ₹1.25 lakh/year, STT 0.1%
+delivery, +4% cess) labelled informational only. Language toggle
+EN/TE/GU in the header, persisted in localStorage; tickers, names and
+numbers stay as-is.
+
+## Honest limits (recorded, not hidden — a fix must not pretend them away)
+
+- Yahoo v7 quote 401s without auth: no P/E, dividend yield or market
+  cap from that feed. Screener.in supplies fundamentals.
+- EV/EBITDA, analyst ratings, PCR, FII/DII still unavailable.
+- Tata Motors out of the NIFTY 50 basket (Oct 2025 demerger — 49 names)
+  until the new Yahoo symbol is confirmed.
+- First-load fundamentals take ~60s.
+- The five-factor methodology text the Dec 2 live check reported was
+  never found in the repo, git history or live chunks — the real hazard
+  was the second (Compare) weight set, now labelled (see Data trust 6).
+  Do not re-raise the five-factor text as a live bug without new
+  evidence.
+
+## Still needs his phone test **[phone]**
+
+- Genie research voice (Phase 4 answers spoken back, grounded in live
+  app data).
+- Thesis wizard swipe.
+- Alerts firing for real (watchlist/monitoring alerts, Phase 3).
+
+## Open notes (not blockers)
+
+- Session-cap figure: MEMORY records a 15-min free-tier cap (Nov 29);
+  the code's proactive-resumption cap is 9 min
+  (`LIVE_MAX_SESSION_MS = 9 * 60 * 1000` in `lib/genie-live.ts`). The
+  15-min figure may be the server cap the 9-min resumption works under.
+  Confirm which number the user should be told before stating a cap.
+- The assessment (Dec 2) also recommended renaming "Today's Buy
+  Signals" to "Research Opportunities" and "Analyst Take" to "Market
+  Brief", and a SEBI-specialist review of the business model and
+  presentation. Neither is done; both are his call, not a regression
+  item.
+
+## Process rule (user, Dec 3 — applies to ALL products)
+
+New fixes must never compromise the basics. Regression test cases run
+after EACH fix or any update to hold the good aspects above. The suite
+is the gate: **no fix or update ships unless the regression suite is
+green.** Run it with:
+
+```bash
+npm run test:regression   # static invariants + live smoke check
+```
+
+Phone-test items are checked by him on his phone and recorded in
+`tests/regression-checklist.md` — never marked green from a deploy
+check alone.
