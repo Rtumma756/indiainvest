@@ -37,6 +37,33 @@
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
+/** One quarter from the Screener.in quarterly-results table. */
+export interface QuarterData {
+  label: string; // e.g. "Sep 2026"
+  /** Sales, ₹ crore. */
+  salesCr: number | null;
+  /** Net profit, ₹ crore. */
+  netProfitCr: number | null;
+  /** Operating profit margin, %. */
+  opmPct: number | null;
+  /** Earnings per share, ₹. */
+  eps: number | null;
+}
+
+/**
+ * Quarterly results from the same Screener.in company page — the
+ * `#quarters` table, standalone figures. Latest quarter is the last
+ * column; the previous quarter is one column back; the year-ago
+ * quarter is four columns back. Null when the table is missing or
+ * has no usable sales row — the UI then says results are unavailable
+ * instead of summarising numbers it does not have.
+ */
+export interface QuarterlyResults {
+  latest: QuarterData;
+  prevQuarter: QuarterData | null;
+  yearAgo: QuarterData | null;
+}
+
 export interface Fundamentals {
   symbol: string;
   pe: number | null;
@@ -63,6 +90,9 @@ export interface Fundamentals {
   fcfCr: number | null;
   /** Promoter holding, latest quarter, %. */
   promoter: number | null;
+  /** Quarterly results (latest / previous / year-ago quarter), or null
+   *  when the Screener.in quarterly table could not be read. */
+  quarterly: QuarterlyResults | null;
   /** Headline tone, -100..+100, rule-based on Google News titles. */
   newsTone: number | null;
   newsToneLabel: string | null;
@@ -137,6 +167,76 @@ function rowByLabel(rows: TableRow[], label: string): TableRow | undefined {
 function lastNum(row: TableRow | undefined): number | null {
   if (!row || !row.nums.length) return null;
   return toNum(row.nums[row.nums.length - 1]);
+}
+
+interface AlignedRow {
+  label: string;
+  /** One entry per data column, positionally aligned with `labels`
+   *  (null where the cell is empty or non-numeric — a gap never
+   *  shifts later columns). */
+  values: (number | null)[];
+}
+
+interface AlignedTable {
+  /** Data-column labels (first cell of the header row is the empty
+   *  row-label column and is dropped). */
+  labels: string[];
+  rows: AlignedRow[];
+}
+
+/**
+ * A table inside the section with the given id, parsed with column
+ * alignment kept: every row keeps one value per data column, so a
+ * missing cell cannot silently shift the quarter a figure belongs
+ * to. Defensive: empty table when the section or table is missing.
+ */
+function sectionTable(html: string, sectionId: string): AlignedTable {
+  const i = html.indexOf(`id="${sectionId}"`);
+  if (i < 0) return { labels: [], rows: [] };
+  const seg = html.slice(i, i + 60000);
+  const tm = seg.match(/<table[\s\S]*?<\/table>/);
+  if (!tm) return { labels: [], rows: [] };
+  const trs = tm[0].match(/<tr[\s\S]*?<\/tr>/g) ?? [];
+  if (!trs.length) return { labels: [], rows: [] };
+  const cellsOf = (tr: string) =>
+    [...tr.matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)].map((m) => stripTags(m[1]));
+  const header = cellsOf(trs[0] ?? "");
+  const labels = header.slice(1).map((h) => h.trim()).filter(Boolean);
+  const rows: AlignedRow[] = [];
+  for (const tr of trs.slice(1)) {
+    const cells = cellsOf(tr);
+    if (!cells.length) continue;
+    const label = cells[0].replace(/\+$/, "").trim();
+    if (!label) continue;
+    rows.push({ label, values: cells.slice(1).map((c) => toNum(c)) });
+  }
+  return { labels, rows };
+}
+
+/** Quarterly results from the `#quarters` table. Null when the table
+ *  is missing, has fewer than two quarter columns, or has no usable
+ *  sales row — never a partial quarter stitched from wrong columns. */
+function parseQuarterly(html: string): QuarterlyResults | null {
+  const table = sectionTable(html, "quarters");
+  const n = table.labels.length;
+  if (n < 2) return null;
+  const row = (label: string) => table.rows.find((r) => r.label === label);
+  const sales = row("Sales");
+  if (!sales || sales.values[n - 1] == null) return null;
+  const at = (r: AlignedRow | undefined, col: number): number | null =>
+    r && col >= 0 && col < r.values.length ? r.values[col] : null;
+  const quarter = (col: number): QuarterData => ({
+    label: table.labels[col] ?? "",
+    salesCr: at(sales, col),
+    netProfitCr: at(row("Net Profit"), col),
+    opmPct: at(row("OPM %"), col),
+    eps: at(row("EPS in Rs"), col),
+  });
+  return {
+    latest: quarter(n - 1),
+    prevQuarter: quarter(n - 2),
+    yearAgo: n >= 5 ? quarter(n - 5) : null,
+  };
 }
 
 /** Top-ratios list (#top-ratios): label -> first number in that row. */
@@ -284,6 +384,7 @@ export async function fetchFundamentals(symbol: string, displayName?: string): P
 
   const fund: Fundamentals = {
     symbol: sym,
+    quarterly: parseQuarterly(page),
     pe,
     pb: price != null && bookValue != null && bookValue !== 0 ? Math.round((price / bookValue) * 100) / 100 : null,
     divYield: ratios["Dividend Yield"] ?? null,

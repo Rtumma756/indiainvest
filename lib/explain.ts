@@ -84,7 +84,7 @@ export type ZonePosition =
   | { side: "justAbove" | "above"; pct: number }
   | { side: "justBelow" | "below"; pct: number };
 
-function zonePosition(price: number, low: number, high: number): ZonePosition {
+export function zonePosition(price: number, low: number, high: number): ZonePosition {
   if (price >= low && price <= high) return { side: "in" };
   if (price > high) {
     const pct = ((price - high) / high) * 100;

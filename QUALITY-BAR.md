@@ -7,7 +7,7 @@ regression suite (`tests/regression-checklist.md`,
 `scripts/regression-smoke.mjs`), and no fix or update ships unless the
 suite is green. Items marked **[phone]** cannot be verified without his
 phone — they are never claimed verified by a code or live-site check alone.
-Last updated: Dec 3, 2026.
+Last updated: Dec 4, 2026.
 
 Positioning (assessment Dec 2, 2026): **"Know what you own. Understand
 what changes. See what matters."** Audience confirmed Dec 2, 08:10:
@@ -144,9 +144,68 @@ both — the best free product AND commercial potential.
    Muse, ChatGPT or Claude voice. **[phone]** — only his phone test
    proves this; a deploy check never does.
 6. **Free tier, session-capped.** Gemini Live $0 in EN/TE/GU; the
-   client reconnects proactively before the server session cap
-   (`lib/genie-live.ts` `LIVE_MAX_SESSION_MS`). Paid cliff ~$0.84/mo
-   at 60 min (Nov 29). See open note on the cap figure.
+   client reconnects proactively at 9 minutes
+   (`lib/genie-live.ts` `LIVE_MAX_SESSION_MS = 9 * 60 * 1000`), so
+   a long Talk is handed over before any server session cap can cut
+   it off. Paid cliff ~$0.84/mo at 60 min (Nov 29). The figure to
+   tell the user is the 9-minute proactive reconnection — see
+   "Session-cap figure (resolved)" below.
+
+## Portfolio Health Monitor (never drop)
+
+Dec 4, 2026 — assessment Priority 3 (§4 + §5). Lives in **My
+Portfolio** (`phealth` view); no new top-level nav, no screen lost.
+
+1. **One verdict per holding: strengthened / holding / weakened /
+   cannot check.** Built from the thesis check (`lib/thesis.ts`),
+   the Company Health overall, and the price move since the paper
+   buy price. A thesis the user marked broken is always weakened.
+   (`lib/portfolio-health.ts` `monitorPortfolioHealth`.)
+2. **What changed since purchase is listed with numbers.** Price vs
+   buy price (with buy date), score vs the thesis's recorded score,
+   trend, zone position in the app's own zone wording (never "near"
+   for a far price — `lib/explain.ts` `zonePosition`), and the top
+   health concern. No starting score recorded → the view says so.
+3. **A verdict is withheld on thin or sample data.** No live price,
+   or the feed in sample mode → "Cannot check", never a confident
+   call. Fundamentals not loaded → the health read is price-only
+   and the view says so, per holding.
+4. **Portfolio-level concentration is shown, not hidden.** Sector
+   table (% of invested money per sector), largest holding and
+   largest sector, weighted daily move (ATR), holdings in a
+   downtrend, thesis counts, and the Risk Detector counts for the
+   same portfolio. Empty paper portfolio → an empty state that
+   points at Paper Trading, never a fake summary.
+
+## Results Intelligence (never drop)
+
+Dec 4, 2026 — assessment Priority 4 (§4). Lives in **Discover**
+(`results` view); no new top-level nav, no screen lost.
+
+1. **Real quarters only.** Latest / previous / year-ago quarter come
+   from the Screener.in quarterly-results table (`#quarters`) on the
+   same company page the fundamentals fetch already loads
+   (`lib/fundamentals.ts` `parseQuarterly`, column-aligned so a
+   missing cell can never shift a figure into the wrong quarter).
+   Verified Dec 4 against the live RELIANCE page: Sep 2026 sales
+   ₹1,72,408 cr, net profit ₹15,354 cr, OPM 13%, EPS ₹11.35.
+2. **Improved / deteriorated / flat, with the numbers.** Sales, net
+   profit, operating margin (percentage points) and EPS, each with
+   quarter-on-quarter and year-on-year change. Year-on-year is the
+   primary read; quarter-on-quarter only when no year-ago quarter
+   exists — and the view says which basis it used.
+3. **Expectations are never judged from this feed.** There are no
+   analyst estimates in the free feed, so the feature says so in
+   plain words (`RESULTS_EXPECTATIONS_NOTE`) instead of inventing a
+   "beat/miss". The comparison is against the previous quarter and
+   the same quarter last year.
+4. **Unavailable means unavailable.** When the quarterly table
+   cannot be loaded, the view says the results cannot be summarised
+   and calls it a data gap — never a fabricated summary.
+5. **What deserves attention is a list, not a call.** Margin
+   squeeze (sales up, profit down), margin falls, sales/profit/EPS
+   falls vs a year ago — each with its figure. Standalone figures;
+   source (Screener.in) and as-of date on every analysis.
 
 ## Product shape — the five groups (never drop)
 
@@ -166,7 +225,11 @@ Phase 2 (live Dec 2, commit `5c0f371`): Company Health report
 (`lib/health.ts`), Risk Detector (`lib/risk.ts`), Thesis Tracker
 (`lib/thesis.ts`). Phase 3 (live Dec 2, commit `9a8a43e`): watchlists,
 monitoring, alerts (`lib/watchlist.ts`). Phase 4 (live Dec 2, commit
-`eb2f23b`): AI Research Assistant on Genie Talk-only.
+`eb2f23b`): AI Research Assistant on Genie Talk-only. Dec 4: Portfolio
+Health Monitor (`lib/portfolio-health.ts`, My Portfolio) and Results
+Intelligence (`lib/results.ts` + quarterly parsing in
+`lib/fundamentals.ts`, Discover) — the two remaining assessment
+priorities (Priority 3 and 4, §4 + §5).
 
 Paper trading keeps its shape: virtual ₹10,00,000, paper buys/sells,
 holdings, trade journal, GTT-style triggers (target + stop, checked on
@@ -196,14 +259,27 @@ numbers stay as-is.
   app data).
 - Thesis wizard swipe.
 - Alerts firing for real (watchlist/monitoring alerts, Phase 3).
+- Portfolio Health Monitor: a real paper holding shows the right
+  verdict and the right "what changed" lines (price vs buy price,
+  score vs thesis, trend, zone).
+- Results Intelligence: a known stock (e.g. RELIANCE) shows the
+  latest quarter with the right QoQ/YoY figures, and a stock with
+  no quarterly table says so plainly.
+
+## Session-cap figure (resolved Dec 4, 2026)
+
+Verified in code: the client reconnects proactively at **9 minutes**
+(`LIVE_MAX_SESSION_MS = 9 * 60 * 1000` in `lib/genie-live.ts`), and
+the ephemeral Live token itself is minted with a 30-minute expiry
+(`app/api/genie-live-token/route.ts`). **No 15-minute server session
+cap exists anywhere in the codebase** — the 15-min figure recorded
+in MEMORY (Nov 29) has no source in code and must not be stated to
+the user. The correct thing to tell him: Talk reconnects itself
+before 9 minutes, so a long conversation is handed over, not cut
+off. If Google ever documents a server session cap, record the
+source here before quoting it.
 
 ## Open notes (not blockers)
-
-- Session-cap figure: MEMORY records a 15-min free-tier cap (Nov 29);
-  the code's proactive-resumption cap is 9 min
-  (`LIVE_MAX_SESSION_MS = 9 * 60 * 1000` in `lib/genie-live.ts`). The
-  15-min figure may be the server cap the 9-min resumption works under.
-  Confirm which number the user should be told before stating a cap.
 - The assessment (Dec 2) also recommended renaming "Today's Buy
   Signals" to "Research Opportunities" and "Analyst Take" to "Market
   Brief", and a SEBI-specialist review of the business model and

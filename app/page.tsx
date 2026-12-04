@@ -15,7 +15,9 @@ import {
 } from "../lib/compare";
 import { capCategory, displaySector, sectorStats, type CapCategory, type SectorStats } from "../lib/sectors";
 import type { Fundamentals } from "../lib/fundamentals";
-import { fetchFundamentalsCached, warmFundamentals } from "../lib/fundamentals-client";
+import { fetchFundamentalsCached, listCachedFundamentals, warmFundamentals } from "../lib/fundamentals-client";
+import { monitorPortfolioHealth, portfolioHealthLine, type HoldingHealth, type PortfolioHealthReport } from "../lib/portfolio-health";
+import { analyzeResults, type ResultsAnalysis } from "../lib/results";
 import { buildAnalystTake, type AnalystTake } from "../lib/analyst";
 import { fetchMarketNewsCached } from "../lib/market-news-client";
 import type { MarketNewsResult } from "../lib/market-news";
@@ -30,7 +32,7 @@ import { evaluateThesis, loadTheses, saveTheses, thesisStatusLine, type Thesis }
 import { checkRule, describeFired, describeRule, evaluateAlerts, loadAlertRules, loadFiredAlerts, loadWatchlists, saveAlertRules, saveFiredAlerts, saveWatchlists, type AlertKind, type AlertRule, type FiredAlert, type Watchlist } from "../lib/watchlist";
 import type { Bar, GttTrigger, IndexQuote, PaperPosition, PaperState, PaperTrade, RuleCondition, SavedRule, Signal, Stock } from "../lib/types";
 
-type View = "dashboard" | "signals" | "rankings" | "compare" | "sectors" | "screens" | "backtest" | "paper" | "rules" | "learn" | "health" | "risk" | "thesis" | "watchlists" | "research";
+type View = "dashboard" | "signals" | "rankings" | "compare" | "sectors" | "screens" | "backtest" | "paper" | "rules" | "learn" | "health" | "risk" | "thesis" | "watchlists" | "research" | "phealth" | "results";
 
 /** Five top-level groups (nav cut, assessment §6). Every screen lives
  *  in exactly one group; no screen is dropped, only re-homed. */
@@ -44,6 +46,7 @@ const NAV_GROUPS: { id: GroupId; labelKey: string; views: { id: View; labelKey: 
       { id: "rankings", labelKey: "navRankings" },
       { id: "sectors", labelKey: "navSectors" },
       { id: "screens", labelKey: "navScreens" },
+      { id: "results", labelKey: "navResults" },
     ],
   },
   {
@@ -54,6 +57,7 @@ const NAV_GROUPS: { id: GroupId; labelKey: string; views: { id: View; labelKey: 
       { id: "risk", labelKey: "navRisk" },
       { id: "thesis", labelKey: "navThesis" },
       { id: "watchlists", labelKey: "navWatchlists" },
+      { id: "phealth", labelKey: "navPortfolioHealth" },
     ],
   },
   {
@@ -75,7 +79,8 @@ const NAV_GROUPS: { id: GroupId; labelKey: string; views: { id: View; labelKey: 
 const GROUP_OF_VIEW: Record<View, GroupId> = {
   dashboard: "home",
   signals: "discover", rankings: "discover", sectors: "discover", screens: "discover",
-  paper: "portfolio", health: "portfolio", risk: "portfolio", thesis: "portfolio", watchlists: "portfolio",
+  paper: "portfolio", health: "portfolio", risk: "portfolio", thesis: "portfolio", watchlists: "portfolio", phealth: "portfolio",
+  results: "discover",
   compare: "research",
   research: "research",
   learn: "tools", backtest: "tools", rules: "tools",
@@ -367,6 +372,8 @@ function App() {
   const [theses, setTheses] = useState<Thesis[]>([]);
   // Phase 2 — Company Health: the stock the Health view is showing.
   const [healthSymbol, setHealthSymbol] = useState("RELIANCE");
+  // Results Intelligence: the stock the Results view is showing.
+  const [resultsSymbol, setResultsSymbol] = useState("RELIANCE");
   // Phase 3 — watchlists, alert rules, fired alerts (browser only).
   const [watchlists, setWatchlists] = useState<Watchlist[]>([]);
   const [alertRules, setAlertRules] = useState<AlertRule[]>([]);
@@ -859,6 +866,12 @@ function App() {
               firedAlerts={firedAlerts} setFiredAlerts={setFiredAlerts}
               pushToast={pushToast} onSelect={setDetail}
             />
+          )}
+          {view === "phealth" && (
+            <PortfolioHealthView t={t} paper={paper} stocks={stocks} theses={theses} loading={loading} onSelect={setDetail} onOpenPaper={() => setView("paper")} onOpenThesis={() => setView("thesis")} />
+          )}
+          {view === "results" && (
+            <ResultsView t={t} stocks={stocks} symbol={resultsSymbol} onSymbolChange={setResultsSymbol} loading={loading} onSelect={setDetail} />
           )}
           {view === "research" && (
             <ResearchView
@@ -1986,6 +1999,388 @@ function ThesisView(props: {
           );
         })}
       </div>
+    </div>
+  );
+}
+
+/* ---------------- Portfolio Health Monitor ---------------- */
+
+const PHEALTH_BADGE: Record<string, string> = {
+  strengthened: "bg-success",
+  holding: "bg-primary",
+  weakened: "bg-danger",
+  unknown: "bg-secondary",
+};
+
+function phealthVerdictKey(v: string): string {
+  return v === "strengthened" ? "phealthVerdictStrengthened" : v === "holding" ? "phealthVerdictHolding" : v === "weakened" ? "phealthVerdictWeakened" : "phealthVerdictUnknown";
+}
+
+function PortfolioHealthView(props: {
+  t: (k: string) => string;
+  paper: PaperState;
+  stocks: Stock[];
+  theses: Thesis[];
+  loading: boolean;
+  onSelect: (s: Stock) => void;
+  onOpenPaper: () => void;
+  onOpenThesis: () => void;
+}) {
+  const { t } = props;
+  const [funds, setFunds] = useState<Map<string, Fundamentals | null>>(new Map());
+  const [fundsLoading, setFundsLoading] = useState(false);
+  const symKey = props.paper.positions.map((p) => p.symbol).join(",");
+
+  // Fundamentals load on demand for the holdings only — the same
+  // Screener.in fetch Compare uses, client-cached 15 min. A holding
+  // whose fetch fails gets a price-only health read and a stated gap,
+  // never a guessed fundamental.
+  useEffect(() => {
+    if (!symKey) return;
+    let alive = true;
+    setFundsLoading(true);
+    const syms = symKey.split(",");
+    Promise.all(syms.map(async (sym) => {
+      const st = props.stocks.find((s) => s.symbol === sym);
+      if (!st) return [sym, null] as const;
+      const f = await fetchFundamentalsCached(st.yahoo, st.name);
+      return [sym, f] as const;
+    })).then((entries) => {
+      if (!alive) return;
+      setFunds(new Map(entries));
+      setFundsLoading(false);
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [symKey, props.stocks.length]);
+
+  const report: PortfolioHealthReport = useMemo(
+    () => monitorPortfolioHealth(props.paper, props.stocks, props.theses, funds),
+    [props.paper, props.stocks, props.theses, funds],
+  );
+
+  return (
+    <div>
+      <h1 className="h4">{t("phealthTitle")}</h1>
+      <p className="text-secondary">{t("phealthIntro")}</p>
+      <Disclaimer text={t("disclaimerMain")} />
+      {report.empty ? (
+        <div>
+          <div className="alert alert-info">{t("phealthEmpty")}</div>
+          <p className="small text-secondary">{t("phealthEmptyHint")}</p>
+          <button className="btn btn-sm btn-outline-primary" onClick={props.onOpenPaper}>{t("phealthViewPaper")}</button>
+        </div>
+      ) : (
+        <div data-testid="portfolio-health">
+          <div className="card mb-3 border-primary">
+            <div className="card-body">
+              <div className="d-flex justify-content-between flex-wrap gap-2 align-items-start">
+                <div>
+                  <h2 className="h5 mb-0">{t("phealthSummary")}</h2>
+                  <p className="small mb-0 mt-1">{portfolioHealthLine(report)}</p>
+                </div>
+                <span className={`badge ${report.allLive ? "bg-success" : "bg-warning text-dark"}`}>
+                  {report.allLive ? `${report.holdings.length} live` : "Some holdings without live data"}
+                </span>
+              </div>
+              <div className="row g-3 mt-2">
+                {[
+                  { label: t("riskTotalValue"), value: inr0(report.totalValue) },
+                  { label: t("riskInvested"), value: inr0(report.investedValue) },
+                  { label: t("riskCash"), value: `${inr0(report.cash)} (${report.cashPct.toFixed(0)}%)` },
+                  { label: t("riskHoldings"), value: String(report.holdings.length) },
+                ].map((c) => (
+                  <div className="col-6 col-lg-3" key={c.label}>
+                    <div className="card h-100"><div className="card-body py-2">
+                      <div className="small text-secondary">{c.label}</div>
+                      <div className="h6 mb-0">{c.value}</div>
+                    </div></div>
+                  </div>
+                ))}
+              </div>
+              <p className="small text-secondary mt-2 mb-0">
+                {t("riskHigh")}: {report.risk.highCount} · {t("riskMedium")}: {report.risk.mediumCount} · {t("riskLow")}: {report.risk.lowCount}
+                {report.weightedAtrPct != null ? ` · Holdings move ~${report.weightedAtrPct}% a day on average` : ""}
+                {report.downtrendCount ? ` · ${report.downtrendCount} in a downtrend` : ""}
+                {fundsLoading ? ` · ${t("phealthFundLoading")}` : ""}
+              </p>
+            </div>
+          </div>
+
+          <div className="card mb-3">
+            <div className="card-header fw-semibold">{t("phealthConcentration")}</div>
+            <div className="card-body">
+              {report.topHolding && (
+                <p className="small mb-1">{t("phealthTopHolding")}: <strong>{report.topHolding.symbol}</strong> — {report.topHolding.pct.toFixed(0)}% {t("phealthOfTotal")}.</p>
+              )}
+              {report.topSector && (
+                <p className="small mb-2">{t("phealthTopSector")}: <strong>{report.topSector.sector}</strong> — {report.topSector.pct.toFixed(0)}% {t("phealthSectorShare")}.</p>
+              )}
+              <div className="table-responsive">
+                <table className="table table-sm mb-0">
+                  <thead><tr><th>{t("navSectors")}</th><th className="text-end">Value</th><th className="text-end">Share</th><th>Holdings</th></tr></thead>
+                  <tbody>
+                    {report.sectors.map((s) => (
+                      <tr key={s.sector}>
+                        <td className="fw-semibold">{s.sector}</td>
+                        <td className="text-end">{inr0(s.value)}</td>
+                        <td className="text-end">{s.pctOfInvested.toFixed(0)}%</td>
+                        <td>{s.symbols.join(", ")}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {report.missingFundamentals.length > 0 && (
+                <p className="small text-secondary mb-0 mt-2">{t("phealthMissingFund")}: {report.missingFundamentals.join(", ")} — health reads for these are price-only until fundamentals load.</p>
+              )}
+            </div>
+          </div>
+
+          <h2 className="h5">{t("phealthHoldingsTitle")}</h2>
+          {report.holdings.map((h: HoldingHealth) => {
+            const st = props.stocks.find((x) => x.symbol === h.symbol);
+            return (
+              <div className="card mb-3" key={h.symbol} data-testid={`holding-health-${h.symbol}`}>
+                <div className="card-body">
+                  <div className="d-flex justify-content-between flex-wrap gap-2 align-items-start">
+                    <div>
+                      <h3 className="h6 mb-0">
+                        {st ? <button className="btn btn-link p-0 h6 mb-0" onClick={() => props.onSelect(st)}>{h.symbol} — {h.name}</button> : `${h.symbol} — ${h.name}`}
+                      </h3>
+                      <div className="small text-secondary">
+                        {h.sector} · {h.qty} @ {inr(h.avgPrice)} · {h.live ? `${inr(h.price)} (${h.pnlPct != null ? `${h.pnlPct >= 0 ? "+" : ""}${h.pnlPct}%` : "—"})` : "no live price"}
+                        {h.score != null ? ` · ${t("score")} ${h.score}/100` : ""}
+                        {h.health?.overallScore != null ? ` · Health ${h.health.overallScore}/100` : ""}
+                      </div>
+                    </div>
+                    <span className={`badge ${PHEALTH_BADGE[h.verdict]} fs-6`}>{t(phealthVerdictKey(h.verdict))}</span>
+                  </div>
+                  <p className="small mt-2 mb-1"><strong>{h.verdictLine}</strong></p>
+                  <p className="small text-secondary mb-1">{t("phealthThesisLine")}: {h.thesis && h.thesisCheck ? thesisStatusLine(h.thesisCheck) : h.thesis ? "Written — no live data to check it against." : "—"}</p>
+                  <h4 className="h6 mt-2 mb-1">{t("phealthWhatChanged")}</h4>
+                  <ul className="small mb-2 ps-3">{h.changes.map((c, i) => (<li key={i}>{c}</li>))}</ul>
+                  {h.riskFlags.length > 0 && (
+                    <div className="mb-2">
+                      <h4 className="h6 mb-1">{t("phealthRiskFlags")}</h4>
+                      <ul className="small mb-0 ps-3">{h.riskFlags.map((f) => (<li key={f.id}><strong>{f.title}</strong> — {f.detail}</li>))}</ul>
+                    </div>
+                  )}
+                  {h.dataGaps.length > 0 && (
+                    <div>
+                      <h4 className="h6 mb-1">{t("phealthGaps")}</h4>
+                      <ul className="small text-secondary mb-0 ps-3">{h.dataGaps.map((g, i) => (<li key={i}>{g}</li>))}</ul>
+                    </div>
+                  )}
+                  {!h.thesis && h.live && (
+                    <button className="btn btn-sm btn-outline-primary mt-2" onClick={props.onOpenThesis}>{t("phealthWriteThesis")}</button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {props.loading && <div className="alert alert-info">{t("loading")}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Results Intelligence ---------------- */
+
+const RESULTS_BADGE: Record<string, string> = {
+  stronger: "bg-success",
+  mixed: "bg-warning text-dark",
+  weaker: "bg-danger",
+  unknown: "bg-secondary",
+};
+
+function resultsVerdictKey(v: string | null): string {
+  return v === "stronger" ? "resultsVerdictStronger" : v === "mixed" ? "resultsVerdictMixed" : v === "weaker" ? "resultsVerdictWeaker" : "resultsVerdictUnknown";
+}
+
+function ResultsView(props: {
+  t: (k: string) => string;
+  stocks: Stock[];
+  symbol: string;
+  onSymbolChange: (sym: string) => void;
+  loading: boolean;
+  onSelect: (s: Stock) => void;
+}) {
+  const { t } = props;
+  const stock = props.stocks.find((s) => s.symbol === props.symbol) ?? props.stocks[0] ?? null;
+  const [fund, setFund] = useState<Fundamentals | null>(null);
+  const [fundLoading, setFundLoading] = useState(false);
+  const [fundTried, setFundTried] = useState(false);
+  const [checkedTick, setCheckedTick] = useState(0);
+
+  // Fundamentals load on demand for the picked stock only — the same
+  // Screener.in fetch Compare uses, client-cached 15 min. The
+  // quarterly table rides on that same fetch; when it is missing the
+  // analysis says so instead of summarising numbers it does not have.
+  useEffect(() => {
+    if (!stock) return;
+    let alive = true;
+    setFund(null);
+    setFundTried(false);
+    setFundLoading(true);
+    fetchFundamentalsCached(stock.yahoo, stock.name).then((f) => {
+      if (!alive) return;
+      setFund(f);
+      setFundTried(true);
+      setFundLoading(false);
+      setCheckedTick((v) => v + 1);
+    });
+    return () => { alive = false; };
+  }, [stock?.symbol]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const analysis: ResultsAnalysis | null = useMemo(
+    () => (stock ? analyzeResults(fund) : null),
+    [stock, fund],
+  );
+  const checked = useMemo(
+    () => listCachedFundamentals().filter((f) => f.quarterly),
+    [checkedTick], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  return (
+    <div>
+      <h1 className="h4">{t("resultsTitle")}</h1>
+      <p className="text-secondary">{t("resultsIntro")}</p>
+      <Disclaimer text={t("disclaimerMain")} />
+      <div className="card mb-3">
+        <div className="card-body d-flex gap-2 flex-wrap align-items-end">
+          <div>
+            <label className="form-label" htmlFor="results-pick">{t("resultsPick")}</label>
+            <select id="results-pick" className="form-select" style={{ minWidth: 260 }} value={stock?.symbol ?? ""} onChange={(e) => props.onSymbolChange(e.target.value)}>
+              {props.stocks.map((s) => (<option key={s.symbol} value={s.symbol}>{s.symbol} — {s.name}</option>))}
+            </select>
+          </div>
+          <span className="small text-secondary">{t("resultsPickHint")}</span>
+        </div>
+      </div>
+      {props.loading && !stock && <div className="alert alert-info">{t("loading")}</div>}
+      {!stock && !props.loading && <div className="alert alert-info">{t("resultsUnavailable")}</div>}
+      {fundLoading && <div className="alert alert-info">{t("resultsLoading")}</div>}
+      {stock && analysis && fundTried && !fundLoading && (
+        <div data-testid="results-intelligence">
+          {!analysis.available ? (
+            <div>
+              <div className="alert alert-warning">{analysis.verdictLine}</div>
+              {analysis.dataGaps.length > 0 && (
+                <div className="card mb-3">
+                  <div className="card-header fw-semibold">{t("resultsGaps")}</div>
+                  <div className="card-body">
+                    <ul className="small mb-0 ps-3">{analysis.dataGaps.map((g, i) => (<li key={i}>{g}</li>))}</ul>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div>
+              <div className="card mb-3 border-primary">
+                <div className="card-body">
+                  <div className="d-flex justify-content-between flex-wrap gap-2 align-items-start">
+                    <div>
+                      <h2 className="h5 mb-0">{analysis.symbol} — {stock.name}</h2>
+                      <div className="small text-secondary">
+                        Latest quarter {analysis.latestLabel}
+                        {analysis.prevLabel ? ` · previous ${analysis.prevLabel}` : ""}
+                        {analysis.yearAgoLabel ? ` · year ago ${analysis.yearAgoLabel}` : ""}
+                      </div>
+                    </div>
+                    <span className={`badge ${RESULTS_BADGE[analysis.verdict ?? "unknown"]} fs-6`}>{t(resultsVerdictKey(analysis.verdict))}</span>
+                  </div>
+                  <p className="small mt-2 mb-0"><strong>{analysis.verdictLine}</strong></p>
+                  <p className="small text-secondary mt-2 mb-0">
+                    {t("resultsAsOf")} {analysis.fetchedAt ? fmtIst(analysis.fetchedAt) : "—"} · {t("source")}: {analysis.source} (standalone figures)
+                  </p>
+                </div>
+              </div>
+              <div className="card mb-3">
+                <div className="card-header fw-semibold">{t("resultsTableLatest")}</div>
+                <div className="table-responsive">
+                  <table className="table table-sm mb-0">
+                    <thead><tr><th>{t("resultsTableMetric")}</th><th className="text-end">{analysis.latestLabel}</th><th className="text-end">{t("resultsTableQoQ")}</th><th className="text-end">{t("resultsTableYoY")}</th></tr></thead>
+                    <tbody>
+                      {analysis.metrics.map((m) => (
+                        <tr key={m.id}>
+                          <td className="fw-semibold">{m.label}</td>
+                          <td className="text-end">{m.latest}</td>
+                          <td className="text-end">{m.qoq != null ? `${m.qoq > 0 ? "+" : ""}${m.qoq}${m.id === "opm" ? " pp" : "%"}` : "—"}</td>
+                          <td className="text-end">{m.yoy != null ? `${m.yoy > 0 ? "+" : ""}${m.yoy}${m.id === "opm" ? " pp" : "%"}` : "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <div className="row g-3 mb-3">
+                <div className="col-md-4">
+                  <div className="card h-100 border-success">
+                    <div className="card-header fw-semibold text-success">{t("resultsImproved")}</div>
+                    <div className="card-body">
+                      {analysis.improved.length ? (
+                        <ul className="small mb-0 ps-3">{analysis.improved.map((s, i) => (<li key={i}>{s}</li>))}</ul>
+                      ) : <p className="small text-secondary mb-0">—</p>}
+                    </div>
+                  </div>
+                </div>
+                <div className="col-md-4">
+                  <div className="card h-100 border-danger">
+                    <div className="card-header fw-semibold text-danger">{t("resultsDeteriorated")}</div>
+                    <div className="card-body">
+                      {analysis.deteriorated.length ? (
+                        <ul className="small mb-0 ps-3">{analysis.deteriorated.map((s, i) => (<li key={i}>{s}</li>))}</ul>
+                      ) : <p className="small text-secondary mb-0">—</p>}
+                    </div>
+                  </div>
+                </div>
+                <div className="col-md-4">
+                  <div className="card h-100">
+                    <div className="card-header fw-semibold">{t("resultsFlat")}</div>
+                    <div className="card-body">
+                      {analysis.flat.length ? (
+                        <ul className="small mb-0 ps-3">{analysis.flat.map((s, i) => (<li key={i}>{s}</li>))}</ul>
+                      ) : <p className="small text-secondary mb-0">—</p>}
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div className="alert alert-info small">{t("resultsExpectations")}: {analysis.expectationsNote}</div>
+              {analysis.watchItems.length > 0 && (
+                <div className="card mb-3 border-warning">
+                  <div className="card-header fw-semibold text-warning">{t("resultsWatch")}</div>
+                  <div className="card-body">
+                    <ul className="small mb-0 ps-3">{analysis.watchItems.map((w, i) => (<li key={i}>{w}</li>))}</ul>
+                  </div>
+                </div>
+              )}
+              {analysis.dataGaps.length > 0 && (
+                <div className="card mb-3">
+                  <div className="card-header fw-semibold">{t("resultsGaps")}</div>
+                  <div className="card-body">
+                    <ul className="small mb-0 ps-3">{analysis.dataGaps.map((g, i) => (<li key={i}>{g}</li>))}</ul>
+                  </div>
+                </div>
+              )}
+              <button className="btn btn-sm btn-outline-primary" onClick={() => props.onSelect(stock)}>{t("viewAll")}</button>
+            </div>
+          )}
+        </div>
+      )}
+      {checked.length > 0 && (
+        <div className="card mt-3">
+          <div className="card-header fw-semibold">{t("resultsCheckedSession")}</div>
+          <div className="card-body">
+            {checked.map((f) => (
+              <button key={f.symbol} className="btn btn-sm btn-outline-secondary me-2 mb-2" onClick={() => props.onSymbolChange(f.symbol)}>
+                {f.symbol} · {f.quarterly!.latest.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

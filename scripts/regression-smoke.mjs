@@ -142,6 +142,54 @@ check("nav-five-groups", new Set(nav).size === 5, `found ${new Set(nav).size} gr
 for (const lib of ["lib/health.ts", "lib/risk.ts", "lib/thesis.ts", "lib/watchlist.ts"]) {
   check(`phase-lib-${lib}`, existsSync(join(ROOT, lib)));
 }
+// Portfolio Health Monitor + Results Intelligence (Dec 4): the two
+// remaining assessment priorities. Both are views inside the existing
+// 5 groups — phealth in My Portfolio, results in Discover.
+for (const lib of ["lib/portfolio-health.ts", "lib/results.ts"]) {
+  check(`phase-lib-${lib}`, existsSync(join(ROOT, lib)));
+}
+check(
+  "nav-phealth-results",
+  page.includes('{ id: "results", labelKey: "navResults" }') &&
+    page.includes('{ id: "phealth", labelKey: "navPortfolioHealth" }') &&
+    page.includes('phealth: "portfolio"') &&
+    page.includes('results: "discover"'),
+  "phealth must live in My Portfolio, results in Discover — no new top-level nav",
+);
+const fundLib = read("lib/fundamentals.ts");
+const resultsLib = read("lib/results.ts");
+const phealthLib = read("lib/portfolio-health.ts");
+check(
+  "results-quarterly-parser",
+  fundLib.includes('sectionTable(html, "quarters")') &&
+    fundLib.includes("interface QuarterlyResults") &&
+    fundLib.includes("yearAgo") &&
+    fundLib.includes("quarterly: parseQuarterly(page)"),
+  "quarterly results must come from the Screener #quarters table, column-aligned",
+);
+check(
+  "results-no-expectations",
+  resultsLib.includes("RESULTS_EXPECTATIONS_NOTE") &&
+    resultsLib.includes("cannot be judged") &&
+    resultsLib.includes("no analyst estimates"),
+  "expectations must never be judged — no analyst estimates in the free feed",
+);
+check(
+  "phealth-verdicts",
+  phealthLib.includes('"strengthened"') &&
+    phealthLib.includes('"weakened"') &&
+    phealthLib.includes("Cannot be checked") &&
+    phealthLib.includes("evaluateThesis") &&
+    phealthLib.includes("computeCompanyHealth"),
+  "verdicts must tie thesis + health together and withhold on no live data",
+);
+check(
+  "genie-session-cap-9min",
+  genieLive.includes("LIVE_MAX_SESSION_MS = 9 * 60 * 1000") &&
+    read("QUALITY-BAR.md").includes("No 15-minute server session") &&
+    !read("QUALITY-BAR.md").includes("15-min free-tier cap (Nov 29)"),
+  "cap figure is the verified 9-min proactive reconnection; the unverified 15-min figure must not be quoted",
+);
 check("quality-bar-exists", existsSync(join(ROOT, "QUALITY-BAR.md")));
 
 // ------------------------------------------------------------------ live
@@ -182,6 +230,39 @@ if (SKIP_LIVE) {
     }
     return Array.isArray(d.indices) && d.indices.length >= 1;
   });
+
+  // Fundamentals route: 200 with the Screener payload (symbol +
+  // quarterly block) when Screener answers; an honest 502
+  // { error: "no data" } when it does not. Either is a pass — a
+  // 500, a crash, or a 200 without the quarterly field is a FAIL.
+  // (Screener fetch can take ~10s+; the 60s timeout below covers it.)
+  try {
+    const res = await fetch(`${BASE_URL}/api/fundamentals?symbol=RELIANCE.NS&name=Reliance%20Industries`, { signal: AbortSignal.timeout(60000) });
+    const body = await res.text();
+    let d;
+    try {
+      d = JSON.parse(body);
+    } catch {
+      check("live-fundamentals-shape", false, "non-JSON response");
+      d = null;
+    }
+    if (d) {
+      if (res.status === 200) {
+        check(
+          "live-fundamentals-shape",
+          d.symbol === "RELIANCE" && d.quarterly && typeof d.quarterly.latest?.label === "string" && typeof d.quarterly.latest?.salesCr === "number",
+          `200 but no usable quarterly block: ${body.slice(0, 200)}`,
+        );
+      } else if (res.status === 502) {
+        check("live-fundamentals-shape", d.error === "no data", `502 with unexpected body: ${body.slice(0, 200)}`);
+        console.log("  (note: Screener unreachable from the deployment — honest 502, not a data bug)");
+      } else {
+        check("live-fundamentals-shape", false, `HTTP ${res.status}: ${body.slice(0, 200)}`);
+      }
+    }
+  } catch (e) {
+    check("live-fundamentals-shape", false, `fetch failed: ${e.message}`);
+  }
 }
 
 // ---------------------------------------------------------------- summary

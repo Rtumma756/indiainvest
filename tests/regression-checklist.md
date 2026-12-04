@@ -34,6 +34,12 @@ never marked green from a deploy check alone.
 | Genie grounded, never invents | `genie-grounded` |
 | Nav is 5 groups, no screen lost | `nav-five-groups` |
 | Phase 2–4 libs present (health, risk, thesis, watchlists) | `phase-lib-*` |
+| Portfolio Health + Results libs present | `phase-lib-portfolio-health`, `phase-lib-results` |
+| New views homed in their groups (phealth in My Portfolio, results in Discover) | `nav-phealth-results` |
+| Quarterly parser reads the Screener `#quarters` table, column-aligned | `results-quarterly-parser` |
+| Results never judges expectations (no analyst estimates in the feed) | `results-no-expectations` |
+| Portfolio Health verdicts exist and withhold on no live data | `phealth-verdicts` |
+| Genie session cap is the 9-min proactive reconnection (no 15-min figure in code) | `genie-session-cap-9min` |
 | QUALITY-BAR.md itself present | `quality-bar-exists` |
 
 ## Automated — live (scripts/regression-smoke.mjs)
@@ -43,6 +49,7 @@ never marked green from a deploy check alone.
 | Homepage loads | `live-homepage-200` |
 | Pre-market API: verdict in {gap-up, flat, gap-down, null}, ≤4 chips, GIFT move numeric when present | `live-premarket-shape` |
 | Indices API returns a list | `live-indices-shape` |
+| Fundamentals API: RELIANCE returns Screener data with a quarterly block (or an honest 502 when Screener is unreachable) | `live-fundamentals-shape` |
 
 Live data may be unavailable (Yahoo 401s, market closed) — these checks
 assert shape and honest labelling, never a particular price. A live
@@ -62,6 +69,8 @@ After each fix, spot-check on the live site (https://indiainvest.vercel.app):
 - [ ] Paper trading: virtual ₹10,00,000; GTT trigger and basket buy reachable; tax note says informational only.
 - [ ] Language toggle EN/TE/GU switches the UI chrome.
 - [ ] Backtest page labels results hypothetical and shows the walk-forward note.
+- [ ] My Portfolio → Portfolio Health: empty paper portfolio shows the empty state pointing at Paper Trading (no fake summary); with a holding, the verdict, "what changed" lines and sector table match the paper buy price/date.
+- [ ] Discover → Results Intelligence: RELIANCE shows the latest quarter with QoQ/YoY figures and the "expectations cannot be judged" note; a stock with no quarterly table says so plainly instead of a summary.
 
 ## Phone-test items — his phone only **[phone]**
 
@@ -71,6 +80,8 @@ After each fix, spot-check on the live site (https://indiainvest.vercel.app):
 | Genie research voice (Phase 4 answers spoken back, grounded) | Pending — never tested. |
 | Thesis wizard swipe | Pending — never tested. |
 | Alerts firing for real (watchlist/monitoring) | Pending — never tested. |
+| Portfolio Health Monitor on a real paper holding (verdict + "what changed" lines) | Pending — never tested. |
+| Results Intelligence on a known stock (latest quarter, QoQ/YoY figures) | Pending — never tested. |
 
 ## Known honest limits (not regressions — do not "fix" by hiding them)
 
