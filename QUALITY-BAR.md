@@ -7,7 +7,7 @@ regression suite (`tests/regression-checklist.md`,
 `scripts/regression-smoke.mjs`), and no fix or update ships unless the
 suite is green. Items marked **[phone]** cannot be verified without his
 phone — they are never claimed verified by a code or live-site check alone.
-Last updated: Dec 4, 2026.
+Last updated: Dec 5, 2026.
 
 Positioning (assessment Dec 2, 2026): **"Know what you own. Understand
 what changes. See what matters."** Audience confirmed Dec 2, 08:10:
@@ -231,6 +231,95 @@ Intelligence (`lib/results.ts` + quarterly parsing in
 `lib/fundamentals.ts`, Discover) — the two remaining assessment
 priorities (Priority 3 and 4, §4 + §5).
 
+## Dashboard quality benchmark (standing rule — user, Dec 5, 2026)
+
+The ChatGPT "Matter financial intelligence" dashboard
+(`~/workspace/docketca/DOCKETCA-MATTER-PAGE-REVIEW.md`,
+`~/workspace/docketca/DOCKETCA-FINANCIAL-INTELLIGENCE.md`) is the
+quality bar for **every** screen, dashboard, report and transition in
+this app: clean typography and hierarchy, generous spacing, restrained
+colour (one accent + muted neutrals, colour never the only signal), a
+visible value on every bar/segment, axes with units, every label fully
+legible at 390px (no truncated labels, no dropped chart labels, no
+clipped pills, no overflow), every figure computed live from the
+underlying data (never hard-coded showcase numbers), smooth
+transitions between screens and states. The DocketCA failure modes
+must never appear here: filter chips truncating ("Rese…"), bar-chart
+labels silently dropped, a status pill cut off at the right edge.
+
+How this app meets it (audited Dec 5, 2026 — headless Chromium,
+390px + desktop, all 17 views + stock-detail modal + Genie panel,
+0 overflow/clipping findings; phone tap-through still owed, see
+below):
+
+1. **Nav chips scroll with full labels, never truncate.** The group
+   row (`.mobile-nav`) and sub-nav (`.sub-nav`) are horizontally
+   scrollable with complete labels — the benchmark's own prescribed
+   fix for truncated chips. (`app/globals.css`.)
+2. **Score bars always show their value.** Every `ScoreBar` renders
+   "label — value/100" above the bar; sector cards, signal cards and
+   health views all use it. No bare bar anywhere.
+   (`app/page.tsx` `ScoreBar`.)
+3. **Badges and pills always carry text.** Zone badges read
+   "Demand Zone"/"Supply Zone" (short "Demand"/"Supply" on phones),
+   verdict badges read "Stronger quarter"/"Weakened" etc., risk
+   badges read "High"/"Medium"/"Low" — colour is never the only
+   signal.
+4. **Tables fit 390px or hide cleanly.** Top-20 hides Demand zone +
+   Compare below `md` and shortens the Risk:Reward header to "R:R";
+   Rankings hides Company, Sector, Cap, RSI, Div. yield, Compare
+   below `md` (and the rank #); the journal hides its Note and Value
+   columns below `md` and keeps its date on one line; Paper positions
+   hide Avg price below `md`; Screens and Flags hide Compare below
+   `md`; Watchlists hide Score + RSI below `md` and shorten the zone
+   badge. Rankings, Paper, Journal and Watchlists also use the
+   `.table-mobile-compact` phone style (0.85rem, tighter padding).
+   All columns return on desktop; hidden data stays one tap away in
+   the stock-detail modal. Empty-state rows use `colSpan` clamped by
+   the browser — verified, no overflow. (`app/page.tsx`,
+   `app/globals.css`; checks `benchmark-top20-mobile`,
+   `benchmark-rankings-mobile`, `benchmark-journal-nowrap`,
+   `benchmark-tables-compact`, `benchmark-screens-mobile`,
+   `benchmark-positions-mobile`, `benchmark-journal-value`,
+   `benchmark-watchlists-mobile`.)
+5. **Values never split from their units.** Results table cells are
+   `text-nowrap`, so "₹1,72,408 cr" stays on one line; the same rule
+   applies to QoQ/YoY cells. (Check `benchmark-results-nowrap`.)
+6. **Every chart carries visible values.** The pre-market 5-day
+   GIFT sparkline shows its live start → end values under the line,
+   computed from the same points; the GIFT price, move and basis sit
+   above it. (Check `benchmark-premarket-chart-values`.)
+7. **Labels are exact, never doubled.** EN `stopLoss` is "Stop-loss"
+   (it once read "Stop-loss (Stop-loss)"). TE/GU keep the
+   transliteration + "(Stop-loss)" form, which is intentional.
+   (Check `benchmark-stoploss-en`.)
+8. **Tax estimate stacks on phones.** STCG/LTCG/STT/total are one
+   per row below `sm`, two-across on `sm`, four-across on desktop.
+   (Check `benchmark-tax-stacks`.)
+9. **View switches animate.** `.app-content > div` fades/slides in
+   (0.22s) on mount — every group/view change — and the animation is
+   disabled under `prefers-reduced-motion`. (Check
+   `benchmark-view-transition`.)
+10. **Figures are computed, never showcased.** No hard-coded price,
+    quarter or score figure exists in `app/`, `lib/` or
+    `components/`; RELIANCE Sep 2026 (sales ₹1,72,408 cr, net profit
+    ₹15,354 cr, OPM 13%, EPS ₹11.35) renders from the live
+    Screener.in quarterly table. Disclaimers stay on every page.
+
+Accepted patterns (not gaps): the **Compare** factor table and the
+**Portfolio Health concentration** table scroll horizontally by
+design — a 2–4 stock side-by-side comparison cannot fit 390px
+without dropping a stock; every value is reachable by swipe and no
+pill is clipped. The **mobile nav / sub-nav** scrolls by design
+(see item 1). Upstream feed failures (Yahoo 401, Screener 502,
+news 503) are labelled honestly ("unavailable", "partial") and never
+rendered as fake data.
+
+**[phone]** — the benchmark's final proof is his phone: tap through
+dashboard → signals → rankings → results (RELIANCE) → paper →
+Portfolio Health at 390px and confirm nothing clips, every table
+reads fully, and the view change feels smooth.
+
 Paper trading keeps its shape: virtual ₹10,00,000, paper buys/sells,
 holdings, trade journal, GTT-style triggers (target + stop, checked on
 refresh), basket paper-buy, no-code rule builder, P&L with Indian tax
@@ -265,6 +354,10 @@ numbers stay as-is.
 - Results Intelligence: a known stock (e.g. RELIANCE) shows the
   latest quarter with the right QoQ/YoY figures, and a stock with
   no quarterly table says so plainly.
+- Dashboard quality benchmark (Dec 5): tap through dashboard →
+  signals → rankings → results (RELIANCE) → paper → Portfolio
+  Health at 390px — confirm nothing clips, every table reads fully,
+  and the view change feels smooth.
 
 ## Session-cap figure (resolved Dec 4, 2026)
 
@@ -283,8 +376,12 @@ source here before quoting it.
 - The assessment (Dec 2) also recommended renaming "Today's Buy
   Signals" to "Research Opportunities" and "Analyst Take" to "Market
   Brief", and a SEBI-specialist review of the business model and
-  presentation. Neither is done; both are his call, not a regression
-  item.
+  presentation. The signals rename was already done Dec 2 in Phase 1
+  (commit 3d52ad0; `lib/i18n.ts` `todaysSignals` / `navSignals` =
+  "Research Opportunities" — verified in git Dec 4); only the
+  "Analyst Take" → "Market Brief" rename and the SEBI review remain
+  his call, not regression items. Do not re-flag the signals rename
+  as undone or as a regression.
 
 ## Process rule (user, Dec 3 — applies to ALL products)
 

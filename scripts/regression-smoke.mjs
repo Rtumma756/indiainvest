@@ -192,6 +192,84 @@ check(
 );
 check("quality-bar-exists", existsSync(join(ROOT, "QUALITY-BAR.md")));
 
+// Dashboard quality benchmark (Dec 5, 2026 — DocketCA Matter review):
+// every label legible at 390px, tables fit or hide cleanly, every
+// chart/bar carries a visible value, smooth view transitions.
+const css = read("app/globals.css");
+const premarketTsx = read("components/PremarketCard.tsx");
+check("benchmark-stoploss-en", i18n.includes('stopLoss: "Stop-loss",') && !i18n.includes('stopLoss: "Stop-loss (Stop-loss)"'), "EN stop-loss label must not duplicate itself");
+check(
+  "benchmark-results-nowrap",
+  page.includes('<td className="text-end text-nowrap">{m.latest}</td>'),
+  "Results table values (₹1,72,408 cr) must never split from their unit",
+);
+check(
+  "benchmark-top20-mobile",
+  page.includes('d-none d-md-table-cell">{t("demandZone")}') &&
+    page.includes('d-none d-md-table-cell">{t("compareTray")}') &&
+    page.includes('d-md-none">R:R<'),
+  "Top-20 must fit 390px: zone + compare hidden on phones, R:R header shortened",
+);
+check(
+  "benchmark-rankings-mobile",
+  page.includes('d-none d-md-table-cell">{t("company")}') &&
+    page.includes('d-none d-md-table-cell">{t("sector")}') &&
+    page.includes('d-none d-md-table-cell">{t("compareTray")}') &&
+    page.includes('zoneDemandShort') &&
+    page.includes('zoneSupplyShort'),
+  "Rankings must fit 390px: secondary columns hidden on phones, zone badge shortened",
+);
+check(
+  "benchmark-journal-nowrap",
+  page.includes('<td className="text-nowrap">{j.date}</td>') &&
+    page.includes('d-none d-md-table-cell">{t("note")}'),
+  "Journal date must stay on one line; note column hidden on phones",
+);
+check(
+  "benchmark-tax-stacks",
+  page.includes('col-12 col-sm-6 col-md-3">{t("stcg")}'),
+  "Tax estimate must stack on phones, not cramp two-across",
+);
+check(
+  "benchmark-premarket-chart-values",
+  premarketTsx.includes("points[0][1]") && premarketTsx.includes("points[data.chart.points.length - 1][1]"),
+  "5-day GIFT sparkline must show live start → end values",
+);
+check(
+  "benchmark-view-transition",
+  css.includes("@keyframes view-in") && css.includes("prefers-reduced-motion: no-preference"),
+  "View switches must fade/slide in, with reduced-motion respected",
+);
+check(
+  "benchmark-tables-compact",
+  css.includes(".table-mobile-compact") &&
+    page.includes('table table-hover align-middle table-mobile-compact') &&
+    page.includes('table table-hover mb-0 table-mobile-compact') &&
+    page.includes('table table-sm table-hover mb-0 table-mobile-compact'),
+  "Rankings, Paper and Watchlists tables must use the compact phone style",
+);
+check(
+  "benchmark-screens-mobile",
+  page.includes('<th className="d-none d-md-table-cell">{t("compareTray")}</th>'),
+  "Screens + Flags tables must hide Compare on phones",
+);
+check(
+  "benchmark-positions-mobile",
+  page.includes('<th className="d-none d-md-table-cell">{t("avgPrice")}</th>'),
+  "Paper positions must hide Avg price on phones",
+);
+check(
+  "benchmark-journal-value",
+  page.includes('<th className="text-end d-none d-md-table-cell">{t("value")}</th>'),
+  "Journal must hide Value on phones",
+);
+check(
+  "benchmark-watchlists-mobile",
+  page.includes('<th className="text-end d-none d-md-table-cell">{t("score")}</th>') &&
+    page.includes('<th className="text-end d-none d-md-table-cell">{t("rsi")}</th>'),
+  "Watchlists must hide Score + RSI on phones",
+);
+
 // ------------------------------------------------------------------ live
 if (SKIP_LIVE) {
   console.log("\nLIVE — skipped (SKIP_LIVE=1)");

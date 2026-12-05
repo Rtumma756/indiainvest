@@ -1037,7 +1037,7 @@ function DashboardView(props: {
           <table className="table table-hover align-middle mb-0">
             <thead>
               <tr>
-                <th>#</th><th>{t("symbol")}</th><th>{t("company")}</th><th>{t("price")}</th><th>{t("score")}</th><th>{t("demandZone")}</th><th>{t("riskReward")}</th><th>{t("compareTray")}</th>
+                <th>#</th><th>{t("symbol")}</th><th>{t("company")}</th><th>{t("price")}</th><th>{t("score")}</th><th className="d-none d-md-table-cell">{t("demandZone")}</th><th><span className="d-md-none">R:R</span><span className="d-none d-md-inline">{t("riskReward")}</span></th><th className="d-none d-md-table-cell">{t("compareTray")}</th>
               </tr>
             </thead>
             <tbody>
@@ -1048,9 +1048,9 @@ function DashboardView(props: {
                   <td>{s.name}</td>
                   <td>{inr(s.price)}</td>
                   <td>{s.score}/100</td>
-                  <td>{inr(s.demandLow, 0)}–{inr(s.demandHigh, 0)}</td>
+                  <td className="d-none d-md-table-cell">{inr(s.demandLow, 0)}–{inr(s.demandHigh, 0)}</td>
                   <td>{s.rr}:1</td>
-                  <td><CompareButton t={t} symbol={s.symbol} inCompare={props.compareSyms.includes(s.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} /></td>
+                  <td className="d-none d-md-table-cell"><CompareButton t={t} symbol={s.symbol} inCompare={props.compareSyms.includes(s.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} /></td>
                 </tr>
               ))}
               {props.signalTrust === "withheld" && !props.loading && (
@@ -1369,29 +1369,29 @@ function RankingsView(props: { t: (k: string) => string; stocks: Stock[]; loadin
         </div>
       </div>
       <div className="table-responsive">
-        <table className="table table-hover align-middle">
+        <table className="table table-hover align-middle table-mobile-compact">
           <thead>
             <tr>
-              <th>#</th><th>{t("symbol")}</th><th>{t("company")}</th><th>{t("sector")}</th><th>{t("capCategory")}</th>
+              <th className="d-none d-md-table-cell">#</th><th>{t("symbol")}</th><th className="d-none d-md-table-cell">{t("company")}</th><th className="d-none d-md-table-cell">{t("sector")}</th><th className="d-none d-md-table-cell">{t("capCategory")}</th>
               <th className="text-end">{t("price")}</th><th className="text-end">{t("change")}</th>
-              <th className="text-end">{t("score")}</th><th className="text-end">{t("rsi")}</th><th>{t("zone")}</th><th className="text-end">{t("divYield")}</th><th>{t("compareTray")}</th>
+              <th className="text-end">{t("score")}</th><th className="text-end d-none d-md-table-cell">{t("rsi")}</th><th>{t("zone")}</th><th className="text-end d-none d-md-table-cell">{t("divYield")}</th><th className="d-none d-md-table-cell">{t("compareTray")}</th>
             </tr>
           </thead>
           <tbody>
             {filtered.slice(0, showN).map((s, i) => (
               <tr key={s.symbol} onClick={() => props.onSelect(s)} style={{ cursor: "pointer" }}>
-                <td>{i + 1}</td>
+                <td className="d-none d-md-table-cell">{i + 1}</td>
                 <td className="fw-semibold">{s.symbol}</td>
-                <td>{s.name}</td>
-                <td>{displaySector(s)}</td>
-                <td>{t(capLabelKey(capCategory(s)))}</td>
+                <td className="d-none d-md-table-cell">{s.name}</td>
+                <td className="d-none d-md-table-cell">{displaySector(s)}</td>
+                <td className="d-none d-md-table-cell">{t(capLabelKey(capCategory(s)))}</td>
                 <td className="text-end">{inr(s.price)}</td>
                 <td className={`text-end ${s.changePct >= 0 ? "text-success" : "text-danger"}`}>{pct(s.changePct)}</td>
                 <td className="text-end fw-semibold">{s.score}</td>
-                <td className="text-end">{s.rsi}</td>
-                <td><span className={`badge ${s.zone === "demand" ? "bg-success" : s.zone === "supply" ? "bg-danger" : "bg-secondary"}`}>{t(s.zone === "demand" ? "demandZone" : s.zone === "supply" ? "supplyZone" : "zone")}</span></td>
-                <td className="text-end">{s.divYield}%</td>
-                <td><CompareButton t={t} symbol={s.symbol} inCompare={props.compareSyms.includes(s.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} /></td>
+                <td className="text-end d-none d-md-table-cell">{s.rsi}</td>
+                <td><span className={`badge ${s.zone === "demand" ? "bg-success" : s.zone === "supply" ? "bg-danger" : "bg-secondary"}`}><span className="d-md-none">{t(s.zone === "demand" ? "zoneDemandShort" : s.zone === "supply" ? "zoneSupplyShort" : "zone")}</span><span className="d-none d-md-inline">{t(s.zone === "demand" ? "demandZone" : s.zone === "supply" ? "supplyZone" : "zone")}</span></span></td>
+                <td className="text-end d-none d-md-table-cell">{s.divYield}%</td>
+                <td className="d-none d-md-table-cell"><CompareButton t={t} symbol={s.symbol} inCompare={props.compareSyms.includes(s.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} /></td>
               </tr>
             ))}
             {!filtered.length && (
@@ -1441,7 +1441,7 @@ function ScreensView(props: {
               <div className="card-header fw-semibold">{t(sd.labelKey)}</div>
               <div className="table-responsive">
                 <table className="table table-sm table-hover mb-0">
-                  <thead><tr><th>{t("symbol")}</th><th>{t("price")}</th><th>{t("score")}</th><th>{t("reason")}</th><th>{t("compareTray")}</th></tr></thead>
+                  <thead><tr><th>{t("symbol")}</th><th>{t("price")}</th><th>{t("score")}</th><th>{t("reason")}</th><th className="d-none d-md-table-cell">{t("compareTray")}</th></tr></thead>
                   <tbody>
                     {(props.screens[sd.key] ?? []).slice(0, 10).map((row) => (
                       <tr key={row.symbol} style={{ cursor: "pointer" }} onClick={() => { const st = props.stocks.find((x) => x.symbol === row.symbol); if (st) props.onSelect(st); }}>
@@ -1449,7 +1449,7 @@ function ScreensView(props: {
                         <td>{inr(row.price)}</td>
                         <td>{row.score}</td>
                         <td className="small">{row.detail}</td>
-                        <td><CompareButton t={t} symbol={row.symbol} inCompare={props.compareSyms.includes(row.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} /></td>
+                        <td className="d-none d-md-table-cell"><CompareButton t={t} symbol={row.symbol} inCompare={props.compareSyms.includes(row.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} /></td>
                       </tr>
                     ))}
                     {!(props.screens[sd.key] ?? []).length && (
@@ -1468,7 +1468,7 @@ function ScreensView(props: {
           <p className="small text-secondary">{t("screensIntro")}</p>
           <div className="table-responsive">
             <table className="table table-sm table-hover mb-0">
-              <thead><tr><th>{t("symbol")}</th><th>{t("price")}</th><th>{t("flags")}</th><th>{t("compareTray")}</th></tr></thead>
+              <thead><tr><th>{t("symbol")}</th><th>{t("price")}</th><th>{t("flags")}</th><th className="d-none d-md-table-cell">{t("compareTray")}</th></tr></thead>
               <tbody>
                 {props.stocks.slice(0, 30).map((s) => {
                   const f = flagStock(s);
@@ -1478,7 +1478,7 @@ function ScreensView(props: {
                       <td className="fw-semibold">{s.symbol}</td>
                       <td>{inr(s.price)}</td>
                       <td><FlagChips flags={f} /></td>
-                      <td><CompareButton t={t} symbol={s.symbol} inCompare={props.compareSyms.includes(s.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} /></td>
+                      <td className="d-none d-md-table-cell"><CompareButton t={t} symbol={s.symbol} inCompare={props.compareSyms.includes(s.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} /></td>
                     </tr>
                   );
                 })}
@@ -2306,9 +2306,9 @@ function ResultsView(props: {
                       {analysis.metrics.map((m) => (
                         <tr key={m.id}>
                           <td className="fw-semibold">{m.label}</td>
-                          <td className="text-end">{m.latest}</td>
-                          <td className="text-end">{m.qoq != null ? `${m.qoq > 0 ? "+" : ""}${m.qoq}${m.id === "opm" ? " pp" : "%"}` : "—"}</td>
-                          <td className="text-end">{m.yoy != null ? `${m.yoy > 0 ? "+" : ""}${m.yoy}${m.id === "opm" ? " pp" : "%"}` : "—"}</td>
+                          <td className="text-end text-nowrap">{m.latest}</td>
+                          <td className="text-end text-nowrap">{m.qoq != null ? `${m.qoq > 0 ? "+" : ""}${m.qoq}${m.id === "opm" ? " pp" : "%"}` : "—"}</td>
+                          <td className="text-end text-nowrap">{m.yoy != null ? `${m.yoy > 0 ? "+" : ""}${m.yoy}${m.id === "opm" ? " pp" : "%"}` : "—"}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -2530,8 +2530,8 @@ function WatchlistsView(props: {
               <p className="small text-secondary mb-0">{t("wlEmpty")}</p>
             ) : (
               <div className="table-responsive">
-                <table className="table table-sm table-hover mb-0">
-                  <thead><tr><th>{t("symbol")}</th><th className="text-end">{t("price")}</th><th className="text-end">{t("change")}</th><th className="text-end">{t("score")}</th><th>{t("zone")}</th><th className="text-end">{t("rsi")}</th><th /></tr></thead>
+                <table className="table table-sm table-hover mb-0 table-mobile-compact">
+                  <thead><tr><th>{t("symbol")}</th><th className="text-end">{t("price")}</th><th className="text-end">{t("change")}</th><th className="text-end d-none d-md-table-cell">{t("score")}</th><th>{t("zone")}</th><th className="text-end d-none d-md-table-cell">{t("rsi")}</th><th /></tr></thead>
                   <tbody>
                     {active.symbols.map((sym) => {
                       const st = props.stocks.find((x) => x.symbol === sym);
@@ -2540,9 +2540,9 @@ function WatchlistsView(props: {
                           <td className="fw-semibold">{sym}{st ? <span className="text-secondary fw-normal small"> — {st.name}</span> : ""}</td>
                           <td className="text-end">{st ? inr(st.price) : "—"}</td>
                           <td className={`text-end ${st && st.changePct >= 0 ? "text-success" : "text-danger"}`}>{st ? pct(st.changePct) : "—"}</td>
-                          <td className="text-end">{st ? `${st.score}/100` : "—"}</td>
-                          <td>{st ? <span className={`badge ${st.zone === "demand" ? "bg-success" : st.zone === "supply" ? "bg-danger" : "bg-secondary"}`}>{t(st.zone === "demand" ? "demandZone" : st.zone === "supply" ? "supplyZone" : "zone")}</span> : "—"}</td>
-                          <td className="text-end">{st ? st.rsi : "—"}</td>
+                          <td className="text-end d-none d-md-table-cell">{st ? `${st.score}/100` : "—"}</td>
+                          <td>{st ? <span className={`badge ${st.zone === "demand" ? "bg-success" : st.zone === "supply" ? "bg-danger" : "bg-secondary"}`}><span className="d-md-none">{t(st.zone === "demand" ? "zoneDemandShort" : st.zone === "supply" ? "zoneSupplyShort" : "zone")}</span><span className="d-none d-md-inline">{t(st.zone === "demand" ? "demandZone" : st.zone === "supply" ? "supplyZone" : "zone")}</span></span> : "—"}</td>
+                          <td className="text-end d-none d-md-table-cell">{st ? st.rsi : "—"}</td>
                           <td><button className="btn btn-sm btn-outline-danger" onClick={(e) => { e.stopPropagation(); removeFromWatchlist(sym); }}>{t("delete")}</button></td>
                         </tr>
                       );
@@ -3776,8 +3776,8 @@ function PaperView(props: {
       <div className="card mb-3">
         <div className="card-header fw-semibold">{t("openPositions")}</div>
         <div className="table-responsive">
-          <table className="table table-hover mb-0">
-            <thead><tr><th>{t("symbol")}</th><th>{t("qty")}</th><th>{t("avgPrice")}</th><th>{t("price")}</th><th>{t("pnl")}</th><th /></tr></thead>
+          <table className="table table-hover mb-0 table-mobile-compact">
+            <thead><tr><th>{t("symbol")}</th><th>{t("qty")}</th><th className="d-none d-md-table-cell">{t("avgPrice")}</th><th>{t("price")}</th><th>{t("pnl")}</th><th /></tr></thead>
             <tbody>
               {paper.positions.map((p) => {
                 const cur = priceOf(p.symbol);
@@ -3786,7 +3786,7 @@ function PaperView(props: {
                   <tr key={p.symbol}>
                     <td className="fw-semibold">{p.symbol}</td>
                     <td>{num(p.qty, 4)}</td>
-                    <td>{inr(p.avgPrice)}</td>
+                    <td className="d-none d-md-table-cell">{inr(p.avgPrice)}</td>
                     <td>{inr(cur)}</td>
                     <td className={pnl >= 0 ? "text-success" : "text-danger"}>{pnl >= 0 ? "+" : ""}{inr0(pnl)}</td>
                     <td><button className="btn btn-sm btn-outline-danger" onClick={() => { setSellPos(p); setSellQty(p.qty); }}>{t("sellAll")}</button></td>
@@ -3850,10 +3850,10 @@ function PaperView(props: {
         <div className="card-body">
           <p className="small text-secondary">{t("taxIntro")}</p>
           <div className="row small">
-            <div className="col-6 col-md-3">{t("stcg")}: {inr0(taxRows.stcgGain)} → {t("estimatedTax")} {inr0(taxRows.stcgTax)}</div>
-            <div className="col-6 col-md-3">{t("ltcg")}: {inr0(taxRows.ltcgGain)} → {t("estimatedTax")} {inr0(taxRows.ltcgTax)}</div>
-            <div className="col-6 col-md-3">STT (0.1%): {inr0(taxRows.sttTotal)}</div>
-            <div className="col-6 col-md-3"><strong>{t("estimatedTax")}: {inr0(taxRows.totalTax)}</strong></div>
+            <div className="col-12 col-sm-6 col-md-3">{t("stcg")}: {inr0(taxRows.stcgGain)} → {t("estimatedTax")} {inr0(taxRows.stcgTax)}</div>
+            <div className="col-12 col-sm-6 col-md-3">{t("ltcg")}: {inr0(taxRows.ltcgGain)} → {t("estimatedTax")} {inr0(taxRows.ltcgTax)}</div>
+            <div className="col-12 col-sm-6 col-md-3">STT (0.1%): {inr0(taxRows.sttTotal)}</div>
+            <div className="col-12 col-sm-6 col-md-3"><strong>{t("estimatedTax")}: {inr0(taxRows.totalTax)}</strong></div>
           </div>
           <p className="small text-secondary mt-2 mb-0">{TAX_NOTE}</p>
         </div>
@@ -3861,18 +3861,18 @@ function PaperView(props: {
       <div className="card">
         <div className="card-header fw-semibold">{t("journal")}</div>
         <div className="table-responsive">
-          <table className="table table-sm table-hover mb-0">
-            <thead><tr><th>{t("date")}</th><th>{t("symbol")}</th><th>{t("status")}</th><th className="text-end">{t("qty")}</th><th className="text-end">{t("price")}</th><th className="text-end">{t("value")}</th><th>{t("note")}</th></tr></thead>
+          <table className="table table-sm table-hover mb-0 table-mobile-compact">
+            <thead><tr><th>{t("date")}</th><th>{t("symbol")}</th><th>{t("status")}</th><th className="text-end">{t("qty")}</th><th className="text-end">{t("price")}</th><th className="text-end d-none d-md-table-cell">{t("value")}</th><th className="d-none d-md-table-cell">{t("note")}</th></tr></thead>
             <tbody>
               {paper.journal.slice(0, 50).map((j) => (
                 <tr key={j.id}>
-                  <td>{j.date}</td>
+                  <td className="text-nowrap">{j.date}</td>
                   <td className="fw-semibold">{j.symbol}</td>
                   <td><span className={`badge ${j.side === "BUY" ? "bg-success" : "bg-danger"}`}>{j.side}</span></td>
                   <td className="text-end">{num(j.qty, 4)}</td>
                   <td className="text-end">{inr(j.price)}</td>
-                  <td className="text-end">{inr0(j.value)}</td>
-                  <td className="small">{j.note}</td>
+                  <td className="text-end d-none d-md-table-cell">{inr0(j.value)}</td>
+                  <td className="small d-none d-md-table-cell">{j.note}</td>
                 </tr>
               ))}
               {!paper.journal.length && <tr><td colSpan={7} className="text-secondary">{t("noTrades")}</td></tr>}

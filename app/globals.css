@@ -126,6 +126,25 @@ body, .card, .table, .btn, .nav-link, .sidebar-link, .form-control, .form-select
   max-width: 1200px;
 }
 
+/* View transitions: each screen fades/slides in once when it mounts, so
+ * switching groups or views never cuts hard. The animation runs on mount
+ * only (view roots mount on selection), never on data refreshes. */
+@media (prefers-reduced-motion: no-preference) {
+  .app-content > div { animation: view-in 0.22s ease-out; }
+}
+@keyframes view-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Compact tables on phones: tighter type + padding so data tables fit
+ * 390px without dropping a column (Rankings, Paper, Journal,
+ * Watchlists). Desktop keeps the comfortable spacing. */
+@media (max-width: 767.98px) {
+  .table-mobile-compact { font-size: 0.85rem; }
+  .table-mobile-compact th, .table-mobile-compact td { padding: 0.35rem 0.3rem; }
+}
+
 /* ---------------- Language toggle ---------------- */
 
 .lang-toggle .btn {

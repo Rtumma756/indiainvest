@@ -284,6 +284,11 @@ export default function PremarketCard({ t }: { t: (key: string) => string }) {
                 <div className="mb-2">
                   <div className="small text-secondary mb-1">{t("giftNiftyLabel")} · 5d</div>
                   <Chart points={data.chart.points} stroke={data.verdict === "gap-up" ? "#198754" : data.verdict === "gap-down" ? "#dc3545" : "#ffc107"} />
+                  {/* Visible values on the chart: first → last close of the
+                      5-day line, computed live from the same points. */}
+                  <div className="small text-secondary mt-1">
+                    {num(data.chart.points[0][1], 2)} → {num(data.chart.points[data.chart.points.length - 1][1], 2)}
+                  </div>
                 </div>
               )}
               {data.gift && (

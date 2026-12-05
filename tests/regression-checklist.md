@@ -41,6 +41,19 @@ never marked green from a deploy check alone.
 | Portfolio Health verdicts exist and withhold on no live data | `phealth-verdicts` |
 | Genie session cap is the 9-min proactive reconnection (no 15-min figure in code) | `genie-session-cap-9min` |
 | QUALITY-BAR.md itself present | `quality-bar-exists` |
+| Benchmark: EN stop-loss label not duplicated | `benchmark-stoploss-en` |
+| Benchmark: Results values never split from their unit | `benchmark-results-nowrap` |
+| Benchmark: Top-20 fits 390px (zone + compare hidden on phones, R:R short) | `benchmark-top20-mobile` |
+| Benchmark: Rankings fits 390px (secondary columns hidden, zone badge short) | `benchmark-rankings-mobile` |
+| Benchmark: Journal date on one line, note hidden on phones | `benchmark-journal-nowrap` |
+| Benchmark: Tax estimate stacks on phones | `benchmark-tax-stacks` |
+| Benchmark: 5-day GIFT sparkline shows live start → end values | `benchmark-premarket-chart-values` |
+| Benchmark: View switches fade/slide in, reduced-motion respected | `benchmark-view-transition` |
+| Benchmark: Rankings/Paper/Watchlists use compact phone table style | `benchmark-tables-compact` |
+| Benchmark: Screens + Flags hide Compare on phones | `benchmark-screens-mobile` |
+| Benchmark: Paper positions hide Avg price on phones | `benchmark-positions-mobile` |
+| Benchmark: Journal hides Value on phones | `benchmark-journal-value` |
+| Benchmark: Watchlists hide Score + RSI on phones | `benchmark-watchlists-mobile` |
 
 ## Automated — live (scripts/regression-smoke.mjs)
 
