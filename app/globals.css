@@ -556,3 +556,147 @@ body, .card, .table, .btn, .nav-link, .sidebar-link, .form-control, .form-select
   border-bottom: 1px solid var(--bs-border-color);
   background: var(--bs-body-bg);
 }
+
+/* ---------------- Landing page (front door, W6) ----------------
+ * Root URL only; the app itself lives at /app. One accent (green)
+ * + muted neutrals, large readable type, single column on phones.
+ * Entrance: fade/slide, disabled under prefers-reduced-motion. */
+
+.landing-nav {
+  position: sticky;
+  top: 0;
+  z-index: 1020;
+  background: var(--bs-body-bg);
+  border-bottom: 1px solid var(--bs-border-color);
+}
+
+.landing-brand {
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--bs-primary);
+}
+
+.landing-nav-link {
+  color: var(--bs-secondary-color);
+  text-decoration: none;
+  font-weight: 600;
+  align-self: center;
+}
+.landing-nav-link:hover { color: var(--bs-primary); }
+
+.landing-hero {
+  background: linear-gradient(135deg, #14532d 0%, #1a6b3c 55%, #f59e0b 130%);
+  color: #fff;
+}
+
+.landing-pill {
+  display: inline-block;
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  padding: 0.3rem 0.75rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+.landing-headline {
+  font-size: clamp(1.9rem, 6vw, 3.25rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  max-width: 20ch;
+}
+
+.landing-sub {
+  font-size: 1.15rem;
+  line-height: 1.5;
+  max-width: 52ch;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.landing-hero .btn-outline-light { border-width: 2px; font-weight: 600; }
+
+.landing-hero-note {
+  margin-top: 1rem;
+  margin-bottom: 0;
+  font-size: 0.95rem;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.landing-proof {
+  background: var(--bs-tertiary-bg);
+  border-bottom: 1px solid var(--bs-border-color);
+}
+
+.landing-stat {
+  font-size: 1.9rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--bs-primary);
+  line-height: 1.1;
+}
+
+.landing-stat-label {
+  font-size: 0.85rem;
+  color: var(--bs-secondary-color);
+  line-height: 1.35;
+}
+
+.landing-section { scroll-margin-top: 64px; }
+
+.landing-h2 {
+  font-size: 1.6rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.landing-steps { background: var(--bs-tertiary-bg); }
+
+.landing-card { border-radius: 0.9rem; }
+
+.landing-icon {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 0.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.25rem;
+  font-weight: 800;
+  background: rgba(26, 107, 60, 0.12);
+  color: var(--bs-primary);
+}
+
+.landing-step-n {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.25rem;
+  font-weight: 800;
+  background: var(--bs-primary);
+  color: #fff;
+}
+
+.landing-free-text { max-width: 52ch; }
+
+.landing-footer {
+  border-top: 1px solid var(--bs-border-color);
+  background: var(--bs-tertiary-bg);
+}
+
+.landing-cta { font-weight: 700; }
+
+/* Entrance animation: hero elements fade/slide in once. Motion is
+ * decoration, not content — off entirely for reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .landing-anim { animation: landing-in 0.45s ease-out both; }
+}
+@keyframes landing-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}

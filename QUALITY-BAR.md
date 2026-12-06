@@ -25,7 +25,7 @@ both — the best free product AND commercial potential.
    and backtest views each carry the disclaimer: informational and
    educational only, not investment advice; past performance and
    backtests do not guarantee future results; paper trading only.
-   (`app/page.tsx` Disclaimer components; `lib/i18n.ts`
+   (`app/app/page.tsx` Disclaimer components; `lib/i18n.ts`
    `disclaimerMain`.)
 3. **Personal mode relaxes nothing about execution.** Personal mode is
    the default and is primarily for his own use; it relaxes only the
@@ -100,7 +100,7 @@ both — the best free product AND commercial potential.
    Walk-forward on real 2-year daily bars from Yahoo Finance (tune on
    the first half, test on the unseen second half), with overfit
    flagging. A strategy that only works in-sample is flagged, not
-   hidden. (README; `app/page.tsx` "Walk-forward testing, honestly".)
+   hidden. (README; `app/app/page.tsx` "Walk-forward testing, honestly".)
 
 ## Pre-market signal card (never drop)
 
@@ -211,7 +211,7 @@ Dec 4, 2026 — assessment Priority 4 (§4). Lives in **Discover**
 
 Nav cut Dec 2 (assessment §6; commit `bd8f276`): 10+ items → **5 groups,
 no screen lost**. Every screen lives in exactly one group.
-(`app/page.tsx` `NAV_GROUPS`.)
+(`app/app/page.tsx` `NAV_GROUPS`.)
 
 1. **Home** — dashboard, daily Analyst Take, market news, breadth.
 2. **Discover** — signals, rankings, sectors (21), screens & flags.
@@ -230,6 +230,22 @@ Health Monitor (`lib/portfolio-health.ts`, My Portfolio) and Results
 Intelligence (`lib/results.ts` + quarterly parsing in
 `lib/fundamentals.ts`, Discover) — the two remaining assessment
 priorities (Priority 3 and 4, §4 + §5).
+
+## Landing page — front door (Dec 6, 2026)
+
+The root URL is a hero/landing page (W6 pattern: sticky nav, hero +
+dual CTA, proof band, feature cards, how-it-works in 3 steps, free
+note, closing CTA, minimal footer). The app itself lives at **/app**
+(`app/app/page.tsx`) — unchanged screens, data, seed and entry flow;
+the hero is only the front door, one click away via "Launch app".
+Proof figures derive from the app's own constants (`UNIVERSE.length`,
+`PAPER_START_CASH`), never hard-coded showcase numbers. The hero
+carries the same facilitator-only stance and disclaimer (signals only,
+paper-only, not investment advice, no broker, no live orders) and the
+free note (no paywall, no billing). Entrance animation fades/slides
+in and is disabled under `prefers-reduced-motion`. Covered by the
+regression suite (`hero-*` static checks + `live-hero-cta` /
+`live-app-200` live checks).
 
 ## Dashboard quality benchmark (standing rule — user, Dec 5, 2026)
 
@@ -259,7 +275,7 @@ below):
 2. **Score bars always show their value.** Every `ScoreBar` renders
    "label — value/100" above the bar; sector cards, signal cards and
    health views all use it. No bare bar anywhere.
-   (`app/page.tsx` `ScoreBar`.)
+   (`app/app/page.tsx` `ScoreBar`.)
 3. **Badges and pills always carry text.** Zone badges read
    "Demand Zone"/"Supply Zone" (short "Demand"/"Supply" on phones),
    verdict badges read "Stronger quarter"/"Weakened" etc., risk
@@ -276,7 +292,7 @@ below):
    `.table-mobile-compact` phone style (0.85rem, tighter padding).
    All columns return on desktop; hidden data stays one tap away in
    the stock-detail modal. Empty-state rows use `colSpan` clamped by
-   the browser — verified, no overflow. (`app/page.tsx`,
+   the browser — verified, no overflow. (`app/app/page.tsx`,
    `app/globals.css`; checks `benchmark-top20-mobile`,
    `benchmark-rankings-mobile`, `benchmark-journal-nowrap`,
    `benchmark-tables-compact`, `benchmark-screens-mobile`,

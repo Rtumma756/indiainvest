@@ -72,7 +72,8 @@ const engine = read("lib/engine.ts");
 const explain = read("lib/explain.ts");
 const premarket = read("lib/premarket.ts");
 const genieTsx = read("components/Genie.tsx");
-const page = read("app/page.tsx");
+const page = read("app/app/page.tsx");
+const hero = read("app/page.tsx");
 const genieLive = read("lib/genie-live.ts");
 
 // Scoring: one weight set everywhere (Momentum 30 / Value 20 / Quality 20 / S&D 30)
@@ -105,7 +106,7 @@ check(
   i18n.includes("Not investment advice") &&
     i18n.includes("Paper trading only — no live orders, no broker connected."),
 );
-check("disclaimer-on-pages", count("app/page.tsx", "<Disclaimer") >= 5, `found ${count("app/page.tsx", "<Disclaimer")} <Disclaimer uses`);
+check("disclaimer-on-pages", count("app/app/page.tsx", "<Disclaimer") >= 5, `found ${count("app/app/page.tsx", "<Disclaimer")} <Disclaimer uses`);
 check("paper-cash-10lakh", engine.includes("PAPER_START_CASH = 1000000"));
 check("universe-200", read("lib/universe.ts").includes("200 NSE-listed stocks"));
 check("no-kite-backbone", read("lib/yahoo.ts").includes("No Zerodha/Kite dependency"));
@@ -191,6 +192,44 @@ check(
   "cap figure is the verified 9-min proactive reconnection; the unverified 15-min figure must not be quoted",
 );
 check("quality-bar-exists", existsSync(join(ROOT, "QUALITY-BAR.md")));
+
+// Landing page (front door, W6 — Dec 6, 2026): the hero lives at
+// app/page.tsx, the app itself at app/app/page.tsx. The hero must
+// open the app in one click, carry the free note and the same
+// facilitator-only disclaimer, and animate only outside
+// prefers-reduced-motion.
+check("hero-links-app", hero.includes('href="/app"') && hero.includes("Launch app"), "hero must link to /app with a Launch app CTA");
+check(
+  "hero-three-steps",
+  hero.includes("See the signals") && hero.includes("Check the stock") && hero.includes("Practise paper-only"),
+  "hero must show how it works in 3 steps",
+);
+check(
+  "hero-features",
+  hero.includes("Top 20 buy signals") && hero.includes("Paper trading") && hero.includes("Genie"),
+  "hero must carry short feature cards",
+);
+check(
+  "hero-free-note",
+  hero.includes("Free now") && hero.includes("no paywall") && hero.includes("no billing"),
+  "hero must state the free note",
+);
+check(
+  "hero-disclaimer",
+  hero.includes("not investment advice") && hero.includes("Paper trading only") && hero.includes("no live order is ever placed"),
+  "hero must carry the facilitator-only disclaimer",
+);
+check(
+  "hero-computed-figures",
+  hero.includes("UNIVERSE.length") && hero.includes("PAPER_START_CASH"),
+  "hero proof figures must derive from the app's own constants, never hard-coded showcase numbers",
+);
+check(
+  "hero-reduced-motion",
+  read("app/globals.css").includes("@keyframes landing-in") && read("app/globals.css").includes("prefers-reduced-motion: no-preference"),
+  "hero entrance animation must be disabled for reduced motion",
+);
+check("app-at-app-route", existsSync(join(ROOT, "app/app/page.tsx")), "the app itself must live at /app");
 
 // Dashboard quality benchmark (Dec 5, 2026 — DocketCA Matter review):
 // every label legible at 390px, tables fit or hide cleanly, every
@@ -287,6 +326,8 @@ if (SKIP_LIVE) {
   };
 
   await liveCheck("live-homepage-200", `${BASE_URL}/`, (b) => b.length > 1000 && b.includes("IndiaInvest"));
+  await liveCheck("live-hero-cta", `${BASE_URL}/`, (b) => b.includes("Launch app") && b.includes('href="/app"'), "hero must render with a Launch app CTA to /app");
+  await liveCheck("live-app-200", `${BASE_URL}/app`, (b) => b.length > 1000 && b.includes("IndiaInvest"), "the app itself must load at /app");
   await liveCheck("live-premarket-shape", `${BASE_URL}/api/premarket`, (b) => {
     let d;
     try {

@@ -69,6 +69,9 @@ npm run build
 npm start   # http://localhost:3000
 ```
 
+The root URL (`/`) is the landing page; the app itself is at `/app`.
+Deploy: `git push` (Git-linked to Vercel — auto-deploys).
+
 ## Tech
 
 Next.js 16 + React 19 + TypeScript strict + Bootstrap 5.3.8. App shell,
