@@ -309,6 +309,113 @@ check(
   "Watchlists must hide Score + RSI on phones",
 );
 
+// Design-system pilot (Dec 6, 2026 — proposal §6.3 checklist items
+// 8–12 as static checks; items 1–7, 13 need the live browser / his
+// phone and live in tests/regression-checklist.md).
+const dsCss = read("app/design-system.css");
+const dsTokens = (() => { try { return JSON.parse(read("../design-system/tokens.json")); } catch { return null; } })();
+function cssVars(block) {
+  return new Set([...block.matchAll(/--([\w-]+)\s*:/g)].map((m) => m[1]));
+}
+const rootBlock = (dsCss.match(/:root\s*\{([\s\S]*?)\}/) || ["", ""])[1];
+const darkBlock = (dsCss.match(/\[data-bs-theme="dark"\][\s\S]*?\{([\s\S]*?)\}/) || ["", ""])[1];
+const rootVars = cssVars(rootBlock);
+const darkVars = cssVars(darkBlock);
+const missingDark = [...rootVars].filter((v) => !darkVars.has(v));
+check("ds-tokens-both-themes", rootVars.size > 10 && missingDark.length === 0, missingDark.length ? `tokens missing a dark value: ${missingDark.join(", ")}` : `${rootVars.size} tokens, all present in dark`);
+check("ds-tokens-accent", dsCss.includes("--brand-accent: #1a6b3c") && dsCss.includes("--brand-accent: #4ade80"), "IndiaInvest green #1a6b3c kept in light, lighter green on dark");
+check("ds-tokens-canonical", !!dsTokens && dsTokens.color.brand.accent.value === "#1a6b3c" && existsSync(join(ROOT, "../design-system/registry.json")) && existsSync(join(ROOT, "../design-system/CHANGELOG.md")), "tokens.json is the canonical source; registry + changelog exist");
+check(
+  "ds-app-copy-sync",
+  ["kpi-card.tsx", "data-table.tsx", "status-pill.tsx", "skeleton.tsx", "next-best-action.tsx", "animated-circular-progress.tsx", "bar-list.tsx", "use-reduced-motion.ts", "number-ticker.tsx", "cn.ts"].every((f) => {
+    try {
+      return read(`components/design-system/${f}`) === read(`../design-system/registry/${f}`);
+    } catch { return false; }
+  }),
+  "app working copy must match the canonical registry byte for byte",
+);
+check(
+  "ds-no-paid-deps",
+  !read("package.json").includes("@tremor/react") && !read("package.json").includes("recharts") && !read("package.json").includes('"motion"'),
+  "no @tremor/react (stale, React 18 peer), no Recharts/Motion runtime — hand-rolled SVG + rAF per §5.3 fallback",
+);
+check(
+  "ds-tailwind-prefix",
+  read("app/globals.css").includes('@import "tailwindcss/theme.css" layer(theme) prefix(tw);') &&
+    read("app/globals.css").includes('@import "tailwindcss/utilities.css" layer(utilities) prefix(tw);') &&
+    !read("app/globals.css").includes("preflight"),
+  "Tailwind v4 utilities only, tw: prefix, NO preflight (Bootstrap untouched)",
+);
+check(
+  "ds-reduced-motion",
+  read("components/design-system/use-reduced-motion.ts").includes("prefers-reduced-motion") &&
+    read("components/design-system/use-reduced-motion.ts").includes("hardwareConcurrency") &&
+    read("components/design-system/use-reduced-motion.ts").includes("deviceMemory") &&
+    read("app/layout.tsx").includes('data-reduce-motion') &&
+    css.includes("html[data-reduce-motion=\"true\"]"),
+  "reduced-motion path: media query + manual setting + low-end detection, wired to <html> and CSS",
+);
+check(
+  "ds-reduce-motion-toggle",
+  page.includes('t("reduceMotion")') && page.includes('aria-pressed={reducedMotion}') && page.includes("setMotionPreference"),
+  "top bar carries a Reduce motion toggle bound to the preference",
+);
+// Disclaimers on all three pilot screens (not just >= 5 globally).
+function viewSlice(name) {
+  const start = page.indexOf(`function ${name}(`);
+  if (start < 0) return "";
+  const next = page.indexOf("\nfunction ", start + 10);
+  return next < 0 ? page.slice(start) : page.slice(start, next);
+}
+check(
+  "ds-disclaimers-three-screens",
+  ["DashboardView", "PortfolioHealthView", "ResultsView"].every((v) => viewSlice(v).includes("<Disclaimer")),
+  "Dashboard, Portfolio Health and Results must each carry their disclaimer verbatim",
+);
+check(
+  "ds-i18n-new-keys-en",
+  i18n.includes('reduceMotion: "Reduce motion"') && i18n.includes('resultsBridge: "Net profit — previous quarter to latest"'),
+  "the two new pilot strings exist in EN (TE/GU fall back to EN — content gap flagged in the handover, not invented)",
+);
+check(
+  "ds-i18n-fallback",
+  read("lib/i18n.ts").includes("STRINGS.en[key] ?? key"),
+  "translate() falls back to EN for any key missing in TE/GU",
+);
+check(
+  "ds-figures-unchanged",
+  page.includes("monitorPortfolioHealth(props.paper, props.stocks, props.theses, funds)") &&
+    page.includes("inr0(report.totalValue)") &&
+    page.includes("inr0(report.investedValue)") &&
+    page.includes('analyzeResults(fund)'),
+  "Portfolio Health totals and Results analysis still come from the same lib engines — presentation only",
+);
+check(
+  "ds-kpi-countup",
+  page.includes("<KpiCard") && read("components/design-system/kpi-card.tsx").includes("NumberTicker") && read("components/design-system/number-ticker.tsx").includes("requestAnimationFrame"),
+  "index KPIs + health stats use KpiCard with a rAF count-up (<=1s, once per value change)",
+);
+check(
+  "ds-bridge-present",
+  page.includes('data-testid="results-bridge"') && page.includes("QoQBridge") && page.includes("profitBridge"),
+  "Results carries the one cause-and-effect addition: the QoQ net-profit bridge (Closewise pattern)",
+);
+check(
+  "ds-concentration-fill",
+  page.includes("<FillBar") && dsCss.includes(".ds-bar-fill") && dsCss.includes("scaleX"),
+  "sector concentration is an animated fill/bar treatment with the % always printed",
+);
+check(
+  "ds-skeletons",
+  page.includes("<Skeleton") && dsCss.includes(".ds-skeleton") && dsCss.includes("ds-shimmer"),
+  "skeleton loading preserves layout on dashboard (data depth) and Results",
+);
+check(
+  "ds-money-formatters",
+  page.includes('from "../../lib/format"') && read("lib/format.ts").includes("export function inr("),
+  "money/date still go through the existing lib/format.ts — no rewritten formatters",
+);
+
 // ------------------------------------------------------------------ live
 if (SKIP_LIVE) {
   console.log("\nLIVE — skipped (SKIP_LIVE=1)");
@@ -328,6 +435,7 @@ if (SKIP_LIVE) {
   await liveCheck("live-homepage-200", `${BASE_URL}/`, (b) => b.length > 1000 && b.includes("IndiaInvest"));
   await liveCheck("live-hero-cta", `${BASE_URL}/`, (b) => b.includes("Launch app") && b.includes('href="/app"'), "hero must render with a Launch app CTA to /app");
   await liveCheck("live-app-200", `${BASE_URL}/app`, (b) => b.length > 1000 && b.includes("IndiaInvest"), "the app itself must load at /app");
+  await liveCheck("live-ds-shell", `${BASE_URL}/app`, (b) => b.includes("Reduce motion") && b.includes("aria-pressed"), "design-system top bar (Reduce motion toggle) must render in the app shell");
   await liveCheck("live-premarket-shape", `${BASE_URL}/api/premarket`, (b) => {
     let d;
     try {

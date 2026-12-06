@@ -55,6 +55,39 @@ never marked green from a deploy check alone.
 | Benchmark: Journal hides Value on phones | `benchmark-journal-value` |
 | Benchmark: Watchlists hide Score + RSI on phones | `benchmark-watchlists-mobile` |
 
+## Design-system pilot (Dec 6, 2026 — proposal §6.3)
+
+Automated in `scripts/regression-smoke.mjs` (static unless noted):
+
+| Pilot item | Check id |
+|---|---|
+| Every token has a dark value | `ds-tokens-both-themes` |
+| Accent stays IndiaInvest green `#1a6b3c` (light) / `#4ade80` (dark) | `ds-tokens-accent` |
+| Canonical source exists (tokens.json, registry.json, CHANGELOG) | `ds-tokens-canonical` |
+| App working copy matches the canonical registry byte for byte | `ds-app-copy-sync` |
+| No paid deps; no @tremor/react, no Recharts/Motion runtime | `ds-no-paid-deps` |
+| Tailwind v4 utilities only, `tw:` prefix, no preflight | `ds-tailwind-prefix` |
+| Reduced-motion path: media query + manual setting + low-end detection | `ds-reduced-motion` |
+| Top-bar Reduce motion toggle | `ds-reduce-motion-toggle` |
+| Disclaimers on all three pilot screens | `ds-disclaimers-three-screens` |
+| New strings exist in EN (TE/GU fall back — content gap, not invented) | `ds-i18n-new-keys-en`, `ds-i18n-fallback` |
+| Figures unchanged — same lib engines, same formatters | `ds-figures-unchanged`, `ds-money-formatters` |
+| KPI count-up via KpiCard + rAF NumberTicker | `ds-kpi-countup` |
+| QoQ net-profit bridge on Results | `ds-bridge-present` |
+| Sector concentration animated fill bars | `ds-concentration-fill` |
+| Skeleton loading preserves layout | `ds-skeletons` |
+| Reduce-motion toggle renders in the live app shell | `live-ds-shell` (live) |
+
+Known pilot gaps (open, not regressions — see the pilot handover):
+- TE/GU translations missing for the two new strings (`reduceMotion`,
+  `resultsBridge`) — EN fallback renders meanwhile.
+- Tremor source was NOT copied in (upstream fetch failed + Recharts-bound);
+  the registry implements Tremor's visual language as hand-rolled SVG.
+- Recharts and Motion runtimes deliberately not installed (§5.3 fallback);
+  added JS is +11.9 kB gzip vs the pre-pilot baseline (budget 150 kB).
+- Phone proof still owed: 390px tap-through of all three pilot screens,
+  count-up/bridge/ring motion on his phone, dark-theme check on his phone.
+
 ## Automated — live (scripts/regression-smoke.mjs)
 
 | QUALITY-BAR item | Check id |

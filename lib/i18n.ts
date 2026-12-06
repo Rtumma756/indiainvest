@@ -53,6 +53,9 @@ const en: Dict = {
   language: "Language",
   darkMode: "Dark mode",
   lightMode: "Light mode",
+  // Design-system pilot (Dec 6, 2026): EN only so far — TE/GU entries
+  // are a content task; translate() falls back to EN meanwhile.
+  reduceMotion: "Reduce motion",
   asOf: "As of",
   source: "Source",
   liveData: "Live data — Yahoo Finance (free public source)",
@@ -731,6 +734,9 @@ const en: Dict = {
   resultsTableLatest: "Latest quarter",
   resultsTableQoQ: "vs previous quarter",
   resultsTableYoY: "vs a year ago",
+  // Design-system pilot (Dec 6, 2026): EN only so far — TE/GU entries
+  // are a content task; translate() falls back to EN meanwhile.
+  resultsBridge: "Net profit — previous quarter to latest",
   resultsCheckedSession: "Results checked this session",
   resultsAsOf: "Results as of",
   resultsGaps: "What the app cannot see",

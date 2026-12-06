@@ -1,3 +1,5 @@
+@import "tailwindcss/theme.css" layer(theme) prefix(tw);
+@import "tailwindcss/utilities.css" layer(utilities) prefix(tw);
 :root {
   --bs-primary: #1a6b3c;
   --bs-primary-rgb: 26, 107, 60;
@@ -36,6 +38,30 @@ body, .card, .table, .btn, .nav-link, .sidebar-link, .form-control, .form-select
 .score-bar { height: 8px; }
 .spark { display: block; }
 .disclaimer { font-size: 0.85rem; }
+
+/* Reduced motion (design system): EVERY in-app animation off — the
+ * view fade, landing entrance, Genie pulse/breathe, modal-in and
+ * wizard drift — and values render instantly. Sources: the media
+ * query, the manual "Reduce motion" toggle (html[data-reduce-motion]),
+ * or low-end detection (set by the inline script in layout.tsx). */
+@media (prefers-reduced-motion: reduce) {
+  .app-content > div, .landing-anim, .genie-fab, .genie-listening-on, .genie-speaking-on,
+  .genie-dots span, .modal-dialog-custom, .wizard-step-bg-1, .wizard-step-bg-2, .wizard-step-bg-3 {
+    animation: none !important;
+  }
+}
+html[data-reduce-motion="true"] .app-content > div,
+html[data-reduce-motion="true"] .landing-anim,
+html[data-reduce-motion="true"] .genie-fab,
+html[data-reduce-motion="true"] .genie-listening-on,
+html[data-reduce-motion="true"] .genie-speaking-on,
+html[data-reduce-motion="true"] .genie-dots span,
+html[data-reduce-motion="true"] .modal-dialog-custom,
+html[data-reduce-motion="true"] .wizard-step-bg-1,
+html[data-reduce-motion="true"] .wizard-step-bg-2,
+html[data-reduce-motion="true"] .wizard-step-bg-3 {
+  animation: none !important;
+}
 
 /* ---------------- App shell ---------------- */
 
@@ -88,9 +114,9 @@ body, .card, .table, .btn, .nav-link, .sidebar-link, .form-control, .form-select
 }
 
 .sidebar-link.active {
-  background: rgba(26, 107, 60, 0.12);
-  border-color: rgba(26, 107, 60, 0.35);
-  color: var(--bs-primary);
+  background: var(--success-bg);
+  border-color: var(--brand-accent);
+  color: var(--brand-accent);
   font-weight: 600;
 }
 

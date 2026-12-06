@@ -25,6 +25,14 @@ import Genie from "../../components/Genie";
 import { marketStatus, MARKET_HOURS, NSE_HOLIDAYS_2026, NSE_WEEKEND_FESTIVALS_2026 } from "../../lib/holidays";
 import { inr, inr0, mcapCr, pct, num } from "../../lib/format";
 import PremarketCard from "../../components/PremarketCard";
+import { KpiCard } from "../../components/design-system/kpi-card";
+import { DataTable } from "../../components/design-system/data-table";
+import { StatusPill } from "../../components/design-system/status-pill";
+import { Skeleton } from "../../components/design-system/skeleton";
+import { NextBestAction, type NextAction } from "../../components/design-system/next-best-action";
+import { AnimatedCircularProgress } from "../../components/design-system/animated-circular-progress";
+import { BarList } from "../../components/design-system/bar-list";
+import { setMotionPreference, useReducedMotion } from "../../components/design-system/use-reduced-motion";
 import { explainStock, renderExplLine, signalsTrust, universeCounts, type StockExplanation } from "../../lib/explain";
 import { computeCompanyHealth, healthSummary, type CompanyHealth } from "../../lib/health";
 import { detectPortfolioRisks, detectWatchlistRisks } from "../../lib/risk";
@@ -251,7 +259,60 @@ function ExplanationBlock({ t, lang, stock, compact }: {
   );
 }
 
-/** The published scoring methodology (Learn view). Text verified against lib/engine.ts scoreStock. */
+/** Animated fill bar for one share (sector concentration): the fill
+ *  scales in once on mount via transform only; reduced motion shows
+ *  the full bar instantly. The % value is always printed as text. */
+function FillBar({ ratio, label }: { ratio: number; label: string }) {
+  const reduced = useReducedMotion();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setMounted(true));
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  const shown = mounted || reduced ? Math.max(0, Math.min(1, ratio)) : 0;
+  return (
+    <div className="ds-bar-track mt-1" role="img" aria-label={label}>
+      <span className="ds-bar-fill is-in" style={{ transform: `scaleX(${shown.toFixed(4)})` }} />
+    </div>
+  );
+}
+
+/** QoQ bridge (BuildIndex Closewise pattern): the previous-quarter
+ *  figure visibly becomes the latest-quarter figure, with the change
+ *  on the connector. Static labels; the connector draws in once on
+ *  mount and never replays. Previous value is derived in the view
+ *  from the metric's own latest figure and its QoQ change — no new
+ *  data, no lib change. */
+function QoQBridge({ prevLabel, latestLabel, prevText, latestText, changePct, changeLabel }: {
+  prevLabel: string; latestLabel: string; prevText: string; latestText: string;
+  changePct: number; changeLabel: string;
+}) {
+  const reduced = useReducedMotion();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setMounted(true));
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  const up = changePct >= 0;
+  return (
+    <div className="ds-bridge" data-testid="results-bridge" aria-label={`${prevLabel} ${prevText} to ${latestLabel} ${latestText}, change ${up ? "+" : ""}${changePct}%`}>
+      <div className="ds-bridge-node">
+        <div className="ds-bridge-label">{prevLabel}</div>
+        <div className="ds-bridge-amount">{prevText}</div>
+      </div>
+      <div className="ds-bridge-link">
+        <span className={`ds-bridge-line${mounted || reduced ? " is-in" : ""}`} />
+        <span className={`ds-bridge-delta${up ? "" : " down"}`} aria-label={changeLabel}>
+          {up ? "+" : ""}{changePct}%
+        </span>
+      </div>
+      <div className="ds-bridge-node text-end">
+        <div className="ds-bridge-label">{latestLabel}</div>
+        <div className="ds-bridge-amount">{latestText}</div>
+      </div>
+    </div>
+  );
+}
 function MethodologySection({ t }: { t: (k: string) => string }) {
   const items = ["methWeights", "methMomentum", "methValue", "methQuality", "methSd", "methCompareNote", "methSignalGate", "methLinkage", "methNotMean1", "methNotMean2", "methNotMean3", "methSources"];
   return (
@@ -348,6 +409,9 @@ function App() {
   // Whether the Genie panel is open — the compare tray hides while it
   // is, so the two fixed layers can never overlap (see tray below).
   const [genieOpen, setGenieOpen] = useState(false);
+  // Design-system motion preference: media query + manual setting +
+  // low-end detection (see components/design-system/use-reduced-motion).
+  const reducedMotion = useReducedMotion();
   const goCompare = useCallback(() => {
     setPrevView((p) => (view === "compare" ? p : view));
     setView("compare");
@@ -785,6 +849,15 @@ function App() {
             <button className="btn btn-sm btn-outline-secondary" onClick={toggleTheme} aria-label={dark ? t("lightMode") : t("darkMode")}>
               {dark ? "☀️" : "🌙"}
             </button>
+            <button
+              className={`btn btn-sm tw:shrink-0 ${reducedMotion ? "btn-success active" : "btn-outline-secondary"}`}
+              onClick={() => setMotionPreference(reducedMotion ? "off" : "on")}
+              aria-pressed={reducedMotion}
+              aria-label={t("reduceMotion")}
+              title={t("reduceMotion")}
+            >
+              {reducedMotion ? "◼ " : "▶ "}{t("reduceMotion")}
+            </button>
             <button className="btn btn-sm btn-outline-primary" onClick={() => loadData()} disabled={loading}>
               {loading ? t("refreshing") : t("refresh")}
             </button>
@@ -1003,14 +1076,14 @@ function DashboardView(props: {
       <div className="row g-3 mb-3">
         {(props.indices.length ? props.indices : INDEX_TICKERS.map((ix) => ({ symbol: ix.symbol, name: ix.name, price: 0, changePct: 0, asOf: "" })) as IndexQuote[]).map((ix) => (
           <div className="col-6 col-lg-3" key={ix.symbol}>
-            <div className="card card-lift h-100">
-              <div className="card-body">
-                <div className="small text-secondary">{ix.name}</div>
-                <div className="h5 mb-0">{ix.price ? inr0(ix.price) : "—"}</div>
-                <div className={ix.changePct >= 0 ? "text-success small" : "text-danger small"}>{ix.price ? pct(ix.changePct) : "—"}</div>
-                <div className="small text-secondary">{ix.asOf ? `${t("asOf")} ${ix.asOf}` : t("delayedPrices")}</div>
-              </div>
-            </div>
+            <KpiCard
+              label={ix.name}
+              value={ix.price}
+              format={(n) => (ix.price ? inr0(n) : "—")}
+              delta={ix.price ? pct(ix.changePct) : undefined}
+              asOf={ix.asOf ? `${t("asOf")} ${ix.asOf}` : t("delayedPrices")}
+              loading={props.loading && !ix.price}
+            />
           </div>
         ))}
       </div>
@@ -1025,16 +1098,19 @@ function DashboardView(props: {
           {t("sigPartial").replace("{n}", String(props.stocks.length)).replace("{total}", String(UNIVERSE.length))}
         </div>
       )}
-      <div className="card mb-3">
-        <div className="card-header d-flex justify-content-between align-items-center">
-          <span className="fw-semibold">{t("top20")}</span>
+      <DataTable
+        title={t("top20")}
+        count={`${props.signals.length} ${t("todaysSignals")}`}
+        asOf={props.dataAsOf ? `${t("asOf")} ${props.dataAsOf}` : undefined}
+        action={(
           <span className="d-flex gap-2">
             <button className="btn btn-sm btn-link p-0" onClick={props.onMethodology}>{t("methHowLink")}</button>
             <button className="btn btn-sm btn-outline-primary" onClick={props.onViewSignals}>{t("viewAll")}</button>
           </span>
-        </div>
+        )}
+      >
         <div className="table-responsive">
-          <table className="table table-hover align-middle mb-0">
+          <table className="table table-hover align-middle mb-0 ds-table-stack">
             <thead>
               <tr>
                 <th>#</th><th>{t("symbol")}</th><th>{t("company")}</th><th>{t("price")}</th><th>{t("score")}</th><th className="d-none d-md-table-cell">{t("demandZone")}</th><th><span className="d-md-none">R:R</span><span className="d-none d-md-inline">{t("riskReward")}</span></th><th className="d-none d-md-table-cell">{t("compareTray")}</th>
@@ -1043,53 +1119,48 @@ function DashboardView(props: {
             <tbody>
               {props.signalTrust !== "withheld" && props.signals.slice(0, 10).map((s, i) => (
                 <tr key={s.symbol} onClick={() => { const st = props.stocks.find((x) => x.symbol === s.symbol); if (st) props.onSelect(st); }} style={{ cursor: "pointer" }}>
-                  <td>{i + 1}</td>
-                  <td className="fw-semibold">{s.symbol}</td>
-                  <td>{s.name}</td>
-                  <td>{inr(s.price)}</td>
-                  <td>{s.score}/100</td>
-                  <td className="d-none d-md-table-cell">{inr(s.demandLow, 0)}–{inr(s.demandHigh, 0)}</td>
-                  <td>{s.rr}:1</td>
-                  <td className="d-none d-md-table-cell"><CompareButton t={t} symbol={s.symbol} inCompare={props.compareSyms.includes(s.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} /></td>
+                  <td data-label="#">{i + 1}</td>
+                  <td data-label={t("symbol")} className="fw-semibold">{s.symbol}</td>
+                  <td data-label={t("company")}>{s.name}</td>
+                  <td data-label={t("price")}>{inr(s.price)}</td>
+                  <td data-label={t("score")}>{s.score}/100</td>
+                  <td data-label={t("demandZone")} className="d-none d-md-table-cell">{inr(s.demandLow, 0)}–{inr(s.demandHigh, 0)}</td>
+                  <td data-label={t("riskReward")}>{s.rr}:1</td>
+                  <td data-label={t("compareTray")} className="d-none d-md-table-cell"><CompareButton t={t} symbol={s.symbol} inCompare={props.compareSyms.includes(s.symbol)} onAdd={props.onAddToCompare} onRemove={props.onRemoveFromCompare} /></td>
                 </tr>
               ))}
               {props.signalTrust === "withheld" && !props.loading && (
-                <tr><td colSpan={8} className="text-secondary">{t("sigWithheld").replace("{n}", String(props.stocks.length)).replace("{total}", String(UNIVERSE.length))}</td></tr>
+                <tr><td data-label="" colSpan={8} className="text-secondary">{t("sigWithheld").replace("{n}", String(props.stocks.length)).replace("{total}", String(UNIVERSE.length))}</td></tr>
               )}
               {props.signalTrust !== "withheld" && !props.signals.length && (
-                <tr><td colSpan={8} className="text-secondary">{props.loading ? t("loadExplaining").replace("{n}", String(props.loadedCount)).replace("{total}", String(UNIVERSE.length)) : t("noSignals")}</td></tr>
+                <tr><td data-label="" colSpan={8} className="text-secondary">{props.loading ? t("loadExplaining").replace("{n}", String(props.loadedCount)).replace("{total}", String(UNIVERSE.length)) : t("noSignals")}</td></tr>
               )}
             </tbody>
           </table>
         </div>
-        <div className="card-footer">
+        <div className="p-3 pt-2">
           <button className="btn btn-sm btn-outline-secondary" onClick={props.onViewRankings}>{t("rankedList")}</button>
         </div>
-      </div>
+      </DataTable>
       <div className="row g-3 mb-3">
         <div className="col-md-6">
-          <div className="card h-100">
-            <div className="card-body">
-              <h2 className="h6">{t("regime")}</h2>
-              <p className="fw-semibold mb-1">{t(regimeKey)}</p>
-              <p className="small text-secondary mb-1">{props.regime.detail}</p>
-              <p className="small text-secondary mb-0">{t("marketStatus")}: {props.statusOpen ? t("marketOpen") : t("marketClosed")} — {props.statusLabel}</p>
-            </div>
+          <div className="ds-card p-3 h-100">
+            <h2 className="ds-card-title">{t("regime")}</h2>
+            <p className="fw-semibold mb-1">{t(regimeKey)}</p>
+            <p className="small text-secondary mb-1">{props.regime.detail}</p>
+            <p className="small text-secondary mb-0">{t("marketStatus")}: {props.statusOpen ? t("marketOpen") : t("marketClosed")} — {props.statusLabel}</p>
           </div>
         </div>
         <div className="col-md-6">
-          <div className="card h-100">
-            <div className="card-body">
-              <h2 className="h6">{t("dataDepth")} · {t("dataQuality")}</h2>
-              {props.loading ? (
-                <div>
-                  <p className="small mb-2">{t("loadExplaining").replace("{n}", String(props.loadedCount)).replace("{total}", String(UNIVERSE.length))}</p>
-                  <div className="progress" role="progressbar" aria-valuenow={props.loadedCount} aria-valuemin={0} aria-valuemax={UNIVERSE.length}>
-                    <div className="progress-bar" style={{ width: `${Math.round((props.loadedCount / UNIVERSE.length) * 100)}%` }} />
-                  </div>
-                  <p className="small text-secondary mt-2 mb-0">{t("sourcePrices")}</p>
-                </div>
-              ) : (
+          <div className="ds-card p-3 h-100">
+            <h2 className="ds-card-title">{t("dataDepth")} · {t("dataQuality")}</h2>
+            {props.loading ? (
+              <div>
+                <p className="small mb-2">{t("loadExplaining").replace("{n}", String(props.loadedCount)).replace("{total}", String(UNIVERSE.length))}</p>
+                <Skeleton style={{ width: "100%", height: 8 }} label={t("loading")} />
+                <p className="small text-secondary mt-2 mb-0">{t("sourcePrices")}</p>
+              </div>
+            ) : (
                 <div>
                   <p className="small mb-1">
                     {props.sampleMode
@@ -1106,37 +1177,34 @@ function DashboardView(props: {
                   <p className="small text-secondary mb-0">{t("dataNote")}</p>
                 </div>
               )}
-            </div>
           </div>
         </div>
       </div>
       <div className="row g-3 mb-3">
         <div className="col-md-6">
-          <div className="card h-100" data-testid="dashboard-alerts">
-            <div className="card-body">
-              <div className="d-flex justify-content-between align-items-center">
-                <h2 className="h6 mb-0">{t("dashAlerts")}</h2>
-                {props.firedAlerts.filter((f) => !f.read).length > 0 && (
-                  <span className="badge bg-danger">{props.firedAlerts.filter((f) => !f.read).length} {t("alertFired")}</span>
-                )}
-              </div>
-              {props.firedAlerts.length === 0 ? (
-                <p className="small text-secondary mt-2 mb-0">{t("dashAlertsEmpty")}</p>
-              ) : (
-                <ul className="small mt-2 mb-2 ps-3">
-                  {props.firedAlerts.slice(0, 3).map((f) => (
-                    <li key={f.id} className={f.read ? "text-secondary" : "fw-semibold"}>{describeFired(f)}</li>
-                  ))}
-                </ul>
+          <div className="ds-card p-3 h-100" data-testid="dashboard-alerts">
+            <div className="d-flex justify-content-between align-items-center">
+              <h2 className="ds-card-title">{t("dashAlerts")}</h2>
+              {props.firedAlerts.filter((f) => !f.read).length > 0 && (
+                <StatusPill variant="danger">{props.firedAlerts.filter((f) => !f.read).length} {t("alertFired")}</StatusPill>
               )}
-              <button className="btn btn-sm btn-outline-primary" onClick={props.onViewWatchlists}>{t("dashViewWatchlists")}</button>
             </div>
+            <div className="mt-2">
+              <NextBestAction
+                emptyText={t("dashAlertsEmpty")}
+                items={props.firedAlerts.slice(0, 3).map((f): NextAction => ({
+                  id: f.id,
+                  title: describeFired(f),
+                  strong: !f.read,
+                }))}
+              />
+            </div>
+            <button className="btn btn-sm btn-outline-primary mt-2" onClick={props.onViewWatchlists}>{t("dashViewWatchlists")}</button>
           </div>
         </div>
         <div className="col-md-6">
-          <div className="card h-100" data-testid="dashboard-watchlist">
-            <div className="card-body">
-              <h2 className="h6">{t("dashWatchlist")}</h2>
+          <div className="ds-card p-3 h-100" data-testid="dashboard-watchlist">
+            <h2 className="ds-card-title">{t("dashWatchlist")}</h2>
               {props.watchlists.length === 0 || props.watchlists.every((w) => w.symbols.length === 0) ? (
                 <p className="small text-secondary mb-2">{t("dashWatchlistEmpty")}</p>
               ) : (
@@ -1158,7 +1226,6 @@ function DashboardView(props: {
                 </div>
               )}
               <button className="btn btn-sm btn-outline-primary mt-2" onClick={props.onViewWatchlists}>{t("dashViewWatchlists")}</button>
-            </div>
           </div>
         </div>
       </div>
@@ -2005,13 +2072,6 @@ function ThesisView(props: {
 
 /* ---------------- Portfolio Health Monitor ---------------- */
 
-const PHEALTH_BADGE: Record<string, string> = {
-  strengthened: "bg-success",
-  holding: "bg-primary",
-  weakened: "bg-danger",
-  unknown: "bg-secondary",
-};
-
 function phealthVerdictKey(v: string): string {
   return v === "strengthened" ? "phealthVerdictStrengthened" : v === "holding" ? "phealthVerdictHolding" : v === "weakened" ? "phealthVerdictWeakened" : "phealthVerdictUnknown";
 }
@@ -2072,44 +2132,51 @@ function PortfolioHealthView(props: {
         </div>
       ) : (
         <div data-testid="portfolio-health">
-          <div className="card mb-3 border-primary">
-            <div className="card-body">
-              <div className="d-flex justify-content-between flex-wrap gap-2 align-items-start">
-                <div>
-                  <h2 className="h5 mb-0">{t("phealthSummary")}</h2>
-                  <p className="small mb-0 mt-1">{portfolioHealthLine(report)}</p>
-                </div>
-                <span className={`badge ${report.allLive ? "bg-success" : "bg-warning text-dark"}`}>
-                  {report.allLive ? `${report.holdings.length} live` : "Some holdings without live data"}
-                </span>
+          <div className="ds-card p-3 mb-3">
+            <div className="d-flex justify-content-between flex-wrap gap-3 align-items-start">
+              <div className="flex-grow-1" style={{ minWidth: 220 }}>
+                <h2 className="ds-card-title">{t("phealthSummary")}</h2>
+                <p className="small mb-0 mt-1">{portfolioHealthLine(report)}</p>
               </div>
-              <div className="row g-3 mt-2">
-                {[
-                  { label: t("riskTotalValue"), value: inr0(report.totalValue) },
-                  { label: t("riskInvested"), value: inr0(report.investedValue) },
-                  { label: t("riskCash"), value: `${inr0(report.cash)} (${report.cashPct.toFixed(0)}%)` },
-                  { label: t("riskHoldings"), value: String(report.holdings.length) },
-                ].map((c) => (
-                  <div className="col-6 col-lg-3" key={c.label}>
-                    <div className="card h-100"><div className="card-body py-2">
-                      <div className="small text-secondary">{c.label}</div>
-                      <div className="h6 mb-0">{c.value}</div>
-                    </div></div>
-                  </div>
-                ))}
-              </div>
-              <p className="small text-secondary mt-2 mb-0">
-                {t("riskHigh")}: {report.risk.highCount} · {t("riskMedium")}: {report.risk.mediumCount} · {t("riskLow")}: {report.risk.lowCount}
-                {report.weightedAtrPct != null ? ` · Holdings move ~${report.weightedAtrPct}% a day on average` : ""}
-                {report.downtrendCount ? ` · ${report.downtrendCount} in a downtrend` : ""}
-                {fundsLoading ? ` · ${t("phealthFundLoading")}` : ""}
-              </p>
+              {report.holdings.length > 0 && (() => {
+                const healthy = report.holdings.filter((h) => h.verdict === "strengthened" || h.verdict === "holding").length;
+                const share = Math.round((healthy / report.holdings.length) * 100);
+                return (
+                  <AnimatedCircularProgress
+                    value={share}
+                    size={104}
+                    label={`${share}%`}
+                    caption={`${healthy}/${report.holdings.length} ${t("riskHoldings")}`}
+                  />
+                );
+              })()}
+              <span className={`badge ${report.allLive ? "bg-success" : "bg-warning text-dark"}`}>
+                {report.allLive ? `${report.holdings.length} live` : "Some holdings without live data"}
+              </span>
             </div>
+            <div className="row g-3 mt-2">
+              {[
+                { label: t("riskTotalValue"), value: report.totalValue, format: (n: number) => inr0(n) },
+                { label: t("riskInvested"), value: report.investedValue, format: (n: number) => inr0(n) },
+                { label: t("riskCash"), value: report.cash, format: (n: number) => `${inr0(n)} (${report.cashPct.toFixed(0)}%)` },
+                { label: t("riskHoldings"), value: report.holdings.length, format: (n: number) => String(Math.round(n)) },
+              ].map((c) => (
+                <div className="col-6 col-lg-3" key={c.label}>
+                  <KpiCard label={c.label} value={c.value} format={c.format} />
+                </div>
+              ))}
+            </div>
+            <p className="small text-secondary mt-2 mb-0">
+              {t("riskHigh")}: {report.risk.highCount} · {t("riskMedium")}: {report.risk.mediumCount} · {t("riskLow")}: {report.risk.lowCount}
+              {report.weightedAtrPct != null ? ` · Holdings move ~${report.weightedAtrPct}% a day on average` : ""}
+              {report.downtrendCount ? ` · ${report.downtrendCount} in a downtrend` : ""}
+              {fundsLoading ? ` · ${t("phealthFundLoading")}` : ""}
+            </p>
           </div>
 
-          <div className="card mb-3">
-            <div className="card-header fw-semibold">{t("phealthConcentration")}</div>
-            <div className="card-body">
+          <div className="ds-card p-3 mb-3">
+            <h2 className="ds-card-title">{t("phealthConcentration")}</h2>
+            <div className="mt-2">
               {report.topHolding && (
                 <p className="small mb-1">{t("phealthTopHolding")}: <strong>{report.topHolding.symbol}</strong> — {report.topHolding.pct.toFixed(0)}% {t("phealthOfTotal")}.</p>
               )}
@@ -2124,7 +2191,10 @@ function PortfolioHealthView(props: {
                       <tr key={s.sector}>
                         <td className="fw-semibold">{s.sector}</td>
                         <td className="text-end">{inr0(s.value)}</td>
-                        <td className="text-end">{s.pctOfInvested.toFixed(0)}%</td>
+                        <td className="text-end" style={{ minWidth: 110 }}>
+                          <span className="ds-bar-value">{s.pctOfInvested.toFixed(0)}%</span>
+                          <FillBar ratio={s.pctOfInvested / 100} label={`${s.sector}: ${s.pctOfInvested.toFixed(0)}% of invested`} />
+                        </td>
                         <td>{s.symbols.join(", ")}</td>
                       </tr>
                     ))}
@@ -2141,8 +2211,7 @@ function PortfolioHealthView(props: {
           {report.holdings.map((h: HoldingHealth) => {
             const st = props.stocks.find((x) => x.symbol === h.symbol);
             return (
-              <div className="card mb-3" key={h.symbol} data-testid={`holding-health-${h.symbol}`}>
-                <div className="card-body">
+              <div className="ds-card p-3 mb-3" key={h.symbol} data-testid={`holding-health-${h.symbol}`}>
                   <div className="d-flex justify-content-between flex-wrap gap-2 align-items-start">
                     <div>
                       <h3 className="h6 mb-0">
@@ -2154,7 +2223,7 @@ function PortfolioHealthView(props: {
                         {h.health?.overallScore != null ? ` · Health ${h.health.overallScore}/100` : ""}
                       </div>
                     </div>
-                    <span className={`badge ${PHEALTH_BADGE[h.verdict]} fs-6`}>{t(phealthVerdictKey(h.verdict))}</span>
+                    <StatusPill variant={h.verdict === "strengthened" ? "success" : h.verdict === "holding" ? "info" : h.verdict === "weakened" ? "danger" : "neutral"}>{t(phealthVerdictKey(h.verdict))}</StatusPill>
                   </div>
                   <p className="small mt-2 mb-1"><strong>{h.verdictLine}</strong></p>
                   <p className="small text-secondary mb-1">{t("phealthThesisLine")}: {h.thesis && h.thesisCheck ? thesisStatusLine(h.thesisCheck) : h.thesis ? "Written — no live data to check it against." : "—"}</p>
@@ -2175,7 +2244,6 @@ function PortfolioHealthView(props: {
                   {!h.thesis && h.live && (
                     <button className="btn btn-sm btn-outline-primary mt-2" onClick={props.onOpenThesis}>{t("phealthWriteThesis")}</button>
                   )}
-                </div>
               </div>
             );
           })}
@@ -2187,13 +2255,6 @@ function PortfolioHealthView(props: {
 }
 
 /* ---------------- Results Intelligence ---------------- */
-
-const RESULTS_BADGE: Record<string, string> = {
-  stronger: "bg-success",
-  mixed: "bg-warning text-dark",
-  weaker: "bg-danger",
-  unknown: "bg-secondary",
-};
 
 function resultsVerdictKey(v: string | null): string {
   return v === "stronger" ? "resultsVerdictStronger" : v === "mixed" ? "resultsVerdictMixed" : v === "weaker" ? "resultsVerdictWeaker" : "resultsVerdictUnknown";
@@ -2238,6 +2299,23 @@ function ResultsView(props: {
     () => (stock ? analyzeResults(fund) : null),
     [stock, fund],
   );
+  // QoQ bridge (pilot, presentation only): the previous-quarter net
+  // profit, derived from the metric's own latest figure and its QoQ
+  // change — the same data the table already shows, no lib change.
+  // fmtCr renders "₹15,354 cr", so the digits parse back cleanly.
+  const profitBridge = useMemo(() => {
+    if (!analysis?.available) return null;
+    const m = analysis.metrics.find((x) => x.id === "profit");
+    if (!m || m.qoq == null) return null;
+    const latestNum = parseFloat(m.latest.replace(/[^0-9.]/g, ""));
+    if (!Number.isFinite(latestNum) || latestNum <= 0) return null;
+    const prevNum = latestNum / (1 + m.qoq / 100);
+    return {
+      prevText: `₹${Math.round(prevNum).toLocaleString("en-IN")} cr`,
+      latestText: m.latest,
+      changePct: m.qoq,
+    };
+  }, [analysis]);
   const checked = useMemo(
     () => listCachedFundamentals().filter((f) => f.quarterly),
     [checkedTick], // eslint-disable-line react-hooks/exhaustive-deps
@@ -2261,7 +2339,14 @@ function ResultsView(props: {
       </div>
       {props.loading && !stock && <div className="alert alert-info">{t("loading")}</div>}
       {!stock && !props.loading && <div className="alert alert-info">{t("resultsUnavailable")}</div>}
-      {fundLoading && <div className="alert alert-info">{t("resultsLoading")}</div>}
+      {fundLoading && (
+        <div className="ds-card p-3 mb-3" aria-busy="true">
+          <Skeleton style={{ width: "55%", height: 22 }} label={t("resultsLoading")} />
+          <Skeleton className="mt-2" style={{ width: "90%", height: 14 }} />
+          <Skeleton className="mt-2" style={{ width: "70%", height: 14 }} />
+          <p className="small text-secondary mt-2 mb-0">{t("resultsLoading")}</p>
+        </div>
+      )}
       {stock && analysis && fundTried && !fundLoading && (
         <div data-testid="results-intelligence">
           {!analysis.available ? (
@@ -2278,27 +2363,43 @@ function ResultsView(props: {
             </div>
           ) : (
             <div>
-              <div className="card mb-3 border-primary">
-                <div className="card-body">
-                  <div className="d-flex justify-content-between flex-wrap gap-2 align-items-start">
-                    <div>
-                      <h2 className="h5 mb-0">{analysis.symbol} — {stock.name}</h2>
-                      <div className="small text-secondary">
-                        Latest quarter {analysis.latestLabel}
-                        {analysis.prevLabel ? ` · previous ${analysis.prevLabel}` : ""}
-                        {analysis.yearAgoLabel ? ` · year ago ${analysis.yearAgoLabel}` : ""}
-                      </div>
+              <div className="ds-card p-3 mb-3">
+                <div className="d-flex justify-content-between flex-wrap gap-2 align-items-start">
+                  <div>
+                    <h2 className="ds-card-title">{analysis.symbol} — {stock.name}</h2>
+                    <div className="small text-secondary">
+                      Latest quarter {analysis.latestLabel}
+                      {analysis.prevLabel ? ` · previous ${analysis.prevLabel}` : ""}
+                      {analysis.yearAgoLabel ? ` · year ago ${analysis.yearAgoLabel}` : ""}
                     </div>
-                    <span className={`badge ${RESULTS_BADGE[analysis.verdict ?? "unknown"]} fs-6`}>{t(resultsVerdictKey(analysis.verdict))}</span>
                   </div>
-                  <p className="small mt-2 mb-0"><strong>{analysis.verdictLine}</strong></p>
-                  <p className="small text-secondary mt-2 mb-0">
-                    {t("resultsAsOf")} {analysis.fetchedAt ? fmtIst(analysis.fetchedAt) : "—"} · {t("source")}: {analysis.source} (standalone figures)
-                  </p>
+                  <StatusPill variant={analysis.verdict === "stronger" ? "success" : analysis.verdict === "mixed" ? "warning" : analysis.verdict === "weaker" ? "danger" : "neutral"}>{t(resultsVerdictKey(analysis.verdict))}</StatusPill>
                 </div>
+                <p className="small mt-2 mb-0"><strong>{analysis.verdictLine}</strong></p>
+                <p className="small text-secondary mt-2 mb-0">
+                  {t("resultsAsOf")} {analysis.fetchedAt ? fmtIst(analysis.fetchedAt) : "—"} · {t("source")}: {analysis.source} (standalone figures)
+                </p>
               </div>
-              <div className="card mb-3">
-                <div className="card-header fw-semibold">{t("resultsTableLatest")}</div>
+              {profitBridge && analysis.prevLabel && (
+                <div className="ds-card p-3 mb-3">
+                  <h3 className="ds-card-title">{t("resultsBridge")}</h3>
+                  <div className="mt-3">
+                    <QoQBridge
+                      prevLabel={analysis.prevLabel}
+                      latestLabel={analysis.latestLabel}
+                      prevText={profitBridge.prevText}
+                      latestText={profitBridge.latestText}
+                      changePct={profitBridge.changePct}
+                      changeLabel={t("resultsTableQoQ")}
+                    />
+                  </div>
+                  <p className="ds-asof mt-3 mb-0">{t("resultsTableQoQ")}</p>
+                </div>
+              )}
+              <DataTable
+                title={t("resultsTableLatest")}
+                asOf={`${t("resultsAsOf")} ${analysis.fetchedAt ? fmtIst(analysis.fetchedAt) : "—"} · ${t("source")}: ${analysis.source}`}
+              >
                 <div className="table-responsive">
                   <table className="table table-sm mb-0">
                     <thead><tr><th>{t("resultsTableMetric")}</th><th className="text-end">{analysis.latestLabel}</th><th className="text-end">{t("resultsTableQoQ")}</th><th className="text-end">{t("resultsTableYoY")}</th></tr></thead>
@@ -2314,12 +2415,12 @@ function ResultsView(props: {
                     </tbody>
                   </table>
                 </div>
-              </div>
+              </DataTable>
               <div className="row g-3 mb-3">
                 <div className="col-md-4">
-                  <div className="card h-100 border-success">
-                    <div className="card-header fw-semibold text-success">{t("resultsImproved")}</div>
-                    <div className="card-body">
+                  <div className="ds-card p-3 h-100">
+                    <div className="ds-card-title text-success">{t("resultsImproved")}</div>
+                    <div className="mt-2">
                       {analysis.improved.length ? (
                         <ul className="small mb-0 ps-3">{analysis.improved.map((s, i) => (<li key={i}>{s}</li>))}</ul>
                       ) : <p className="small text-secondary mb-0">—</p>}
@@ -2327,9 +2428,9 @@ function ResultsView(props: {
                   </div>
                 </div>
                 <div className="col-md-4">
-                  <div className="card h-100 border-danger">
-                    <div className="card-header fw-semibold text-danger">{t("resultsDeteriorated")}</div>
-                    <div className="card-body">
+                  <div className="ds-card p-3 h-100">
+                    <div className="ds-card-title text-danger">{t("resultsDeteriorated")}</div>
+                    <div className="mt-2">
                       {analysis.deteriorated.length ? (
                         <ul className="small mb-0 ps-3">{analysis.deteriorated.map((s, i) => (<li key={i}>{s}</li>))}</ul>
                       ) : <p className="small text-secondary mb-0">—</p>}
@@ -2337,9 +2438,9 @@ function ResultsView(props: {
                   </div>
                 </div>
                 <div className="col-md-4">
-                  <div className="card h-100">
-                    <div className="card-header fw-semibold">{t("resultsFlat")}</div>
-                    <div className="card-body">
+                  <div className="ds-card p-3 h-100">
+                    <div className="ds-card-title">{t("resultsFlat")}</div>
+                    <div className="mt-2">
                       {analysis.flat.length ? (
                         <ul className="small mb-0 ps-3">{analysis.flat.map((s, i) => (<li key={i}>{s}</li>))}</ul>
                       ) : <p className="small text-secondary mb-0">—</p>}
@@ -2349,19 +2450,15 @@ function ResultsView(props: {
               </div>
               <div className="alert alert-info small">{t("resultsExpectations")}: {analysis.expectationsNote}</div>
               {analysis.watchItems.length > 0 && (
-                <div className="card mb-3 border-warning">
-                  <div className="card-header fw-semibold text-warning">{t("resultsWatch")}</div>
-                  <div className="card-body">
-                    <ul className="small mb-0 ps-3">{analysis.watchItems.map((w, i) => (<li key={i}>{w}</li>))}</ul>
-                  </div>
+                <div className="ds-card p-3 mb-3">
+                  <div className="ds-card-title text-warning">{t("resultsWatch")}</div>
+                  <ul className="small mb-0 ps-3 mt-2">{analysis.watchItems.map((w, i) => (<li key={i}>{w}</li>))}</ul>
                 </div>
               )}
               {analysis.dataGaps.length > 0 && (
-                <div className="card mb-3">
-                  <div className="card-header fw-semibold">{t("resultsGaps")}</div>
-                  <div className="card-body">
-                    <ul className="small mb-0 ps-3">{analysis.dataGaps.map((g, i) => (<li key={i}>{g}</li>))}</ul>
-                  </div>
+                <div className="ds-card p-3 mb-3">
+                  <div className="ds-card-title">{t("resultsGaps")}</div>
+                  <ul className="small mb-0 ps-3 mt-2">{analysis.dataGaps.map((g, i) => (<li key={i}>{g}</li>))}</ul>
                 </div>
               )}
               <button className="btn btn-sm btn-outline-primary" onClick={() => props.onSelect(stock)}>{t("viewAll")}</button>
