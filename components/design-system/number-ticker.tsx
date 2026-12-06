@@ -1,10 +1,13 @@
 // NumberTicker — Magic UI pattern (MIT), re-implemented on
 // requestAnimationFrame instead of the Motion package: the pilot's
 // charts are hand-rolled SVG, so the Motion runtime (~tens of kB)
-// would buy nothing here. Count-up <= 1s, once per value change,
-// then sits still. Reduced motion -> the final value instantly.
-// Values are formatted by the caller (lib/format.ts in IndiaInvest),
-// so no number is ever hard-coded here.
+// would buy nothing here. Count-up <= 1s, ONCE — on the first value
+// change after mount (typically the first data arrival) — and never
+// again: later value changes render instantly (decision Dec 6 2026,
+// QA O3, resolving proposal §5.1 vs §5.2 in favour of §5.2 — a
+// refresh that moves a value must not re-count). Reduced motion ->
+// the final value instantly. Values are formatted by the caller
+// (lib/format.ts in IndiaInvest), so no number is ever hard-coded here.
 "use client";
 
 import { useEffect, useRef, useState } from "react";
@@ -24,14 +27,19 @@ export function NumberTicker({
   const reduced = useReducedMotion();
   const [display, setDisplay] = useState<number>(value);
   const prevRef = useRef<number>(value);
+  // First-mount-only animation (decision Dec 6 2026, QA O3): once
+  // the ticker has counted up a single time, every later value
+  // change renders instantly — no re-count on refresh/poll.
+  const animatedRef = useRef(false);
 
   useEffect(() => {
     const from = prevRef.current;
     prevRef.current = value;
-    if (reduced || from === value) {
+    if (reduced || from === value || animatedRef.current) {
       setDisplay(value);
       return;
     }
+    animatedRef.current = true;
     let raf = 0;
     const start = performance.now();
     const tick = (now: number) => {

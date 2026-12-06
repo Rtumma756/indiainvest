@@ -31,7 +31,6 @@ import { StatusPill } from "../../components/design-system/status-pill";
 import { Skeleton } from "../../components/design-system/skeleton";
 import { NextBestAction, type NextAction } from "../../components/design-system/next-best-action";
 import { AnimatedCircularProgress } from "../../components/design-system/animated-circular-progress";
-import { BarList } from "../../components/design-system/bar-list";
 import { setMotionPreference, useReducedMotion } from "../../components/design-system/use-reduced-motion";
 import { explainStock, renderExplLine, signalsTrust, universeCounts, type StockExplanation } from "../../lib/explain";
 import { computeCompanyHealth, healthSummary, type CompanyHealth } from "../../lib/health";
@@ -2300,22 +2299,23 @@ function ResultsView(props: {
     [stock, fund],
   );
   // QoQ bridge (pilot, presentation only): the previous-quarter net
-  // profit, derived from the metric's own latest figure and its QoQ
-  // change — the same data the table already shows, no lib change.
-  // fmtCr renders "₹15,354 cr", so the digits parse back cleanly.
+  // profit comes straight from the Screener quarterly table
+  // (fund.quarterly.prevQuarter.netProfitCr) — never back-derived
+  // from the QoQ percentage, which is rounded to 1 decimal and
+  // lands ₹1 cr off the real figure (QA B1). If the real previous
+  // quarter is missing, the bridge hides instead of guessing.
   const profitBridge = useMemo(() => {
     if (!analysis?.available) return null;
     const m = analysis.metrics.find((x) => x.id === "profit");
     if (!m || m.qoq == null) return null;
-    const latestNum = parseFloat(m.latest.replace(/[^0-9.]/g, ""));
-    if (!Number.isFinite(latestNum) || latestNum <= 0) return null;
-    const prevNum = latestNum / (1 + m.qoq / 100);
+    const prevNum = fund?.quarterly?.prevQuarter?.netProfitCr;
+    if (prevNum == null) return null;
     return {
       prevText: `₹${Math.round(prevNum).toLocaleString("en-IN")} cr`,
       latestText: m.latest,
       changePct: m.qoq,
     };
-  }, [analysis]);
+  }, [analysis, fund]);
   const checked = useMemo(
     () => listCachedFundamentals().filter((f) => f.quarterly),
     [checkedTick], // eslint-disable-line react-hooks/exhaustive-deps
