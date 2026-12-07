@@ -344,7 +344,7 @@ delivery, +4% cess) labelled informational only. Language toggle
 EN/TE/GU in the header, persisted in localStorage; tickers, names and
 numbers stay as-is.
 
-## Design-system pilot (Dec 6–7, 2026 — branch `design-system-pilot`, not merged)
+## Design-system pilot (Dec 6–7, 2026 — MERGED to `main`, live in production)
 
 Presentation only: shared tokens + registry components on Dashboard,
 Portfolio Health and Results Intelligence; no new feature, metric or
@@ -379,10 +379,20 @@ behaviour. Canonical system in `~/workspace/design-system/`
   because live prices moved; pilot and main match each other at the
   same moment. The only figure difference between pilot and main is
   the B1 bridge correction.)
-- **Still open:** independent QA re-run must say SHIP before any
-  merge to `main`; no production deploy from this branch; his phone
-  test (QA items 7 and 13) is still owed before the pilot is called
-  done; no rollout to any other app.
+- **Merged + live (Dec 7, ~5:46 p.m. EST):** independent QA re-run
+  (report `~/workspace/design-system/pilot-QA-REPORT-RERUN.md`) said
+  **SHIP** — regression 76/76 static, 83/83 live; B1/B2/O1/O3
+  re-proven; TE/GU verified; figures identical to `main`. Merged
+  `design-system-pilot` into `main` (fast-forward, commit
+  `07aa605`, pushed to origin). Production deployment
+  `dpl_8crJwnhuaq7X1ggS9sz3LjhzNp34` READY, commit
+  `07aa605187bcb636f69ac84d8a233db15cc4f918`, verified live on
+  https://indiainvest.vercel.app (`/app` returns 200, "Reduce
+  motion" present). User gave advance approval for the full
+  completion run (Dec 7).
+- **Still open:** his phone test (QA items 7 and 13) is still owed
+  before the pilot is called done; no rollout to any other app
+  (separate decision for the user).
 
 ## Honest limits (recorded, not hidden — a fix must not pretend them away)
 
