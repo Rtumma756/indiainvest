@@ -53,8 +53,7 @@ const en: Dict = {
   language: "Language",
   darkMode: "Dark mode",
   lightMode: "Light mode",
-  // Design-system pilot (Dec 6, 2026): EN only so far — TE/GU entries
-  // are a content task; translate() falls back to EN meanwhile.
+  // Design-system pilot (Dec 6, 2026).
   reduceMotion: "Reduce motion",
   asOf: "As of",
   source: "Source",
@@ -734,8 +733,7 @@ const en: Dict = {
   resultsTableLatest: "Latest quarter",
   resultsTableQoQ: "vs previous quarter",
   resultsTableYoY: "vs a year ago",
-  // Design-system pilot (Dec 6, 2026): EN only so far — TE/GU entries
-  // are a content task; translate() falls back to EN meanwhile.
+  // Design-system pilot (Dec 6, 2026).
   resultsBridge: "Net profit — previous quarter to latest",
   resultsCheckedSession: "Results checked this session",
   resultsAsOf: "Results as of",
@@ -821,6 +819,7 @@ const te: Dict = {
   language: "భాష",
   darkMode: "డార్క్ మోడ్",
   lightMode: "లైట్ మోడ్",
+  reduceMotion: "కదలిక తగ్గించండి",
   asOf: "నాటికి",
   source: "మూలం",
   liveData: "లైవ్ డేటా — Yahoo Finance (ఉచిత పబ్లిక్ మూలం)",
@@ -1353,6 +1352,7 @@ const te: Dict = {
   healthIntro: "ఒక స్టాక్, ఎనిమిది ఆరోగ్య పరీక్షలు. ప్రతి పరీక్ష దాని ఆధారాన్ని, ఆధారం ఎక్కడిదో చూపుతుంది.",
   phealthTitle: "పోర్ట్‌ఫోలియో ఆరోగ్య మానిటర్",
   resultsTitle: "ఫలితాల విశ్లేషణ",
+  resultsBridge: "నికర లాభం — మునుపటి త్రైమాసికం నుండి తాజా త్రైమాసికం వరకు",
   healthPick: "స్టాక్ ఎంచుకోండి",
   healthOverall: "మొత్తం ఆరోగ్యం",
   healthStrengths: "బలాలు",
@@ -1446,6 +1446,7 @@ const gu: Dict = {
   language: "ભાષા",
   darkMode: "ડાર્ક મોડ",
   lightMode: "લાઇટ મોડ",
+  reduceMotion: "ગતિ ઘટાડો",
   asOf: "ના રોજ",
   source: "સ્રોત",
   liveData: "લાઇવ ડેટા — Yahoo Finance (મફત જાહેર સ્રોત)",
@@ -1978,6 +1979,7 @@ const gu: Dict = {
   healthIntro: "એક શેર, આઠ આરોગ્ય તપાસ. દરેક તપાસ તેનો પુરાવો અને પુરાવો ક્યાંથી આવ્યો તે બતાવે છે.",
   phealthTitle: "પોર્ટફોલિયો આરોગ્ય મોનિટર",
   resultsTitle: "પરિણામ વિશ્લેષણ",
+  resultsBridge: "ચોખ્ખો નફો — અગાઉના ત્રિમાસિકથી નવીનતમ",
   healthPick: "શેર પસંદ કરો",
   healthOverall: "એકંદર આરોગ્ય",
   healthStrengths: "મજબૂતીઓ",

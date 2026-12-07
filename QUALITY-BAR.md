@@ -7,7 +7,7 @@ regression suite (`tests/regression-checklist.md`,
 `scripts/regression-smoke.mjs`), and no fix or update ships unless the
 suite is green. Items marked **[phone]** cannot be verified without his
 phone — they are never claimed verified by a code or live-site check alone.
-Last updated: Dec 5, 2026.
+Last updated: Dec 7, 2026.
 
 Positioning (assessment Dec 2, 2026): **"Know what you own. Understand
 what changes. See what matters."** Audience confirmed Dec 2, 08:10:
@@ -343,6 +343,46 @@ estimates (STCG 20%, LTCG 12.5% above ₹1.25 lakh/year, STT 0.1%
 delivery, +4% cess) labelled informational only. Language toggle
 EN/TE/GU in the header, persisted in localStorage; tickers, names and
 numbers stay as-is.
+
+## Design-system pilot (Dec 6–7, 2026 — branch `design-system-pilot`, not merged)
+
+Presentation only: shared tokens + registry components on Dashboard,
+Portfolio Health and Results Intelligence; no new feature, metric or
+behaviour. Canonical system in `~/workspace/design-system/`
+(`PROPOSAL.md`, `tokens.json`, `pilot-QA-REPORT.md`).
+
+- **QA fix round applied (commit `cb802df`, verified live Dec 7 on a
+  local production build):** B1 — QoQ bridge uses the real
+  previous-quarter net profit from
+  `fund.quarterly.prevQuarter.netProfitCr` (RELIANCE Jun 2026
+  **₹13,272 cr**, was back-derived ₹13,271 cr); B2 — light
+  `--text-muted` `#8a94a6` → `#5b6577`, **5.88:1** on white (was
+  3.06:1); O1 — dead `BarList` import removed from
+  `app/app/page.tsx`; O3 — `NumberTicker` counts up once only, on the
+  first value change after mount; later value changes render
+  instantly (decision recorded in design-system
+  `docs/COMPONENTS.md` + `CHANGELOG.md` 0.1.1).
+- **TE/GU complete (Dec 7):** `reduceMotion` → TE "కదలిక తగ్గించండి",
+  GU "ગતિ ઘટાડો"; `resultsBridge` → TE "నికర లాభం — మునుపటి
+  త్రైమాసికం నుండి తాజా త్రైమాసికం వరకు", GU "ચોખ્ખો નફો — અગાઉના
+  ત્રિમાસિકથી નવીનતમ". Verified live in Telugu and Gujarati: both
+  labels render translated, no raw-key leak, no blank.
+- **Regression green Dec 7:** static `SKIP_LIVE=1` **76/76**; live
+  against a local production server **83/83**.
+- **Figures byte-identical to `main` (same seed, same time, Dec 7):**
+  Dashboard KPIs NIFTY ₹25,921 / SENSEX ₹84,200 / Bank ₹64,266 /
+  IT ₹34,444; Portfolio totals ₹10,51,151 / invested ₹51,151 / cash
+  ₹10,00,000 (IT ₹37,761, Energy ₹13,390); Results RELIANCE Sales
+  ₹1,72,408 cr +5.4%/+36.5%, Net profit ₹15,354 cr +15.7%/+68.2%,
+  OPM 13% +1pp/+2pp, EPS ₹11.35 +15.7%/+68.1%. (Totals differ from
+  the QA report's Dec 6 snapshot — ₹10,49,572 / ₹49,572 — only
+  because live prices moved; pilot and main match each other at the
+  same moment. The only figure difference between pilot and main is
+  the B1 bridge correction.)
+- **Still open:** independent QA re-run must say SHIP before any
+  merge to `main`; no production deploy from this branch; his phone
+  test (QA items 7 and 13) is still owed before the pilot is called
+  done; no rollout to any other app.
 
 ## Honest limits (recorded, not hidden — a fix must not pretend them away)
 
