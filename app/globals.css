@@ -621,6 +621,19 @@ html[data-reduce-motion="true"] .genie-face-orbit, html[data-reduce-motion="true
   .genie-hero-copy > .d-flex { align-items: flex-start; }
   .genie-home-chips { justify-content: flex-start; }
 }
+/* AURI Phase 1 defect D2 (Dec 8, 2026): at 390px scroll-0 the fixed
+ * "Ask Genie" FAB covered the right end of the disclaimer's second
+ * line (disclaimer bottom 818 vs FAB top 791). The disclaimer is the
+ * hero's last in-flow child, so bottom padding sits BELOW it and
+ * cannot move it up — the fix instead trims mobile-only spacing
+ * ABOVE it: hero top padding 24px -> 4px, mascot vertical margins
+ * to 0 (mascot stays 160px; approved look unchanged). Disclaimer
+ * bottom moves to 782, 9px clear of the FAB top. Desktop untouched. */
+@media (max-width: 767px) {
+  /* !important: .p-4 is a Bootstrap utility (padding: 1.5rem !important). */
+  .genie-home.hero { padding-top: 0.25rem !important; }
+  .genie-hero-mascot { margin: 0 auto; }
+}
 /* AURI SVG tier (components/AuriFallback.tsx) — same kill-switch
  * pattern as .genie-face above: every AURI animation off under
  * prefers-reduced-motion and the app's data-reduce-motion flag. */
