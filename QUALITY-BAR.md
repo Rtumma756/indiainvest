@@ -133,6 +133,15 @@ both — the best free product AND commercial potential.
    SAME Genie pipeline as voice (Live `sendText` / browser
    `answerQuestion`), and Talk turns stay ephemeral. The panel itself
    stays voice-only.
+   **Text delivery (Dec 8, 2026 fix, live-browser UAT HIGH):** a typed
+   question shows at once as a pending user message and is never
+   dropped silently — Live first, browser fallback the moment Live
+   has definitively failed (no key / mic denied / unsupported) or no
+   session appears in 10 s; the fallback needs no mic and waits for
+   the data load to settle (≤25 s) so a stock question answers from
+   real figures; if a live session holds it unsent for 60 s the panel
+   says so with a retry. The answer card carries source label + a
+   condensed 2–3-line summary + link cards.
 2. **Talk is ephemeral.** Transcripts live in memory only for the
    session and are discarded when the session ends; every Talk starts
    fresh. (User rule, Nov 29; `components/Genie.tsx`.)

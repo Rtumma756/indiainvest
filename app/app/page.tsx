@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { LanguageProvider, useLang } from "../../components/LanguageProvider";
 import { LANGS, type Lang } from "../../lib/i18n";
 import { UNIVERSE, SECTORS, findUniverse, INDEX_TICKERS } from "../../lib/universe";
@@ -400,6 +400,13 @@ function capLabelKey(c: CapCategory): string {
   return c === "Large" ? "capLarge" : c === "Mid" ? "capMid" : c === "Small" ? "capSmall" : "unclassified";
 }
 
+/** Layout effect that is a plain effect on the server (no SSR
+ *  warning) — used for the deep-link parse, which must land before
+ *  first paint. The first client render still matches the server
+ *  HTML (defaults), so there is no hydration mismatch; the
+ *  correction lands pre-paint. */
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
 function App() {
   const { lang, setLang, t } = useLang();
   const [view, setView] = useState<View>("dashboard");
@@ -463,32 +470,61 @@ function App() {
   // Deep links (?view=<screen>&symbol=<SYMBOL>) come from Genie
   // answer link cards and from shared URLs. The view is validated
   // against the known list; an unknown view or symbol is ignored
-  // and the dashboard shows as usual. A symbol with the results or
-  // health view selects that stock there; with the dashboard it
-  // opens the stock detail modal.
-  useEffect(() => {
+  // and the dashboard shows as usual. The symbol is validated
+  // against the static universe and applied to the three symbol
+  // states HERE, on mount — before the first data batch renders —
+  // so a deep link never shows the default RELIANCE data first
+  // (Dec 8, 2026 fix: the old code only resolved the symbol after
+  // the full 15–20 s load, and the views fell back to the first
+  // loaded stock while the requested one was still missing).
+  // A LAYOUT effect, not a plain one: a plain effect runs after
+  // first paint, and BacktestView's picker would paint the default
+  // RELIANCE for a frame (its internal symbol state initialises
+  // from the prop on first render).
+  useIsomorphicLayoutEffect(() => {
     try {
       const q = new URLSearchParams(window.location.search);
       const v = q.get("view");
       const allViews: View[] = ["dashboard", "signals", "rankings", "compare", "sectors", "screens", "backtest", "paper", "rules", "learn", "health", "risk", "thesis", "watchlists", "research", "phealth", "results"];
       if (v && (allViews as string[]).includes(v)) setView(v as View);
       const s = q.get("symbol");
-      if (s) setDeepLinkSymbol(s.trim().toUpperCase());
+      const sym = s?.trim().toUpperCase() ?? "";
+      if (sym && UNIVERSE.some((u) => u.symbol === sym)) {
+        setDeepLinkSymbol(sym);
+        setResultsSymbol(sym);
+        setHealthSymbol(sym);
+        setBacktestSymbol(sym);
+      }
     } catch { /* ignore — dashboard as usual */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // Resolve the deep link as soon as its stock is in the loaded list
+  // — not after the whole load finishes. The symbol states were
+  // already set on mount; this only opens the dashboard detail modal
+  // and clears the pending link (which also lifts the no-substitute
+  // gate below). If the load finishes without the stock (e.g. the
+  // sample fallback has no such symbol), the link is dropped and the
+  // view falls back to its first stock, as before.
   useEffect(() => {
-    if (!deepLinkSymbol || loading || !stocks.length) return;
+    if (!deepLinkSymbol || !stocks.length) return;
     const st = stocks.find((x) => x.symbol === deepLinkSymbol);
     if (st) {
-      if (view === "results") setResultsSymbol(st.symbol);
-      else if (view === "health") setHealthSymbol(st.symbol);
-      else if (view === "backtest") setBacktestSymbol(st.symbol);
-      else if (view === "dashboard") setDetail(st);
+      if (view === "dashboard") setDetail(st);
+      setDeepLinkSymbol(null);
+    } else if (!loading) {
+      setDeepLinkSymbol(null);
     }
-    setDeepLinkSymbol(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deepLinkSymbol, loading, stocks]);
+
+  // While a deep-linked stock hasn't arrived in the (batched) load,
+  // the symbol views get an empty list — so they render their loading
+  // state instead of the first loaded stock's data (both views fall
+  // back to stocks[0] when the requested symbol is missing). The
+  // dashboard is not gated: it shows no single stock until the
+  // detail modal opens.
+  const deepLinkPending = deepLinkSymbol !== null && !stocks.some((s) => s.symbol === deepLinkSymbol);
+  const gatedStocks = deepLinkPending ? [] : stocks;
 
   // Genie-first home hero actions (Dec 8, 2026).
   const handleGenieMic = useCallback(() => {
@@ -518,6 +554,9 @@ function App() {
   // existing screen (and stock) it points at. Nothing is duplicated.
   const handleGenieNavigate = useCallback((linkView: AnswerLinkView, symbol?: string) => {
     setGenieCloseTick((v) => v + 1);
+    // A tapped link card supersedes any pending deep link (its gate
+    // included): the user is navigating somewhere else now.
+    setDeepLinkSymbol(null);
     const st = symbol ? stocks.find((x) => x.symbol === symbol) : undefined;
     if (linkView === "results" && st) setResultsSymbol(st.symbol);
     else if (linkView === "health" && st) setHealthSymbol(st.symbol);
@@ -1006,7 +1045,7 @@ function App() {
           )}
           {view === "screens" && <ScreensView t={t} screens={screens} stocks={stocks} lastRefreshAt={lastRefreshAt} dataAsOf={dataAsOf} sampleMode={sampleMode} lang={lang} onSelect={setDetail} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} />}
           {view === "health" && (
-            <HealthView t={t} stocks={stocks} symbol={healthSymbol} onSymbolChange={setHealthSymbol} loading={loading} onSelect={setDetail} />
+            <HealthView t={t} stocks={gatedStocks} symbol={healthSymbol} onSymbolChange={setHealthSymbol} loading={loading} onSelect={setDetail} />
           )}
           {view === "risk" && (
             <RiskView t={t} paper={paper} stocks={stocks} compareSyms={compareSyms} onSelect={setDetail} />
@@ -1026,7 +1065,7 @@ function App() {
             <PortfolioHealthView t={t} paper={paper} stocks={stocks} theses={theses} loading={loading} onSelect={setDetail} onOpenPaper={() => setView("paper")} onOpenThesis={() => setView("thesis")} />
           )}
           {view === "results" && (
-            <ResultsView t={t} stocks={stocks} symbol={resultsSymbol} onSymbolChange={setResultsSymbol} loading={loading} onSelect={setDetail} />
+            <ResultsView t={t} stocks={gatedStocks} symbol={resultsSymbol} onSymbolChange={setResultsSymbol} loading={loading} onSelect={setDetail} />
           )}
           {view === "research" && (
             <ResearchView
@@ -1037,7 +1076,7 @@ function App() {
               onOpenCompare={() => setView("compare")}
             />
           )}
-          {view === "backtest" && <BacktestView t={t} stocks={stocks} initialSymbol={backtestSymbol} />}
+          {view === "backtest" && <BacktestView t={t} stocks={gatedStocks} initialSymbol={backtestSymbol} />}
           {view === "paper" && (
             <PaperView t={t} paper={paper} setPaper={setPaper} stocks={stocks} signals={signals} pushToast={pushToast} />
           )}
@@ -2982,7 +3021,7 @@ function BacktestView(props: { t: (k: string) => string; stocks: Stock[]; initia
             <select id="bt-symbol" className="form-select" value={symbol} onChange={(e) => setSymbol(e.target.value)}>
               {props.stocks.length
                 ? props.stocks.slice(0, 200).map((s) => (<option key={s.symbol} value={s.symbol}>{s.symbol} — {s.name}</option>))
-                : <option value="RELIANCE">RELIANCE</option>}
+                : <option value={symbol}>{symbol}</option>}
             </select>
           </div>
           <div>

@@ -580,7 +580,14 @@ html[data-reduce-motion="true"] .wizard-step-bg-3 {
 
 .genie-answer-links { padding: 0.6rem 0.75rem 0.75rem; border-top: 1px solid var(--bs-border-color); }
 .genie-answer-source { font-size: 0.8rem; font-weight: 700; }
+.genie-answer-summary { font-size: 0.88rem; line-height: 1.45; margin-top: 0.35rem; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.genie-answer-summary-label { font-weight: 700; }
 .genie-answer-disclaimer { font-size: 0.78rem; color: var(--bs-secondary-color); margin-top: 0.5rem; }
+
+/* Typed home-screen question (Dec 8, 2026 fix): the pending "Sending…"
+ * line under the question bubble, and the visible failure + retry. */
+.genie-msg-pending { font-size: 0.78rem; opacity: 0.75; margin-top: 0.2rem; text-align: right; }
+.genie-text-error { padding: 0.5rem 0.75rem; border-top: 1px solid var(--bs-border-color); font-size: 0.88rem; color: var(--bs-danger); display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
 
 @media (prefers-reduced-motion: reduce) {
   .genie-face svg, .genie-face-eyes, .genie-face-wisp, .genie-face-ring,

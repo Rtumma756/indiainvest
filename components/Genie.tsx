@@ -24,6 +24,10 @@
  * lives in components/GenieFace.tsx and feeds the same pipeline from
  * outside the panel (textRequest prop → Live sendText / browser
  * answerQuestion), so Talk itself stays voice-first and ephemeral.
+ * A typed question shows at once as a pending user message and is
+ * never dropped silently: if Live is out (no key, mic denied,
+ * unsupported) it falls back to the browser answer, which needs no
+ * mic; if delivery ultimately fails the panel says so with a retry.
  *
  * Talk is ephemeral: turns live in memory only for the session and
  * are wiped when it ends (End button, 60s idle auto-end, mic-denied
@@ -85,6 +89,7 @@ import {
 import { LANGS, translate, type Lang } from "../lib/i18n";
 import {
   deriveAnswerLinks,
+  summarizeReply,
   type AnswerLink,
   type AnswerLinkView,
 } from "../lib/genie-links";
@@ -111,6 +116,19 @@ const SILENCE_MS = 1800;
 const RESTART_MS = 400;
 /** Consecutive recognition errors before auto-retry stops (tap the circle to retry). */
 const MAX_AUTO_RETRIES = 3;
+/** Typed-question delivery (Dec 8, 2026 fix): retry cadence, how long
+ *  to wait for a Live session to appear before answering from the
+ *  browser fallback instead, and how long a live session may hold a
+ *  question unsent before the panel admits failure with a retry. */
+const TEXT_RETRY_MS = 500;
+const TEXT_NO_SESSION_FALLBACK_MS = 10000;
+const TEXT_LIVE_STUCK_MS = 60000;
+/** How long the browser fallback waits for the dashboard data load
+ *  to settle before answering from whatever data exists (see
+ *  deliverPendingText). The load takes ~15–20 s; a stock question
+ *  answered from an empty universe would be a generic explainer
+ *  instead of the stock's score. */
+const TEXT_DATA_WAIT_MS = 25000;
 
 interface Msg {
   id: number;
@@ -119,6 +137,14 @@ interface Msg {
   lang: Lang;
   /** Talk turn — in-memory only for the session, never persisted. */
   talk?: boolean;
+  /** Typed home-screen question not yet delivered into the pipeline
+   *  (Dec 8, 2026 fix): shown at once with a "Sending…" state so a
+   *  slow Live connect can never make the question vanish. Cleared
+   *  when delivery is confirmed. */
+  pending?: boolean;
+  /** Delivery ultimately failed (see textError): the question stays
+   *  visible with a retry instead of being dropped silently. */
+  failed?: boolean;
 }
 
 interface RecognitionLike {
@@ -236,8 +262,13 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
   closeRequest?: number;
   /** Typed question from the home hero's text input (Dec 8, 2026) —
    *  a user-directed exception to Talk-only for the home screen
-   *  only. Feeds the same pipeline as voice: Live sendText, or the
-   *  browser answerQuestion() fallback. Talk stays ephemeral. */
+   *  only. Feeds the same pipeline as voice: Live sendText when a
+   *  Live session is up, the browser answerQuestion() path once Live
+   *  has definitively failed (no key / mic denied / unsupported) or
+   *  no session appears in time. The question shows at once as a
+   *  pending user message and is retried until one path takes it —
+   *  never answered twice, never dropped silently (see
+   *  deliverPendingText). Talk stays ephemeral. */
   textRequest?: { text: string; tick: number } | null;
   /** Research-done dot (in-memory boolean only — no Talk text is
    *  ever persisted): shown on the FAB while a research turn's
@@ -272,6 +303,13 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
    *  model invention: a card only points at an existing screen. */
   const [answerLinks, setAnswerLinks] = useState<AnswerLink[]>([]);
   const [answerSource, setAnswerSource] = useState<"app" | "general">("app");
+  /** Condensed 2–3-line summary of the last finished reply, shown on
+   *  the answer card (Dec 8, 2026 fix — the full reply stays above
+   *  it). In-memory only, like the turns themselves. */
+  const [answerSummary, setAnswerSummary] = useState("");
+  /** A typed question whose delivery ultimately failed: shown with a
+   *  retry button instead of being dropped silently. */
+  const [textError, setTextError] = useState<{ msgId: number; text: string } | null>(null);
   const [thinking, setThinking] = useState(false);
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -446,34 +484,129 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
   // after openPanel(); a text is never answered twice.
   const prevTextTick = useRef(0);
   const textRetryRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  function deliverText(text: string): boolean {
-    const live = liveSessionRef.current;
-    if (live && live.sendText(text)) {
-      pushTalkMsg("user", text, detectLang(text, langRef.current));
-      return true;
-    }
-    if (talkEngineRef.current === "browser" && !micDeniedRef.current && !langUnsupportedRef.current) {
-      pushTalkMsg("user", text, detectLang(text, langRef.current));
-      answer(text, true);
-      return true;
-    }
-    return false;
+  /** Live has definitively failed this session (any kind: no key,
+   *  rate-limited, unavailable, mic-denied, unsupported) — set in
+   *  handleLiveFailure, cleared when a fresh session is attempted.
+   *  A typed question must not wait on a dead Live path. */
+  const liveFailedRef = useRef(false);
+  /** Typed questions owed an answer, in order. Each is already shown
+   *  as a pending user message; the delivery loop takes the head until
+   *  it is delivered (Live sendText or the browser fallback) or the
+   *  stuck timer admits failure with a visible retry. */
+  const pendingTextsRef = useRef<Array<{ text: string; msgId: number; enqueuedAt: number }>>([]);
+
+  /** Mark a pending user message delivered — its "Sending…" state
+   *  clears. The question itself stays visible. */
+  function markTextDelivered(msgId: number) {
+    setTalkMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, pending: false } : m)));
   }
+
+  /** Deliver one queued question through the browser fallback
+   *  (rule-based answerQuestion — needs no mic, no Live session, no
+   *  recognition). The reply is spoken the same way, and the answer
+   *  card (source + summary + links) is derived the same way. */
+  function deliverTextViaBrowser(item: { text: string; msgId: number }) {
+    markTextDelivered(item.msgId);
+    pendingTextsRef.current = pendingTextsRef.current.filter((p) => p.msgId !== item.msgId);
+    setTextError((prev) => (prev?.msgId === item.msgId ? null : prev));
+    answer(item.text, true);
+  }
+
+  /** One delivery tick for the head of the queue. Live first when a
+   *  session is up; the browser fallback the moment Live has
+   *  definitively failed, or when no session has appeared within the
+   *  window (a slow connect must not starve the question) — held
+   *  briefly while the dashboard data is still loading, so the
+   *  fallback answers from real figures instead of an empty universe;
+   *  a visible error + retry if a live session holds the question
+   *  unsent past the stuck timer. Never a silent drop. */
+  function deliverPendingText() {
+    const item = pendingTextsRef.current[0];
+    if (!item) {
+      if (textRetryRef.current) {
+        clearInterval(textRetryRef.current);
+        textRetryRef.current = null;
+      }
+      return;
+    }
+    const live = liveSessionRef.current;
+    if (live && live.sendText(item.text)) {
+      markTextDelivered(item.msgId);
+      pendingTextsRef.current = pendingTextsRef.current.filter((p) => p.msgId !== item.msgId);
+      setTextError((prev) => (prev?.msgId === item.msgId ? null : prev));
+      return;
+    }
+    const age = Date.now() - item.enqueuedAt;
+    // A browser answer is only as good as the data behind it: while
+    // the dashboard is still loading, a stock question would answer
+    // from an empty universe — a generic explainer instead of the
+    // stock's score — and a signals question from an empty list.
+    // Hold the fallback until the load settles, bounded so a hung
+    // load still answers. (Live delivery is unaffected: the model has
+    // tools that read live state when they run.) The pending state
+    // keeps the wait visible.
+    const waitingForData = ctxRef.current.loading && age < TEXT_DATA_WAIT_MS;
+    if (liveFailedRef.current || talkEngineRef.current === "browser") {
+      if (waitingForData) return;
+      deliverTextViaBrowser(item);
+      return;
+    }
+    if (!live && age >= TEXT_NO_SESSION_FALLBACK_MS) {
+      if (waitingForData) return;
+      // No Live session after 10 s (still connecting, token slow, or
+      // the session died without a failure callback): answer from the
+      // browser rather than let the question starve. The Live session
+      // stays up for voice if it connects later — the question is
+      // already answered, so it is never sent twice.
+      deliverTextViaBrowser(item);
+      return;
+    }
+    if (live && age >= TEXT_LIVE_STUCK_MS) {
+      // A live session exists but has held the question unsent for a
+      // full minute (e.g. stuck speaking): admit it visibly. The
+      // question stays on screen; retry re-attempts delivery.
+      if (textRetryRef.current) {
+        clearInterval(textRetryRef.current);
+        textRetryRef.current = null;
+      }
+      setTalkMessages((prev) => prev.map((m) => (m.id === item.msgId ? { ...m, pending: false, failed: true } : m)));
+      setTextError({ msgId: item.msgId, text: item.text });
+    }
+    // Otherwise Live is still connecting, or the model is speaking —
+    // keep waiting; the next tick retries.
+  }
+
+  function startTextDeliveryLoop() {
+    if (textRetryRef.current) return;
+    textRetryRef.current = setInterval(deliverPendingText, TEXT_RETRY_MS);
+  }
+
+  /** Retry a failed typed question (error-block button): the question
+   *  is already on screen, so re-queue it and run the delivery loop
+   *  again — Live first, browser fallback if Live is out. */
+  function retryTextDelivery() {
+    if (!textError) return;
+    const { msgId, text } = textError;
+    setTextError(null);
+    setTalkMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, pending: true, failed: false } : m)));
+    pendingTextsRef.current = pendingTextsRef.current.filter((p) => p.msgId !== msgId);
+    pendingTextsRef.current.unshift({ text, msgId, enqueuedAt: Date.now() });
+    startTextDeliveryLoop();
+  }
+
   useEffect(() => {
     if (!textRequest || textRequest.tick === prevTextTick.current) return;
     prevTextTick.current = textRequest.tick;
     if (!openRef.current) openPanel();
-    if (textRetryRef.current) clearInterval(textRetryRef.current);
-    let tries = 0;
-    textRetryRef.current = setInterval(() => {
-      tries += 1;
-      if (deliverText(textRequest.text) || tries >= 20) {
-        if (textRetryRef.current) {
-          clearInterval(textRetryRef.current);
-          textRetryRef.current = null;
-        }
-      }
-    }, 500);
+    // Show the question at once, as a pending user message — it stays
+    // visible until the turn finishes, so a slow Live connect (or a
+    // dead one) can never make it vanish. Delivery runs in the loop:
+    // Live sendText first, browser answerQuestion fallback. A text is
+    // never answered twice: it leaves the queue the moment one path
+    // takes it.
+    const msgId = pushTalkMsg("user", textRequest.text, detectLang(textRequest.text, langRef.current), { pending: true });
+    pendingTextsRef.current.push({ text: textRequest.text, msgId, enqueuedAt: Date.now() });
+    startTextDeliveryLoop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [textRequest]);
 
@@ -526,11 +659,11 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
 
   /** Talk turns for the current session, kept in memory and wiped
    * when the session ends. Never persisted. */
-  function pushTalkMsg(role: Msg["role"], text: string, msgLang: Lang) {
+  function pushTalkMsg(role: Msg["role"], text: string, msgLang: Lang, opts?: { pending?: boolean }) {
     const id = idRef.current++;
     setTalkMessages((prev) => [
       ...prev.slice(-(MAX_MESSAGES - 1)),
-      { id, role, text, lang: msgLang, talk: true },
+      { id, role, text, lang: msgLang, talk: true, pending: opts?.pending },
     ]);
     return id;
   }
@@ -560,6 +693,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     const currentCtx = ctxRef.current;
     const { links } = deriveAnswerLinks(userText, modelText, currentCtx.stocks, researchModeRef.current);
     setAnswerLinks(links);
+    setAnswerSummary(summarizeReply(modelText));
     const appData =
       researchModeRef.current ||
       /signal|score|portfolio|paper|result|backtest|sector|health|risk|thesis|watchlist|alert/i.test(
@@ -570,16 +704,27 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     if (researchModeRef.current) onResearchReady?.();
   }
 
-  /** Cancel speech AND abort recognition, clear every voice timer. One tap ends all voice. */
-  function stopAll() {
+  /** Cancel speech AND abort recognition, clear every voice timer. One tap ends all voice.
+   *  A session restart (research mode switch, mode toggle) keeps a
+   *  typed question still owed an answer — its delivery loop restarts
+   *  with the new session instead of dropping it. Ending or closing
+   *  (dropPending) abandons it with the session, as voice turns are. */
+  function stopAll(opts?: { dropPending?: boolean }) {
     // End of a Talk session: discard any un-flushed Live transcript
     // text and wipe the session's in-memory Talk turns. Talk is
     // ephemeral — nothing from it may survive into persisted chat
     // or be visible to the next person who opens Genie.
     liveUserTextRef.current = "";
     liveModelTextRef.current = "";
-    setTalkMessages([]);
+    if (opts?.dropPending) {
+      pendingTextsRef.current = [];
+      setTextError(null);
+      setTalkMessages([]);
+    } else {
+      setTalkMessages((prev) => prev.filter((m) => m.pending));
+    }
     setAnswerLinks([]);
+    setAnswerSummary("");
     if (textRetryRef.current) {
       clearInterval(textRetryRef.current);
       textRetryRef.current = null;
@@ -1042,6 +1187,13 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
    * silent downgrade. If the browser can't listen either, Talk says
    * that instead. There is no typing fallback any more. */
   function handleLiveFailure(kind: LiveFailureKind) {
+    // Live is definitively out for this attempt — a typed question
+    // waiting on it must fall through to the browser fallback at the
+    // next delivery tick instead of retrying a dead session until
+    // the window expires (Dec 8, 2026 fix: that was the silent drop
+    // — mic-denied left talkEngineRef "live" and the browser branch
+    // unreachable, so the question vanished after 10 s).
+    liveFailedRef.current = true;
     liveSessionRef.current = null;
     if (kind === "mic-denied") {
       micDeniedRef.current = true;
@@ -1087,6 +1239,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
   /** Start a Gemini Live Talk session. Failures surface through
    * onFailure -> handleLiveFailure (plain-language fallback). */
   function startLiveTalk() {
+    liveFailedRef.current = false;
     talkEngineRef.current = "live";
     setVoicePath("live");
     const lang = langRef.current;
@@ -1229,6 +1382,15 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     interimRef.current = "";
     heardRef.current = false;
     setTalkMessages([]);
+    // A language toggle drops the old-language turn — including a
+    // typed question still in flight, which was asked in the old
+    // language. Its delivery loop stops with it.
+    if (textRetryRef.current) {
+      clearInterval(textRetryRef.current);
+      textRetryRef.current = null;
+    }
+    pendingTextsRef.current = [];
+    setTextError(null);
     // Fresh greeting in the new language — the panel is never left
     // empty after a toggle (the old-language turns are gone, not
     // re-derived). translate() takes the language explicitly: the
@@ -1301,6 +1463,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
   function enterTalk() {
     if (liveSessionRef.current) return; // already in a Live session
     cancelSpeech();
+    liveFailedRef.current = false;
     setTalkNote(null);
     stickyNoteRef.current = false;
     liveFallbackRef.current = null;
@@ -1314,10 +1477,17 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     liveUserTextRef.current = "";
     liveModelTextRef.current = "";
     setLiveTranscript("");
-    // Every Talk session starts fresh: no trace of any earlier Talk
-    // session is ever shown (the list is wiped on session end too).
-    setTalkMessages([]);
-    pushTalkMsg("genie", t("genieGreeting"), langRef.current);
+    // Every Talk session starts fresh — except a typed question still
+    // owed an answer, which survives a session restart (research-chip
+    // mode switch, mode toggle) with its pending state, so the restart
+    // can never silently drop it. The greeting leads.
+    setTalkMessages((prev) => {
+      const pend = prev.filter((m) => m.pending);
+      return [
+        { id: idRef.current++, role: "genie" as const, text: t("genieGreeting"), lang: langRef.current, talk: true },
+        ...pend,
+      ];
+    });
     // Lightweight configured check (GET mints no token): the free-tier
     // note shows whenever Live is configured, even before the mic is
     // granted — a mic-denied browser must still see the Live path.
@@ -1370,12 +1540,17 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
   /** End the call: hang up and close the panel. The session's
    * in-memory turns are wiped by stopAll — nothing survives. */
   function endTalk() {
-    stopAll();
+    stopAll({ dropPending: true });
+    openRef.current = false;
     setOpen(false);
     onOpenChange?.(false);
   }
 
   function openPanel() {
+    // Set the mirror synchronously: the text/research effects read
+    // openRef in the same commit that opens the panel, and a stale
+    // false would double-enter Talk (second greeting + news fetch).
+    openRef.current = true;
     setOpen(true);
     // The compare tray hides while the Genie panel is open, so the
     // two fixed layers can never sit dimmed under another layer or
@@ -1386,7 +1561,8 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
   }
 
   function closePanel() {
-    stopAll();
+    stopAll({ dropPending: true });
+    openRef.current = false;
     setOpen(false);
     onOpenChange?.(false);
   }
@@ -1486,6 +1662,15 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
                   liveModelTextRef.current = "";
                   setTalkMessages([]);
                   setAnswerLinks([]);
+                  setAnswerSummary("");
+                  // A typed question still in flight is abandoned by an
+                  // explicit Clear, like the turn it belongs to.
+                  if (textRetryRef.current) {
+                    clearInterval(textRetryRef.current);
+                    textRetryRef.current = null;
+                  }
+                  pendingTextsRef.current = [];
+                  setTextError(null);
                   pushTalkMsg("genie", t("genieGreeting"), langRef.current);
                   if (talkEngineRef.current === "browser" && !micDeniedRef.current && !langUnsupportedRef.current) {
                     startListening();
@@ -1679,6 +1864,11 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
                 {talkMessages.map((m) => (
                   <div key={m.id} className={`genie-msg ${m.role === "user" ? "genie-msg-user" : "genie-msg-genie"}`}>
                     <div className="genie-msg-text">{m.text}</div>
+                    {m.pending && (
+                      <div className="genie-msg-pending" data-testid="genie-text-pending">
+                        {t("genieTextSending")}
+                      </div>
+                    )}
                   </div>
                 ))}
                 {thinking && (
@@ -1696,12 +1886,31 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
                 <div ref={messagesEndRef} />
               </div>
 
+              {textError && (
+                <div className="genie-text-error" data-testid="genie-text-error">
+                  {t("genieTextFailed")}{" "}
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-danger"
+                    onClick={retryTextDelivery}
+                    data-testid="genie-text-retry"
+                  >
+                    {t("genieTextRetry")}
+                  </button>
+                </div>
+              )}
+
               {answerLinks.length > 0 && (
                 <div className="genie-answer-links" data-testid="genie-answer-links">
                   <div className="genie-answer-source">
                     {answerSource === "app" ? t("genieAnswerFrom") : t("genieAnswerGeneral")}
                     {ctx.dataAsOf ? ` · ${t("asOf")} ${ctx.dataAsOf}` : ""}
                   </div>
+                  {answerSummary && (
+                    <div className="genie-answer-summary" data-testid="genie-answer-summary">
+                      <span className="genie-answer-summary-label">{t("genieAnswerSummary")}</span> {answerSummary}
+                    </div>
+                  )}
                   <div className="small text-secondary">{t("genieAnswerLinks")}</div>
                   <div className="d-flex flex-wrap gap-2 mt-1">
                     {answerLinks.map((l) => (

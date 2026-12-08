@@ -82,3 +82,36 @@ export function deriveAnswerLinks(
   }
   return { symbol: stock?.symbol, links: links.slice(0, 3) };
 }
+
+/** Condensed 2–3-line summary of a finished reply, for the answer
+ *  card (Dec 8, 2026 fix): the first two or three sentences of the
+ *  reply, capped at ~280 characters at a word boundary. Pure text
+ *  shaping — no new content, nothing invented. An empty reply
+ *  summarises to "". */
+export function summarizeReply(modelText: string): string {
+  const flat = modelText.replace(/\s+/g, " ").trim();
+  if (!flat) return "";
+  const sentences = flat.match(/[^.!?]+[.!?]+["')\]]*\s*/g) ?? [flat];
+  let out = "";
+  let cutShort = false;
+  for (const s of sentences.slice(0, 3)) {
+    const piece = s.trim();
+    if (!piece) continue;
+    const next = out ? `${out} ${piece}` : piece;
+    if (next.length > 280) {
+      cutShort = true;
+      break;
+    }
+    out = next;
+  }
+  if (!out) {
+    // One very long first sentence: cut it at a word boundary.
+    const cut = flat.slice(0, 280);
+    const lastSpace = cut.lastIndexOf(" ");
+    out = (lastSpace > 120 ? cut.slice(0, lastSpace) : cut).trim();
+    cutShort = flat.length > out.length;
+  } else if (sentences.length > 3) {
+    cutShort = true;
+  }
+  return cutShort ? `${out}…` : out;
+}

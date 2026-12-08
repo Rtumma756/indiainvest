@@ -33,6 +33,10 @@ never marked green from a deploy check alone.
 | Genie-first home: deep links ?view=&symbol=, answer link cards with source label + as-of, research dot (boolean only) | `genie-home-deeplink`, `genie-home-answer-links`, `genie-home-ready-dot`, `genie-home-links-lib` |
 | Genie-first home: backtest link lands on the mentioned stock | `genie-home-backtest-symbol` |
 | Genie-first home: text feeds Live sendText; mascot respects reduced motion | `genie-home-text-live`, `genie-home-reduced-motion` |
+| Genie-first home (Dec 8 fix): typed question shows at once as a pending user message; browser fallback is not mic-gated; failed Live falls through to the browser answer; no session in 10 s falls back too; fallback waits for the data load so stock answers use real figures | `genie-text-pending-shown`, `genie-text-no-mic-gate`, `genie-text-live-failed-fallback`, `genie-text-no-session-fallback`, `genie-text-waits-for-data` |
+| Genie-first home (Dec 8 fix): an ultimately undeliverable question shows a visible error + retry; a pending question survives a session restart | `genie-text-error-retry`, `genie-text-pending-survives-restart` |
+| Genie-first home (Dec 8 fix): answer card carries a condensed 2–3-line summary; research chip routes through the same text pipeline | `genie-text-summary`, `genie-text-research-chip-same-path` |
+| Genie-first home (Dec 8 fix): deep-link symbol validated + applied on mount, before first paint (layout effect); symbol views show loading, never substitute-stock data, while it arrives; resolution does not wait for the full load; backtest-symbol fix intact; backtest empty-list fallback shows the current symbol, never hardcoded RELIANCE | `genie-home-deeplink-before-paint`, `genie-home-deeplink-mount-symbol`, `genie-home-deeplink-no-substitute`, `genie-home-deeplink-resolves-early`, `genie-home-backtest-symbol-intact`, `genie-home-backtest-fallback-symbol` |
 | Talk ephemeral | `genie-ephemeral` |
 | Gemini Live model + session cap | `genie-live-model`, `genie-session-cap` |
 | Genie grounded, never invents | `genie-grounded` |
@@ -121,12 +125,16 @@ After each fix, spot-check on the live site (https://indiainvest.vercel.app):
 - [ ] Backtest page labels results hypothetical and shows the walk-forward note.
 - [ ] My Portfolio → Portfolio Health: empty paper portfolio shows the empty state pointing at Paper Trading (no fake summary); with a holding, the verdict, "what changed" lines and sector table match the paper buy price/date.
 - [ ] Discover → Results Intelligence: RELIANCE shows the latest quarter with QoQ/YoY figures and the "expectations cannot be judged" note; a stock with no quarterly table says so plainly instead of a summary.
+- [ ] Genie home text (Dec 8 fix): type "What is the score for TCS?" → the question shows at once as pending, then the answer card renders with "From IndiaInvest", a 2–3-line summary and TCS link cards; tapping "Results · TCS" lands on Results with TCS selected.
+- [ ] Genie research chip: tapping "Research a stock" shows the question pending, then the research answer card; no silent drop.
+- [ ] Deep links: `/app?view=results&symbol=TCS` and `/app?view=backtest&symbol=TCS` show TCS from the first data render — never RELIANCE first, even while the load is still running.
 
 ## Phone-test items — his phone only **[phone]**
 
 | Item | Last result |
 |---|---|
 | Genie live voice quality as good as Muse / ChatGPT / Claude voice | Confirmed Nov 29, 2026: "It's good" (live voice). Re-check after any Genie/voice change. |
+| Genie home text on his phone: typed question → pending → answer card with source + summary + link cards (Live voice end-to-end still needs his phone; headless-browser verification passed Dec 8, 2026 on the browser-fallback path) | Pending — never tested. |
 | Genie research voice (Phase 4 answers spoken back, grounded) | Pending — never tested. |
 | Thesis wizard swipe | Pending — never tested. |
 | Alerts firing for real (watchlist/monitoring) | Pending — never tested. |

@@ -157,6 +157,104 @@ check("genie-home-backtest-symbol", page.includes("backtestSymbol") && page.incl
 check("genie-home-text-live", genieLive.includes("sendText"));
 check("genie-home-reduced-motion", read("app/globals.css").includes("genie-face") && read("app/globals.css").includes("prefers-reduced-motion"));
 
+// Text-question delivery fix (Dec 8, 2026 — live-browser UAT HIGH):
+// the typed question must show at once as a pending user message and
+// reach the pipeline (Live sendText, or the browser answerQuestion
+// fallback when Live is out / no session appears) — never a silent
+// drop. The old code retried sendText for 10 s and then gave up with
+// no message and no error; mic-denied left talkEngineRef "live" so
+// the browser branch was unreachable, and that branch was itself
+// gated on the mic.
+check(
+  "genie-text-pending-shown",
+  genieTsx.includes("genie-text-pending") && genieTsx.includes("genieTextSending") && genieTsx.includes("pending: true"),
+  "the typed question must render at once as a pending user message",
+);
+const deliverFn = (() => {
+  const start = genieTsx.indexOf("function deliverPendingText()");
+  const end = genieTsx.indexOf("function startTextDeliveryLoop()");
+  return start >= 0 && end > start ? genieTsx.slice(start, end) : "";
+})();
+check(
+  "genie-text-no-mic-gate",
+  deliverFn.includes("deliverTextViaBrowser") && !deliverFn.includes("micDeniedRef") && !deliverFn.includes("langUnsupportedRef"),
+  "the browser fallback for a typed question must not be gated on mic permission or recognition language",
+);
+check(
+  "genie-text-live-failed-fallback",
+  genieTsx.includes("liveFailedRef") && genieTsx.includes("deliverTextViaBrowser"),
+  "a definitively failed Live session must fall through to the browser answer",
+);
+check(
+  "genie-text-no-session-fallback",
+  genieTsx.includes("TEXT_NO_SESSION_FALLBACK_MS") && genieTsx.includes("deliverPendingText"),
+  "no Live session within the window must answer from the browser instead of starving",
+);
+check(
+  "genie-text-error-retry",
+  genieTsx.includes("genie-text-error") && genieTsx.includes("genie-text-retry") && genieTsx.includes("retryTextDelivery") && genieTsx.includes("genieTextFailed"),
+  "an ultimately undeliverable question must show a visible error with a retry",
+);
+check(
+  "genie-text-waits-for-data",
+  genieTsx.includes("TEXT_DATA_WAIT_MS") && genieTsx.includes("waitingForData") && genieTsx.includes("ctxRef.current.loading"),
+  "the browser fallback must wait for the data load to settle so a stock question answers from real figures, not an empty universe",
+);
+check(
+  "genie-text-pending-survives-restart",
+  genieTsx.includes("prev.filter((m) => m.pending)"),
+  "a pending question must survive a session restart (research-chip mode switch), not be wiped by stopAll",
+);
+check(
+  "genie-text-summary",
+  genieTsx.includes("genie-answer-summary") && genieTsx.includes("genieAnswerSummary") &&
+    genieLinks.includes("summarizeReply") && read("app/globals.css").includes("genie-answer-summary"),
+  "the answer card must carry a condensed 2–3-line summary of the reply",
+);
+check(
+  "genie-text-research-chip-same-path",
+  page.includes('setGenieTextReq({ text: "I want to research a stock"'),
+  "the research chip must route its question through the same text pipeline",
+);
+// Deep-link no-flash (Dec 8, 2026 fix, medium): the symbol is applied
+// on mount — before the first data batch renders — and the symbol
+// views get an empty list while the deep-linked stock hasn't arrived,
+// so they render their loading state instead of the first loaded
+// stock's data (the ?? stocks[0] fallback). The backtest-symbol fix
+// (initialSymbol + sync effect) must stay intact.
+check(
+  "genie-home-deeplink-before-paint",
+  page.includes("useIsomorphicLayoutEffect(() => {") && page.includes("setBacktestSymbol(sym)"),
+  "the deep-link parse must be a layout effect so the symbol lands before first paint (BacktestView's picker initialises from the prop)",
+);
+check(
+  "genie-home-deeplink-mount-symbol",
+  page.includes("UNIVERSE.some((u) => u.symbol === sym)") &&
+    page.includes("setResultsSymbol(sym)") && page.includes("setHealthSymbol(sym)") && page.includes("setBacktestSymbol(sym)"),
+  "the deep-link symbol must be validated against the universe and applied on mount",
+);
+check(
+  "genie-home-deeplink-no-substitute",
+  page.includes("gatedStocks") && page.includes("deepLinkPending") &&
+    page.includes("stocks={gatedStocks}"),
+  "symbol views must get an empty list while the deep-linked stock is still loading",
+);
+check(
+  "genie-home-deeplink-resolves-early",
+  !/if \(!deepLinkSymbol \|\| loading \|\| !stocks\.length\) return;/.test(page),
+  "deep-link resolution must not wait for the whole load to finish",
+);
+check(
+  "genie-home-backtest-fallback-symbol",
+  page.includes('<option value={symbol}>{symbol}</option>') && !page.includes('<option value="RELIANCE">RELIANCE</option>'),
+  "BacktestView's empty-stocks fallback option must show the current symbol — a hardcoded RELIANCE option makes the browser select it while the deep-linked stock is still loading",
+);
+check(
+  "genie-home-backtest-symbol-intact",
+  page.includes("backtestSymbol") && page.includes("initialSymbol") && page.includes("setSymbol(props.initialSymbol)"),
+  "the backtest-symbol fix (initialSymbol + sync effect) must stay intact",
+);
+
 // Product shape: 5 nav groups, phases 2–4 libs present
 const nav = page.match(/id: "(home|discover|portfolio|research|tools)"/g) || [];
 check("nav-five-groups", new Set(nav).size === 5, `found ${new Set(nav).size} groups`);
@@ -455,6 +553,8 @@ if (SKIP_LIVE) {
   await liveCheck("live-homepage-200", `${BASE_URL}/`, (b) => b.length > 1000 && b.includes("IndiaInvest"));
   await liveCheck("live-hero-cta", `${BASE_URL}/`, (b) => b.includes("Launch app") && b.includes('href="/app"'), "hero must render with a Launch app CTA to /app");
   await liveCheck("live-app-200", `${BASE_URL}/app`, (b) => b.length > 1000 && b.includes("IndiaInvest"), "the app itself must load at /app");
+  await liveCheck("live-deeplink-results-tcs", `${BASE_URL}/app?view=results&symbol=TCS`, (b) => b.length > 1000 && b.includes("IndiaInvest"), "deep link to Results · TCS must load");
+  await liveCheck("live-deeplink-backtest-tcs", `${BASE_URL}/app?view=backtest&symbol=TCS`, (b) => b.length > 1000 && b.includes("IndiaInvest"), "deep link to Backtest · TCS must load");
   await liveCheck("live-ds-shell", `${BASE_URL}/app`, (b) => b.includes("Reduce motion") && b.includes("aria-pressed"), "design-system top bar (Reduce motion toggle) must render in the app shell");
   await liveCheck("live-premarket-shape", `${BASE_URL}/api/premarket`, (b) => {
     let d;

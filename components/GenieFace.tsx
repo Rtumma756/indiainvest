@@ -38,8 +38,10 @@ export type GenieChipAction = "research" | "ask" | "app";
 
 export default function GenieFace(props: {
   state: GenieFaceState;
-  /** True while a background research turn has finished and is
-   *  waiting to be seen — the mascot shows a notification dot. */
+  /** True while a research turn has finished in-session and is
+   *  waiting to be seen — the mascot shows a notification dot.
+   *  There is no background job: research runs inside the voice
+   *  session only. */
   ready: boolean;
   dataAsOf: string;
   onMic: () => void;
