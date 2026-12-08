@@ -24,6 +24,7 @@ import { sectorStats } from "./sectors";
 import { evaluateThesis, thesisStatusLine, type Thesis } from "./thesis";
 import type { IndexQuote, PaperState, Signal, Stock } from "./types";
 import { describeFired, type FiredAlert, type Watchlist } from "./watchlist";
+import { UNIVERSE, type UniverseEntry } from "./universe";
 
 export interface GenieContext {
   stocks: Stock[];
@@ -391,6 +392,38 @@ export function findStock(text: string, stocks: Stock[]): Stock | null {
     return words.some((w) => lower.includes(w));
   });
   return byName ?? null;
+}
+
+/** Find a stock the user is naming — by symbol token, or by its full
+ *  company name — in the static universe, whether or not its live
+ *  data has arrived yet. Symbol tokens and full names only: single
+ *  generic words ("bank", "steel", "power") are NOT matched, so a
+ *  broad question can never be mistaken for a question about one
+ *  stock. */
+export function findUniverseStock(text: string): UniverseEntry | null {
+  const upper = text.toUpperCase();
+  const tokens = upper.split(/[^A-Z0-9]+/).filter((t) => t.length >= 3);
+  for (const t of tokens) {
+    const hit = UNIVERSE.find((u) => u.symbol === t);
+    if (hit) return hit;
+  }
+  const lower = text.toLowerCase();
+  return UNIVERSE.find((u) => lower.includes(u.name.toLowerCase())) ?? null;
+}
+
+/** The question names a universe stock whose live data never arrived
+ *  (slow load, or its fetch failed): say so plainly — name the
+ *  stock, say its figures couldn't load, offer the retry — instead
+ *  of falling through to a generic explainer that would read as the
+ *  stock's answer. A generic answer must never be presented as a
+ *  stock's answer. */
+function stockUnavailableAnswer(entry: UniverseEntry, lang: Lang, ctx: GenieContext): string {
+  const body = {
+    en: `I couldn't load live data for ${entry.name} (${entry.symbol}) right now, so I can't give you its score or price — the feed for that stock didn't come back. ${ctx.loading ? "The market data is still loading; try asking again in a few seconds." : "Try the Refresh data button at the top, then ask me again."}`,
+    te: `${entry.name} (${entry.symbol}) కోసం లైవ్ డేటా ఇప్పుడు లోడ్ కాలేదు, కాబట్టి దాని స్కోరు లేదా ధర చెప్పలేను — ఆ స్టాక్ ఫీడ్ రాలేదు. ${ctx.loading ? "మార్కెట్ డేటా ఇంకా లోడ్ అవుతోంది; కొన్ని సెకన్ల తర్వాత మళ్లీ అడగండి." : "పైన ఉన్న Refresh data బటన్ నొక్కి మళ్లీ అడగండి."}`,
+    gu: `${entry.name} (${entry.symbol}) માટેનો લાઇવ ડેટા અત્યારે મળ્યો નથી, એટલે હું તેનો સ્કોર કે ભાવ કહી શકતો નથી — તે શેરની ફીડ પાછી આવી નથી. ${ctx.loading ? "માર્કેટનો ડેટા હજુ આવી રહ્યો છે. થોડી વાર પછી ફરી પૂછો." : "ઉપરનું Refresh data બટન દબાવો અને ફરી પૂછો."}`,
+  }[lang];
+  return withDisclaimer(lang, body);
 }
 
 /* ---------------- Knowledge base ---------------- */
@@ -1541,6 +1574,12 @@ export function answerQuestion(text: string, ctx: GenieContext, appLang: Lang, f
   const lang = forceLang ?? detectLang(text, appLang);
   const stock = findStock(text, ctx.stocks);
   if (stock) return { text: stockAnswer(stock, lang, text), lang };
+  // The question names a stock in the universe, but its live data
+  // never arrived: answer that plainly instead of falling through
+  // to a generic intent (e.g. the "score" explainer), which would
+  // read as the stock's answer with none of its figures.
+  const named = findUniverseStock(text);
+  if (named) return { text: stockUnavailableAnswer(named, lang, ctx), lang };
   const lower = text.toLowerCase();
   let best: Intent | null = null;
   let bestHits = 0;

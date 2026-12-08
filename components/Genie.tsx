@@ -67,6 +67,7 @@ import {
   executeSector,
   executeThesisStatus,
   findStock,
+  findUniverseStock,
   formatFundamentals,
   stockTechnicals,
   type GenieContext,
@@ -129,6 +130,13 @@ const TEXT_LIVE_STUCK_MS = 60000;
  *  answered from an empty universe would be a generic explainer
  *  instead of the stock's score. */
 const TEXT_DATA_WAIT_MS = 25000;
+/** Longer bound for a question naming one stock whose data hasn't
+ *  arrived yet: its figures are the answer, and the batch carrying
+ *  it can trail the rest of the load. Only while the named stock is
+ *  still missing and the load is still running — a hung load still
+ *  answers at this cap (labelled unavailable by answerQuestion when
+ *  the stock never arrives). */
+const TEXT_STOCK_DATA_WAIT_MS = 45000;
 
 interface Msg {
   id: number;
@@ -544,8 +552,15 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     // Hold the fallback until the load settles, bounded so a hung
     // load still answers. (Live delivery is unaffected: the model has
     // tools that read live state when they run.) The pending state
-    // keeps the wait visible.
-    const waitingForData = ctxRef.current.loading && age < TEXT_DATA_WAIT_MS;
+    // keeps the wait visible. A question naming one stock waits
+    // longer for that stock while it is still missing — its figures
+    // are the answer, and its batch can trail the rest of the load.
+    // Once the named stock has arrived, the normal bound applies.
+    const namedStock = findUniverseStock(item.text);
+    const namedStockMissing =
+      namedStock !== null && !ctxRef.current.stocks.some((s) => s.symbol === namedStock.symbol);
+    const waitMs = namedStockMissing ? TEXT_STOCK_DATA_WAIT_MS : TEXT_DATA_WAIT_MS;
+    const waitingForData = ctxRef.current.loading && age < waitMs;
     if (liveFailedRef.current || talkEngineRef.current === "browser") {
       if (waitingForData) return;
       deliverTextViaBrowser(item);
@@ -1488,6 +1503,19 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
         ...pend,
       ];
     });
+    // A typed question still owed an answer survives a session
+    // restart — but its delivery loop does not: stopAll() clears the
+    // interval, and nothing restarts it, so the 10 s / data-wait /
+    // 60 s fallbacks can never fire and the question stalls on
+    // "Sending…" forever (Dec 8, 2026 re-QA HIGH — mode toggle
+    // while pending). Restart the loop here: enterTalk is the one
+    // funnel every restart passes through (mode toggle, research
+    // request, panel open). No-op when the loop is already running,
+    // and the text-request effect starts it again after enqueueing,
+    // so this cannot double-start it. Deliberate abandonments
+    // (End/close, language toggle) clear the queue first, so they
+    // are unaffected.
+    if (pendingTextsRef.current.length > 0) startTextDeliveryLoop();
     // Lightweight configured check (GET mints no token): the free-tier
     // note shows whenever Live is configured, even before the mic is
     // granted — a mic-denied browser must still see the Live path.

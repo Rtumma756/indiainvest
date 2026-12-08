@@ -200,10 +200,43 @@ check(
   genieTsx.includes("TEXT_DATA_WAIT_MS") && genieTsx.includes("waitingForData") && genieTsx.includes("ctxRef.current.loading"),
   "the browser fallback must wait for the data load to settle so a stock question answers from real figures, not an empty universe",
 );
+// Slow-load generic-answer fix (Dec 8, 2026 fix round 2 — re-QA Low):
+// a question naming a universe stock must never fall through to a
+// generic explainer when that stock's data never arrived — it must
+// say the data couldn't load. And while the load is still running,
+// a named-but-missing stock waits longer than the generic bound.
+check(
+  "genie-text-stock-unavailable-labelled",
+  genie.includes("findUniverseStock") && genie.includes("stockUnavailableAnswer") &&
+    genie.includes("couldn't load live data for"),
+  "a question naming a stock whose data never arrived must answer that the data couldn't load, never a generic explainer",
+);
+check(
+  "genie-text-stock-data-wait-extended",
+  genieTsx.includes("TEXT_STOCK_DATA_WAIT_MS") && genieTsx.includes("namedStockMissing") &&
+    deliverFn.includes("namedStockMissing") && deliverFn.includes("TEXT_STOCK_DATA_WAIT_MS"),
+  "the browser fallback must wait longer for a named stock that hasn't arrived yet, while the load is still running",
+);
 check(
   "genie-text-pending-survives-restart",
   genieTsx.includes("prev.filter((m) => m.pending)"),
   "a pending question must survive a session restart (research-chip mode switch), not be wiped by stopAll",
+);
+// Mode-switch stall fix (Dec 8, 2026 fix round 2 — re-QA HIGH):
+// stopAll() clears the delivery interval, so a session restart must
+// restart the loop when a typed question is still owed an answer —
+// otherwise the 10 s / data-wait / 60 s fallbacks can never fire and
+// the question stalls on "Sending…" forever. The check above only
+// asserts the message survives; this one asserts delivery resumes.
+const enterTalkFn = (() => {
+  const start = genieTsx.indexOf("function enterTalk()");
+  const end = genieTsx.indexOf("function talkInEnglish()");
+  return start >= 0 && end > start ? genieTsx.slice(start, end) : "";
+})();
+check(
+  "genie-text-loop-restarts-on-session-restart",
+  enterTalkFn.includes("pendingTextsRef.current.length") && enterTalkFn.includes("startTextDeliveryLoop()"),
+  "enterTalk must restart the delivery loop when pending questions survive a session restart (mode toggle / research request)",
 );
 check(
   "genie-text-summary",
