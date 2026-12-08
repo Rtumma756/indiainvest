@@ -22,6 +22,8 @@ import { buildAnalystTake, type AnalystTake } from "../../lib/analyst";
 import { fetchMarketNewsCached } from "../../lib/market-news-client";
 import type { MarketNewsResult } from "../../lib/market-news";
 import Genie from "../../components/Genie";
+import GenieFace, { type GenieChipAction, type GenieFaceState } from "../../components/GenieFace";
+import type { AnswerLinkView } from "../../lib/genie-links";
 import { marketStatus, MARKET_HOURS, NSE_HOLIDAYS_2026, NSE_WEEKEND_FESTIVALS_2026 } from "../../lib/holidays";
 import { inr, inr0, mcapCr, pct, num } from "../../lib/format";
 import PremarketCard from "../../components/PremarketCard";
@@ -437,6 +439,9 @@ function App() {
   const [healthSymbol, setHealthSymbol] = useState("RELIANCE");
   // Results Intelligence: the stock the Results view is showing.
   const [resultsSymbol, setResultsSymbol] = useState("RELIANCE");
+  // Backtest: the stock the Backtest view is showing (Genie-first
+  // home, Dec 8, 2026 — answer link cards land on the mentioned stock).
+  const [backtestSymbol, setBacktestSymbol] = useState("RELIANCE");
   // Phase 3 — watchlists, alert rules, fired alerts (browser only).
   const [watchlists, setWatchlists] = useState<Watchlist[]>([]);
   const [alertRules, setAlertRules] = useState<AlertRule[]>([]);
@@ -444,6 +449,82 @@ function App() {
   // Phase 4 — bumped by the AI Research screen to open Genie straight
   // into research mode (Talk-only is unchanged).
   const [genieResearchTick, setGenieResearchTick] = useState(0);
+  // Genie-first home (Dec 8, 2026): the hero mascot opens Genie and
+  // mirrors its state. All of this is in-memory only — the research
+  // dot is a boolean, never Talk text (Talk stays ephemeral).
+  const [genieOpenTick, setGenieOpenTick] = useState(0);
+  const [genieTextReq, setGenieTextReq] = useState<{ text: string; tick: number } | null>(null);
+  const [genieReady, setGenieReady] = useState(false);
+  const [genieFaceState, setGenieFaceState] = useState<GenieFaceState>("idle");
+  // Deep link (?view=&symbol=) — resolved once stocks load.
+  const [deepLinkSymbol, setDeepLinkSymbol] = useState<string | null>(null);
+  const [genieCloseTick, setGenieCloseTick] = useState(0);
+
+  // Deep links (?view=<screen>&symbol=<SYMBOL>) come from Genie
+  // answer link cards and from shared URLs. The view is validated
+  // against the known list; an unknown view or symbol is ignored
+  // and the dashboard shows as usual. A symbol with the results or
+  // health view selects that stock there; with the dashboard it
+  // opens the stock detail modal.
+  useEffect(() => {
+    try {
+      const q = new URLSearchParams(window.location.search);
+      const v = q.get("view");
+      const allViews: View[] = ["dashboard", "signals", "rankings", "compare", "sectors", "screens", "backtest", "paper", "rules", "learn", "health", "risk", "thesis", "watchlists", "research", "phealth", "results"];
+      if (v && (allViews as string[]).includes(v)) setView(v as View);
+      const s = q.get("symbol");
+      if (s) setDeepLinkSymbol(s.trim().toUpperCase());
+    } catch { /* ignore — dashboard as usual */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!deepLinkSymbol || loading || !stocks.length) return;
+    const st = stocks.find((x) => x.symbol === deepLinkSymbol);
+    if (st) {
+      if (view === "results") setResultsSymbol(st.symbol);
+      else if (view === "health") setHealthSymbol(st.symbol);
+      else if (view === "backtest") setBacktestSymbol(st.symbol);
+      else if (view === "dashboard") setDetail(st);
+    }
+    setDeepLinkSymbol(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deepLinkSymbol, loading, stocks]);
+
+  // Genie-first home hero actions (Dec 8, 2026).
+  const handleGenieMic = useCallback(() => {
+    setGenieReady(false);
+    setGenieOpenTick((v) => v + 1);
+  }, []);
+  const handleGenieText = useCallback((text: string) => {
+    setGenieReady(false);
+    setGenieTextReq({ text, tick: Date.now() });
+  }, []);
+  const handleGenieChip = useCallback((action: GenieChipAction) => {
+    if (action === "app") {
+      setView("dashboard");
+      document.getElementById("dashboard-content")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    setGenieReady(false);
+    if (action === "research") {
+      // Research mode + the opening question; Genie asks which stock.
+      setGenieResearchTick((v) => v + 1);
+      setGenieTextReq({ text: "I want to research a stock", tick: Date.now() });
+    } else {
+      setGenieOpenTick((v) => v + 1);
+    }
+  }, []);
+  // A Genie answer link card was tapped: close the panel, open the
+  // existing screen (and stock) it points at. Nothing is duplicated.
+  const handleGenieNavigate = useCallback((linkView: AnswerLinkView, symbol?: string) => {
+    setGenieCloseTick((v) => v + 1);
+    const st = symbol ? stocks.find((x) => x.symbol === symbol) : undefined;
+    if (linkView === "results" && st) setResultsSymbol(st.symbol);
+    else if (linkView === "health" && st) setHealthSymbol(st.symbol);
+    else if (linkView === "backtest" && st) setBacktestSymbol(st.symbol);
+    else if (linkView === "dashboard" && st) { setDetail(st); setView("dashboard"); return; }
+    setView(linkView);
+  }, [stocks]);
   const [minRR, setMinRR] = useState(MIN_RR_DEFAULT);
   const [lookupSymbol, setLookupSymbol] = useState("");
   const [lookupResult, setLookupResult] = useState<Stock | null>(null);
@@ -898,6 +979,8 @@ function App() {
               compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare}
               lang={lang} minRR={minRR} watchlists={watchlists} firedAlerts={firedAlerts}
               onViewWatchlists={() => setView("watchlists")}
+              genieFaceState={genieFaceState} genieReady={genieReady}
+              onGenieMic={handleGenieMic} onGenieChip={handleGenieChip} onGenieText={handleGenieText}
             />
           )}
           {view === "signals" && (
@@ -954,7 +1037,7 @@ function App() {
               onOpenCompare={() => setView("compare")}
             />
           )}
-          {view === "backtest" && <BacktestView t={t} stocks={stocks} />}
+          {view === "backtest" && <BacktestView t={t} stocks={stocks} initialSymbol={backtestSymbol} />}
           {view === "paper" && (
             <PaperView t={t} paper={paper} setPaper={setPaper} stocks={stocks} signals={signals} pushToast={pushToast} />
           )}
@@ -1004,6 +1087,13 @@ function App() {
         }}
         onOpenChange={setGenieOpen}
         researchRequest={genieResearchTick}
+        openRequest={genieOpenTick}
+        closeRequest={genieCloseTick}
+        textRequest={genieTextReq}
+        readyDot={genieReady}
+        onStateChange={setGenieFaceState}
+        onNavigate={handleGenieNavigate}
+        onResearchReady={() => setGenieReady(true)}
       />
     </div>
   );
@@ -1053,15 +1143,26 @@ function DashboardView(props: {
   watchlists: Watchlist[];
   firedAlerts: FiredAlert[];
   onViewWatchlists: () => void;
+  // Genie-first home hero (Dec 8, 2026): the mascot is Genie's face.
+  genieFaceState: GenieFaceState;
+  genieReady: boolean;
+  onGenieMic: () => void;
+  onGenieChip: (action: GenieChipAction) => void;
+  onGenieText: (text: string) => void;
 }) {
   const { t } = props;
   const regimeKey = props.regime.label.startsWith("Risk-on") ? "regimeRiskOn" : props.regime.label.startsWith("Risk-off") ? "regimeRiskOff" : "regimeMixed";
   return (
     <div>
-      <div className="hero p-4 mb-3">
-        <h1 className="h3 mb-1">IndiaInvest</h1>
-        <p className="mb-0">{t("appTagline")}</p>
-      </div>
+      <GenieFace
+        state={props.genieFaceState}
+        ready={props.genieReady}
+        dataAsOf={props.dataAsOf}
+        onMic={props.onGenieMic}
+        onChip={props.onGenieChip}
+        onText={props.onGenieText}
+      />
+      <div id="dashboard-content">
       <Disclaimer text={t("disclaimerMain")} />
       <PremarketCard t={t} />
       {props.sampleMode && (
@@ -1250,6 +1351,7 @@ function DashboardView(props: {
             </div>
           )}
         </div>
+      </div>
       </div>
     </div>
   );
@@ -2826,9 +2928,15 @@ function ResearchView(props: {
 
 /* ---------------- Backtest ---------------- */
 
-function BacktestView(props: { t: (k: string) => string; stocks: Stock[] }) {
+function BacktestView(props: { t: (k: string) => string; stocks: Stock[]; initialSymbol?: string }) {
   const { t } = props;
-  const [symbol, setSymbol] = useState("RELIANCE");
+  const [symbol, setSymbol] = useState(props.initialSymbol ?? "RELIANCE");
+  // A Genie answer link card (or deep link) landing on a stock while
+  // this view is already mounted: follow it instead of staying on the
+  // previous symbol. (Dec 8, 2026.)
+  useEffect(() => {
+    if (props.initialSymbol) setSymbol(props.initialSymbol);
+  }, [props.initialSymbol]);
   const [strategy, setStrategy] = useState<StrategyId>("trend");
   const [minRR, setMinRR] = useState(MIN_RR_DEFAULT);
   const [running, setRunning] = useState(false);

@@ -137,6 +137,26 @@ check(
   "Genie must say so when fundamentals are missing, never invent",
 );
 
+// Genie-first home (Dec 8, 2026): mascot hero on the dashboard,
+// deep links, answer link cards with source labels, research dot
+// (boolean only — Talk stays ephemeral). The home screen's text
+// input is the user-directed Talk-only exception for the home
+// screen only; the Genie panel itself stays voice-only (see
+// genie-no-typing-fallback above).
+const genieFace = read("components/GenieFace.tsx");
+const genieLinks = read("lib/genie-links.ts");
+check("genie-home-face", genieFace.includes("genie-face") && genieFace.includes("genie-home"));
+check("genie-home-chips", ["genie-chip-research", "genie-chip-ask", "genie-chip-app"].every((d) => genieFace.includes(d)));
+check("genie-home-mic-text", genieFace.includes("genie-home-mic") && genieFace.includes("genie-home-text"));
+check("genie-home-i18n", ["genieHomeGreeting", "genieHomeDisclaimer", "genieChipResearch", "genieChipAsk", "genieChipGoToApp"].every((k) => i18n.includes(k)));
+check("genie-home-deeplink", page.includes("?view=") && page.includes("deepLinkSymbol"));
+check("genie-home-answer-links", genieTsx.includes("genie-answer-links") && genieTsx.includes("genieAnswerFrom"));
+check("genie-home-links-lib", genieLinks.includes("deriveAnswerLinks") && genieLinks.includes("findMentionedStock"));
+check("genie-home-ready-dot", genieTsx.includes("genie-fab-dot") && genieFace.includes("genie-ready-dot"));
+check("genie-home-backtest-symbol", page.includes("backtestSymbol") && page.includes("initialSymbol"));
+check("genie-home-text-live", genieLive.includes("sendText"));
+check("genie-home-reduced-motion", read("app/globals.css").includes("genie-face") && read("app/globals.css").includes("prefers-reduced-motion"));
+
 // Product shape: 5 nav groups, phases 2–4 libs present
 const nav = page.match(/id: "(home|discover|portfolio|research|tools)"/g) || [];
 check("nav-five-groups", new Set(nav).size === 5, `found ${new Set(nav).size} groups`);

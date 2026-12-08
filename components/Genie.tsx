@@ -19,8 +19,11 @@
  * token from /api/genie-live-token — the key never reaches the
  * browser), falling back to the Web Speech API when Live is not set
  * up, busy, or fails — and the panel always says which path is active,
- * in plain words. There is NO typing fallback: if no voice path works,
- * Talk says so plainly.
+ * in plain words. There is NO typing fallback inside this panel: the
+ * home screen's text input (Dec 8, 2026, user-directed exception)
+ * lives in components/GenieFace.tsx and feeds the same pipeline from
+ * outside the panel (textRequest prop → Live sendText / browser
+ * answerQuestion), so Talk itself stays voice-first and ephemeral.
  *
  * Talk is ephemeral: turns live in memory only for the session and
  * are wiped when it ends (End button, 60s idle auto-end, mic-denied
@@ -80,6 +83,21 @@ import {
   type LiveVoiceState,
 } from "../lib/genie-live";
 import { LANGS, translate, type Lang } from "../lib/i18n";
+import {
+  deriveAnswerLinks,
+  type AnswerLink,
+  type AnswerLinkView,
+} from "../lib/genie-links";
+
+/** Mascot state mirrored to the Genie-first home hero (Dec 8, 2026).
+ *  The hero is a face only — Genie itself still owns every state. */
+export type GenieFaceState =
+  | "idle"
+  | "listening"
+  | "thinking"
+  | "speaking"
+  | "ready"
+  | "denied";
 
 /** Pre-redesign chat keys — nothing is persisted any more (Talk is
  * ephemeral), so any stored chat from the old Type mode is deleted on
@@ -203,13 +221,35 @@ function nativeLangName(code: Lang): string {
   return code === "te" ? "తెలుగు" : code === "gu" ? "ગુજરાતી" : "English";
 }
 
-export default function Genie({ ctx, onOpenChange, researchRequest }: {
+export default function Genie({ ctx, onOpenChange, researchRequest, openRequest, closeRequest, textRequest, readyDot, onStateChange, onNavigate, onResearchReady }: {
   ctx: GenieContext;
   onOpenChange?: (open: boolean) => void;
   /** Bumped by the parent (AI Research screen) to open Genie straight
    *  into research mode. Talk-only is unchanged — this only picks the
    *  mode the voice session starts in. */
   researchRequest?: number;
+  /** Bumped by the Genie-first home hero (Dec 8, 2026) to open the
+   *  panel — the hero mic button. Same open path as the FAB. */
+  openRequest?: number;
+  /** Bumped by the parent when a link card is tapped, so the panel
+   *  closes and the destination screen is visible. */
+  closeRequest?: number;
+  /** Typed question from the home hero's text input (Dec 8, 2026) —
+   *  a user-directed exception to Talk-only for the home screen
+   *  only. Feeds the same pipeline as voice: Live sendText, or the
+   *  browser answerQuestion() fallback. Talk stays ephemeral. */
+  textRequest?: { text: string; tick: number } | null;
+  /** Research-done dot (in-memory boolean only — no Talk text is
+   *  ever persisted): shown on the FAB while a research turn's
+   *  answer waits to be seen. Cleared by the parent on open. */
+  readyDot?: boolean;
+  /** Mirror of the Talk state for the home hero mascot. */
+  onStateChange?: (state: GenieFaceState) => void;
+  /** A link card was tapped: navigate to an existing screen
+   *  (view + optional stock symbol); the parent closes the panel. */
+  onNavigate?: (view: AnswerLinkView, symbol?: string) => void;
+  /** A research-mode turn finished — parent shows the dot. */
+  onResearchReady?: () => void;
 }) {
   const { lang, setLang, t } = useLang();
   const [open, setOpen] = useState(false);
@@ -226,6 +266,12 @@ export default function Genie({ ctx, onOpenChange, researchRequest }: {
    * wiped, so a Talk conversation can never be read back by the next
    * person who opens Genie on this device. */
   const [talkMessages, setTalkMessages] = useState<Msg[]>([]);
+  /** Answer link cards for the last finished turn (in-memory only,
+   *  like the Talk turns — wiped when the session ends). Derived
+   *  from the turn's text + the app's loaded stocks, never from a
+   *  model invention: a card only points at an existing screen. */
+  const [answerLinks, setAnswerLinks] = useState<AnswerLink[]>([]);
+  const [answerSource, setAnswerSource] = useState<"app" | "general">("app");
   const [thinking, setThinking] = useState(false);
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -371,6 +417,86 @@ export default function Genie({ ctx, onOpenChange, researchRequest }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [researchRequest]);
 
+  // The Genie-first home hero asks Genie to open (mic button / chips)
+  // — same open path as the FAB, no session logic touched.
+  const prevOpenReq = useRef(0);
+  useEffect(() => {
+    if (!openRequest || openRequest === prevOpenReq.current) return;
+    prevOpenReq.current = openRequest;
+    if (!openRef.current) openPanel();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openRequest]);
+
+  // A link card was tapped: close the panel so the destination
+  // screen (navigated by the parent) is visible.
+  const prevCloseReq = useRef(0);
+  useEffect(() => {
+    if (!closeRequest || closeRequest === prevCloseReq.current) return;
+    prevCloseReq.current = closeRequest;
+    if (openRef.current) closePanel();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [closeRequest]);
+
+  // Typed question from the home hero (Dec 8, 2026 — the
+  // user-directed Talk-only exception for the home screen). The
+  // panel opens first, then the text is delivered into the same
+  // pipeline voice uses: Live sendText when a Live session is up,
+  // the browser answerQuestion() path once Talk has fallen back.
+  // Delivery retries briefly because the Live session starts async
+  // after openPanel(); a text is never answered twice.
+  const prevTextTick = useRef(0);
+  const textRetryRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  function deliverText(text: string): boolean {
+    const live = liveSessionRef.current;
+    if (live && live.sendText(text)) {
+      pushTalkMsg("user", text, detectLang(text, langRef.current));
+      return true;
+    }
+    if (talkEngineRef.current === "browser" && !micDeniedRef.current && !langUnsupportedRef.current) {
+      pushTalkMsg("user", text, detectLang(text, langRef.current));
+      answer(text, true);
+      return true;
+    }
+    return false;
+  }
+  useEffect(() => {
+    if (!textRequest || textRequest.tick === prevTextTick.current) return;
+    prevTextTick.current = textRequest.tick;
+    if (!openRef.current) openPanel();
+    if (textRetryRef.current) clearInterval(textRetryRef.current);
+    let tries = 0;
+    textRetryRef.current = setInterval(() => {
+      tries += 1;
+      if (deliverText(textRequest.text) || tries >= 20) {
+        if (textRetryRef.current) {
+          clearInterval(textRetryRef.current);
+          textRetryRef.current = null;
+        }
+      }
+    }, 500);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [textRequest]);
+
+  // Mirror the Talk state to the home hero mascot.
+  useEffect(() => {
+    if (!onStateChange) return;
+    const s: GenieFaceState = !open
+      ? readyDot
+        ? "ready"
+        : "idle"
+      : micDenied
+        ? "denied"
+        : thinking
+          ? "thinking"
+          : speaking
+            ? "speaking"
+            : listening
+              ? "listening"
+              : "idle";
+    onStateChange(s);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, listening, speaking, thinking, micDenied, readyDot]);
+
   /** Switch Ask / Research mode. A live session restarts so the new
    *  mode's snapshot and instruction seed it from the start. */
   function switchMode(next: boolean) {
@@ -422,6 +548,26 @@ export default function Genie({ ctx, onOpenChange, researchRequest }: {
     liveModelTextRef.current = "";
     if (user) pushTalkMsg("user", user, detectLang(user, langRef.current));
     if (model) pushTalkMsg("genie", model, langRef.current);
+    if (user || model) finishTurnLinks(user, model);
+  }
+
+  /** After a turn finishes, derive its link cards from the turn's
+   *  own text + live app state (lib/genie-links). Source label:
+   *  "From IndiaInvest" when the turn touched app data (a stock, a
+   *  signal/score/paper/results question, or research mode), else
+   *  "General answer". In-memory only, like the turns themselves. */
+  function finishTurnLinks(userText: string, modelText: string) {
+    const currentCtx = ctxRef.current;
+    const { links } = deriveAnswerLinks(userText, modelText, currentCtx.stocks, researchModeRef.current);
+    setAnswerLinks(links);
+    const appData =
+      researchModeRef.current ||
+      /signal|score|portfolio|paper|result|backtest|sector|health|risk|thesis|watchlist|alert/i.test(
+        `${userText} ${modelText}`,
+      ) ||
+      links.some((l) => l.symbol);
+    setAnswerSource(appData ? "app" : "general");
+    if (researchModeRef.current) onResearchReady?.();
   }
 
   /** Cancel speech AND abort recognition, clear every voice timer. One tap ends all voice. */
@@ -433,6 +579,11 @@ export default function Genie({ ctx, onOpenChange, researchRequest }: {
     liveUserTextRef.current = "";
     liveModelTextRef.current = "";
     setTalkMessages([]);
+    setAnswerLinks([]);
+    if (textRetryRef.current) {
+      clearInterval(textRetryRef.current);
+      textRetryRef.current = null;
+    }
     liveSessionRef.current?.end();
     liveSessionRef.current = null;
     talkEngineRef.current = null;
@@ -698,6 +849,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest }: {
       finalizingRef.current = false;
       setTalkNote(null); // any stale voice note is done once the reply lands
       pushTalkMsg("genie", reply, outLang);
+      finishTurnLinks(text, reply);
       if (speakReply) {
         speak(reply, outLang, () => {
           // Talk loop: once the reply finishes, listen for the next turn.
@@ -1275,6 +1427,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest }: {
           data-testid="genie-fab"
         >
           <GenieLamp />
+          {readyDot && <span className="genie-fab-dot" data-testid="genie-fab-dot" aria-label={t("genieResearchReady")} />}
           <span>{t("genieAsk")}</span>
         </button>
       )}
@@ -1332,6 +1485,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest }: {
                   liveUserTextRef.current = "";
                   liveModelTextRef.current = "";
                   setTalkMessages([]);
+                  setAnswerLinks([]);
                   pushTalkMsg("genie", t("genieGreeting"), langRef.current);
                   if (talkEngineRef.current === "browser" && !micDeniedRef.current && !langUnsupportedRef.current) {
                     startListening();
@@ -1541,6 +1695,30 @@ export default function Genie({ ctx, onOpenChange, researchRequest }: {
                 )}
                 <div ref={messagesEndRef} />
               </div>
+
+              {answerLinks.length > 0 && (
+                <div className="genie-answer-links" data-testid="genie-answer-links">
+                  <div className="genie-answer-source">
+                    {answerSource === "app" ? t("genieAnswerFrom") : t("genieAnswerGeneral")}
+                    {ctx.dataAsOf ? ` · ${t("asOf")} ${ctx.dataAsOf}` : ""}
+                  </div>
+                  <div className="small text-secondary">{t("genieAnswerLinks")}</div>
+                  <div className="d-flex flex-wrap gap-2 mt-1">
+                    {answerLinks.map((l) => (
+                      <button
+                        key={`${l.view}-${l.symbol ?? ""}`}
+                        type="button"
+                        className="btn btn-sm btn-outline-success"
+                        onClick={() => onNavigate?.(l.view, l.symbol)}
+                      >
+                        {t(l.labelKey)}
+                        {l.symbol ? ` · ${l.symbol}` : ""}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="genie-answer-disclaimer">{t("genieHomeDisclaimer")}</div>
+                </div>
+              )}
 
               <button
                 type="button"

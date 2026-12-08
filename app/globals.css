@@ -542,6 +542,56 @@ html[data-reduce-motion="true"] .wizard-step-bg-3 {
   .genie-fab, .genie-panel { display: none !important; }
 }
 
+/* ---------------- Genie-first home hero (Dec 8, 2026) ---------------- */
+/* Reuses the landing hero gradient (.hero) — no new visual system.
+ * Mascot states are class-driven; reduced motion turns them all off. */
+.genie-home { overflow: hidden; }
+.genie-home-lang .btn { font-size: 0.8rem; padding: 0.2rem 0.55rem; }
+.genie-home-sub { color: rgba(255, 255, 255, 0.92); font-size: 1.05rem; }
+.genie-home-note { color: rgba(255, 255, 255, 0.85); font-size: 0.95rem; }
+.genie-home-disclaimer { color: rgba(255, 255, 255, 0.75); font-size: 0.8rem; }
+.genie-home-ready { color: #fde68a; font-weight: 700; font-size: 0.95rem; }
+.genie-home-mic { font-weight: 700; border-radius: 999px; padding: 0.6rem 1.4rem; }
+.genie-home-text { max-width: 420px; }
+.genie-home-text .form-control { background: rgba(255, 255, 255, 0.95); }
+.genie-home-chips .btn { font-weight: 600; border-width: 2px; }
+
+.genie-face { position: relative; width: 132px; height: 132px; margin: 0.25rem auto 0.75rem; }
+.genie-face svg { width: 132px; height: 132px; display: block; }
+.genie-face-idle svg { animation: genie-face-float 4s ease-in-out infinite; }
+@keyframes genie-face-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+.genie-face-eyes { transform-origin: 59px 72px; animation: genie-face-blink 5s infinite; }
+@keyframes genie-face-blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.1); } }
+.genie-face-wisp { animation: genie-face-wisp 3s ease-in-out infinite; }
+@keyframes genie-face-wisp { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+.genie-face-listening svg { animation: genie-face-float 4s ease-in-out infinite; }
+.genie-face-ring { position: absolute; inset: -8px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, 0.85); animation: genie-face-ring 1.6s ease-out infinite; pointer-events: none; }
+@keyframes genie-face-ring { from { transform: scale(0.9); opacity: 0.9; } to { transform: scale(1.25); opacity: 0; } }
+.genie-face-thinking .genie-face-wisp { animation: genie-face-spin 2.4s linear infinite; transform-origin: 59px 60px; }
+@keyframes genie-face-spin { to { transform: rotate(360deg); } }
+.genie-face-speaking svg { filter: drop-shadow(0 0 14px rgba(245, 158, 11, 0.9)); }
+.genie-face-speaking .genie-face-mouth { animation: genie-face-talk 0.45s ease-in-out infinite alternate; transform-origin: 59px 87px; }
+@keyframes genie-face-talk { from { transform: scaleY(0.7); } to { transform: scaleY(1.4); } }
+.genie-face-denied svg { opacity: 0.65; }
+.genie-face-dot { position: absolute; top: 2px; right: 6px; width: 16px; height: 16px; border-radius: 50%; background: #f59e0b; border: 2px solid #fff; z-index: 1; }
+.genie-face-orbit { position: absolute; inset: -10px; border-radius: 50%; border: 2px dashed rgba(255, 255, 255, 0.6); animation: genie-face-spin 6s linear infinite; pointer-events: none; }
+
+.genie-fab-dot { width: 10px; height: 10px; border-radius: 50%; background: #f59e0b; border: 1.5px solid #fff; flex-shrink: 0; }
+
+.genie-answer-links { padding: 0.6rem 0.75rem 0.75rem; border-top: 1px solid var(--bs-border-color); }
+.genie-answer-source { font-size: 0.8rem; font-weight: 700; }
+.genie-answer-disclaimer { font-size: 0.78rem; color: var(--bs-secondary-color); margin-top: 0.5rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  .genie-face svg, .genie-face-eyes, .genie-face-wisp, .genie-face-ring,
+  .genie-face-orbit, .genie-face-speaking .genie-face-mouth { animation: none !important; }
+}
+html[data-reduce-motion="true"] .genie-face svg, html[data-reduce-motion="true"] .genie-face-eyes,
+html[data-reduce-motion="true"] .genie-face-wisp, html[data-reduce-motion="true"] .genie-face-ring,
+html[data-reduce-motion="true"] .genie-face-orbit, html[data-reduce-motion="true"] .genie-face-speaking .genie-face-mouth {
+  animation: none !important;
+}
+
 /* ---------------- Phase 2: Thesis wizard (3-step flow) ---------------- */
 /* Each step has its own background + a slow drift animation, so the
  * step is recognisable at a glance. Swipe works on touch (see

@@ -627,6 +627,27 @@ export class GenieLiveSession {
     this.sendSnapshotNow(snapshotText);
   }
 
+  /** Typed question from the Genie-first home screen (Dec 8, 2026):
+   *  the home screen's text input is a user-directed exception to
+   *  Talk-only. The text feeds the SAME Live pipeline as voice — a
+   *  user-role turn, answered by the model from the same snapshot
+   *  and tools, spoken back the same way. No-op while the model is
+   *  generating (the caller retries); never injected mid-turn. */
+  sendText(text: string): boolean {
+    if (!this.session || this.ended) return false;
+    if (this.state === "speaking" || this.playSources.size > 0) return false;
+    try {
+      this.session.sendClientContent({
+        turns: [{ role: "user", parts: [{ text }] }],
+        turnComplete: true,
+      });
+      this.touchActivity();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private sendSnapshotNow(snapshotText: string) {
     if (!this.session || this.ended) return;
     try {

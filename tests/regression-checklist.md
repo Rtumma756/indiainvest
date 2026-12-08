@@ -28,7 +28,11 @@ never marked green from a deploy check alone.
 | Pre-market thresholds ±0.5% | `premarket-thresholds` |
 | Pre-market max 4 chips, as-of + base on every value | `premarket-chips-max-4`, `premarket-asof` |
 | Pre-market card leads dashboard | `premarket-card-leads` |
-| Genie Talk-only, no typing fallback | `genie-talk-only`, `genie-no-typing-fallback` |
+| Genie Talk-only in the panel, no typing fallback there | `genie-talk-only`, `genie-no-typing-fallback` |
+| Genie-first home: mascot, mic + text input, 3 chips, greeting in last-used language, disclaimer | `genie-home-face`, `genie-home-chips`, `genie-home-mic-text`, `genie-home-i18n` |
+| Genie-first home: deep links ?view=&symbol=, answer link cards with source label + as-of, research dot (boolean only) | `genie-home-deeplink`, `genie-home-answer-links`, `genie-home-ready-dot`, `genie-home-links-lib` |
+| Genie-first home: backtest link lands on the mentioned stock | `genie-home-backtest-symbol` |
+| Genie-first home: text feeds Live sendText; mascot respects reduced motion | `genie-home-text-live`, `genie-home-reduced-motion` |
 | Talk ephemeral | `genie-ephemeral` |
 | Gemini Live model + session cap | `genie-live-model`, `genie-session-cap` |
 | Genie grounded, never invents | `genie-grounded` |

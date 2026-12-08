@@ -123,11 +123,16 @@ both — the best free product AND commercial potential.
 
 ## Genie — Talk only (never drop)
 
-1. **Talk only: voice, no typing.** User rule, Nov 29, 2026. Gemini
+1. **Talk only: voice, no typing — inside the Genie panel.** User rule, Nov 29, 2026. Gemini
    Live first, browser-voice fallback. There is NO typing fallback: if
    no voice path works, Genie says so in plain words.
    (`components/Genie.tsx` header comment; no text input in the
    component.)
+   **Exception (user-directed, Dec 8, 2026):** the Genie-first home
+   screen has a small text input under the mic button. It feeds the
+   SAME Genie pipeline as voice (Live `sendText` / browser
+   `answerQuestion`), and Talk turns stay ephemeral. The panel itself
+   stays voice-only.
 2. **Talk is ephemeral.** Transcripts live in memory only for the
    session and are discarded when the session ends; every Talk starts
    fresh. (User rule, Nov 29; `components/Genie.tsx`.)
