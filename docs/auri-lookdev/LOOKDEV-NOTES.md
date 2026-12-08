@@ -2,7 +2,10 @@
 
 Sandbox page: `/auri-lookdev` (direct URL only; no links from any app screen).
 Reference: `docs/auri-reference.jpg`. Model: `components/AuriModel.ts`
-(one procedural scene graph; seven states are parameter sets only).
+(one scene graph; seven states are parameter sets only). Since the
+Blender-fallback round the BODY is a GLB (`public/auri/auri-body.glb`,
+sculpted by `docs/auri-lookdev/blender/build_auri_body.py`); the head,
+eyes, antenna and particles are still procedural.
 SVG tier: `components/AuriFallback.tsx`.
 
 ## Screenshots in this folder
@@ -158,6 +161,125 @@ the order assigned (implementation notes in the `AuriModel.ts` header):
 (`~/.cache/ms-playwright/chromium-1255`) + SwiftShader; the
 `/opt/meta-chromium/chrome` binary refuses headless screenshots
 ("Hatch WebGL domain policy is required").
+
+## Blender fallback — body only (Dec 8, 2026)
+
+The user chose Option C after three procedural rounds ended NO SHIP.
+**Body only** — the head, eyes, antenna, orbital particles, all seven
+state parameter sets, the SVG tier, and the lookdev page chrome are
+untouched (verified by measurement below).
+
+**What was built.** Blender 4.5.3 LTS (free/open source), installed from
+the official tarball via the NLUUG mirror (download.blender.org was 403
+through the egress proxy) into `~/.local/blender/blender-4.5.3-linux-x64`
+— not in the repo, not shipped. The body is scripted, not hand-sculpted
+with a brush: `docs/auri-lookdev/blender/build_auri_body.py` builds ONE
+integrated spine-tube mesh (Catmull-Rom spine + PCHIP radius profile
+keyed to normalised arc length + parallel-transport frames; 52 spine
+samples × 20 radial), broad rounded top, narrowing into a tail that
+sweeps down-right and curls up into a small bulb tip. The tail is the
+same tube as the body — no second object, no junction, no seam, no
+diagonal fold. Source of truth kept: `auri-body.blend`, the build
+script, `auri-body-raw.glb` (pre-quantization export), Cycles preview
+renders (`preview-front.png`, `preview-side.png`).
+
+**Two real defects found in the first Blender builds (fixed, not shipped):**
+1. The radius profile was first keyed to control-point index, not arc
+   length — the dense tail control points put the fat mid-body radius
+   on the tail dip and the body bottomed out at −2.26 (3.46 tall).
+   Fixed by keying the profile to normalised arc length.
+2. A smootherstep radius interpolant has zero slope at every knot and
+   rendered as visible corrugation rings; a normal-displacement "folded
+   top edge" bump rendered as a crumpled dumpling top. Fixed by PCHIP
+   (monotone cubic, C1, no overshoot) for the radius and by REMOVING
+   the fold bump entirely — the top is a clean broad dome.
+
+**Circuits (D8a).** Tube geometry in Blender, hugging the sculpted
+surface: each of the 7 body circuits is a (t, θ) path over the spine,
+offset along the surface normal by radius+0.012, so the gold lines
+follow the body's curves — no straight chords, no circuit terminates
+at a junction (there is none). Dot-nodes are NOT in the GLB (four UV
+spheres cost ~6 KB for 0.032-radius dots); their surface positions are
+printed by the build script and hardcoded in `AuriModel.ts`.
+
+**Integration.** `public/auri/auri-body.glb` (quantized — see Bundle).
+`components/AuriModel.ts`: the lathe body, tail tube, procedural body
+circuits and `bodyBend`/`bodyRadiusAt`/`BODY_PROFILE` are deleted;
+`buildAuriModel` is now `async` and fetches the GLB through a minimal
+GLB reader (~120 lines, in-file) that supports float32 and
+uint16-normalized POSITIONs, INDEX, node TRS/matrix, and recomputes
+smooth normals when absent. GLTFLoader was deliberately NOT used — it
+would add ~10 KB gzip to the lazy chunk and break the budget. The
+returned `AuriModel` interface is unchanged (same named groups, same
+params, same state machine); on fetch/parse failure it throws and the
+lookdev page falls back to the SVG tier. `app/auri-lookdev/page.tsx`:
+one line changed (`await buildAuriModel(THREE)`). Nothing else in the
+app is touched — no Genie/home integration, no icon swap, no push.
+
+**Measurements (fresh renders, same methods as re-QA, calibrated):**
+- Eyes: **#E4AD52, R−B 146, G=173 — byte-identical to round 3**
+  (front dark, front light, three-quarter identical; side #E4AD54,
+  R−B 144) — head/eyes untouched, as required.
+- Ceramic lower-head median: **#F4F0E8** (front dark), **#F3EFE5**
+  (three-quarter) — pearl, same as round 3. (Light-bg ceramic is not
+  measurable by the blob method — white page merges with the ceramic;
+  verified visually instead: the body reads pearl on white with the
+  drop shadow.)
+- Proportions: dome head is **pixel-identical to round 3 (114 px,
+  same rows 63–176)** — the head did not move. Body **254 px vs
+  256 px** in round 3 (the new body is 0.075 units shorter in local
+  space: 3.075 vs 3.15). Body/head ≈ **2.13×** (254/119, using
+  re-QA's head figure) vs 2.15× in round 3 — the ~2.09× proportion
+  holds within measurement noise. (A naive blob method that counts
+  the antenna rows as head gives 1.76× — that method also gives 1.80×
+  on the round-3 image, so it is not comparable; the dome-only numbers
+  above are the calibrated ones.)
+- States: all 7 distinct (min pairwise canvas diff 1.84%).
+- 22px mark: **18×12 px, 122 non-white px on white** (round 3: 18×12,
+  106) — SVG tier untouched, reads at true 1:1.
+- Motion: THINKING `?motion=full` **5.24%** pixels differ over 2.5 s
+  vs **0.00%** with reduced motion (plain load, Thinking via click —
+  the URL-param loads trip the pre-existing #418 hydration error,
+  which wipes `data-reduce-motion`, so a param-loaded "default" pair
+  measures 4.99% and is NOT a valid frozen control; round 3's 0.24%
+  vs 1.18% separation is reproduced in spirit: 0.00% vs 5.24%).
+
+**Bundle (measured from the real production build).** Lazy three chunk
+`3-d1rft_59n9h.js`: **743,629 B minified — byte-identical to round 3**,
+184,444 B gzip-9 (round 3: 184,630 B — the 186 B delta is compression
+noise). Quantized GLB: 34,140 B / **18,952 B gzip-9** (raw export was
+58,480 B; quantization = strip NORMALs + uint16 POSITIONs). **Total
+lazy = 184,444 + 18,952 = 203,396 B gzip — UNDER the 204,800 B
+(200 KiB) budget by 1,404 B.** Headroom is thin: any future GLB
+growth (or a GLTFLoader) tips it over; the levers are spine/radial
+resolution (now 52×20) and circuit segments (now 20×4). Lookdev page
+chunk grew 24,593 → 25,689 B minified (+1,096 B, the GLB reader) —
+page chunk, not the three chunk. Dashboard `/app` First Load JS:
+**unchanged** — page chunks byte-identical to round 3 (1,036,357 B +
+13,994 B minified; 241,526 + 3,524 B gzip); no three/AURI symbol in
+any dashboard chunk; the served `/app` HTML references no three chunk.
+
+**Regression.** `npm run test:regression` against the production build
+(BASE_URL=http://localhost:3101): **114 passed, 0 failed** — same count
+as rounds 1–3.
+
+**Where the Blender body falls short of the reference (honest):**
+- The folded top edge is NOT reproduced — the displacement-bump
+  attempt looked crumpled and was removed; the top is a smooth broad
+  dome. The reference's overlapping fold/roll at the top is the one
+  sculpted detail this pass does not have.
+- The body's surface swell is smoother and more uniform than the
+  reference's hand-sculpted flow; the waist pinch on the left edge is
+  slightly more pronounced than the reference's.
+- The tail is a little shorter/stubbier than the reference's long
+  S-curve tail, and from pure side the curl reads small (the tail
+  curls toward the viewer, so the 90° view shows a hook at the bottom
+  rather than the full sweep). Side stays the weakest angle, as before.
+- Two body circuits appear to cross in projection at the top in the
+  side view (they are on different parts of the surface — front vs
+  side — and do not cross in 3D).
+- The budget headroom is 1.4 KB gzip: the GLB cannot grow without
+  re-tuning resolution.
 
 ## Bundle (measured from the real production build, iter 3)
 

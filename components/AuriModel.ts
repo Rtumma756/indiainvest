@@ -18,6 +18,46 @@
 // Palette: pearl #F5F4F0, champagne gold #D8AD62, warm amber #FFBF69,
 // midnight navy #111B2C, soft teal #79D6CC (teal ONLY for orbital particles).
 //
+// BLENDER FALLBACK — BODY ONLY (Dec 8, 2026 — three procedural rounds
+// ended NO SHIP on the body; the head/eyes/antenna/particles are verified
+// and untouched). The body is ONE integrated flowing mass sculpted in
+// Blender 4.5.3 LTS (free/open source) and shipped as a GLB:
+//   - Script: docs/auri-lookdev/blender/build_auri_body.py
+//     (Catmull-Rom spine + PCHIP radius profile keyed to arc length +
+//     parallel-transport frames; broad rounded top, tail sweeping
+//     down-right and curling into a small bulb tip — the tail is the
+//     same tube as the body, so there is NO junction seam and NO
+//     diagonal fold where a tail tube used to exit the lathe).
+//   - Asset: public/auri/auri-body.glb (quantized — see below).
+//   - Source: docs/auri-lookdev/blender/auri-body.blend (+ .py + previews).
+//   - Circuits are tube geometry IN Blender, hugging the sculpted
+//     surface: each circuit is a (t, theta) path over the spine, offset
+//     along the surface normal (D8a — no more straight-chord scratches,
+//     no circuit terminates at a junction because there is none).
+//   - The GLB is post-processed by quantize_glb.py (same folder):
+//     NORMALs stripped (recomputed at load with computeVertexNormals —
+//     the mesh is indexed with shared vertices, so they stay smooth),
+//     POSITION quantized float32 -> uint16 normalized (KHR_mesh_quantization
+//     style), INDEX kept uint16. Raw export kept as auri-body-raw.glb.
+//     Quantized GLB: 34,140 B / 18,952 B gzip-9 (raw was 58,480 B).
+//   - Loading uses a minimal GLB reader below (loadBodyGeometries) —
+//     NOT three's GLTFLoader — so the lazy chunk stays at the old size
+//     (GLTFLoader would add ~10 KB gzip and break the <=200 KB budget).
+//     It supports POSITION (float32 / uint16-normalized), INDEX
+//     (uint16/uint32), node TRS/matrix, and computes normals when absent.
+//   - buildAuriModel is therefore ASYNC (it fetches the GLB). The
+//     returned AuriModel interface is unchanged (same named groups,
+//     same params, same state machine); on fetch/parse failure it
+//     THROWS and the host falls back to the SVG tier.
+//   - Folded top edge: attempted as a normal-displacement bump in
+//     Blender — rendered as a crumpled dumpling top, removed. The top
+//     is a clean broad dome; the reference's folded edge is a known
+//     limitation (see LOOKDEV-NOTES.md).
+//   - Dot-nodes are NOT in the GLB (four UV spheres cost ~6 KB for
+//     0.032-radius dots); their surface positions are printed by the
+//     build script and hardcoded in BODY_NODE_POSITIONS below, built
+//     as procedural spheres exactly as before.
+//
 // FIX ITERATION 3 (Dec 8, 2026 — re-QA NO SHIP, defects D1–D10, MOTION, DOC):
 //  D1 Eyes: the white-centred additive halo sprite laid OVER the core
 //     clipped R and G to 255 and bleached the eye FACE to pale lemon
@@ -243,72 +283,116 @@ export interface AuriModel {
   dispose: () => void;
 }
 
-// Head shrunk again vs iteration 2 (D7/D2, iter 3): head height 1.56,
-// body lathe 3.15 tall (2.02× head), total figure ≈5.34 incl. antenna,
-// so the head is ≈29% of the total height (target ~30%).
+// Head (unchanged, verified): head height 1.56, total figure ≈5.34
+// incl. antenna, head ≈29% of total height (target ~30%).
 const HEAD_RX = 0.98;
 const HEAD_RY = 0.78;
 const HEAD_RZ = 0.78;
 const HEAD_Y = 1.55;
 const BODY_Y = -0.75;
-const BODY_Z = 0.88;
 const EYE_SPREAD = 0.42;
 
-/**
- * Lathe profile of the body blob: [radius, y] from top to bottom.
- * Flowing comma (iter 3): broad rounded top, long gentle taper to a
- * rounded bottom cap — 19 points with small radius steps so no straight
- * lathe-segment facets show. The tail is a separate tube emerging from
- * the lower-right side (D2/D9).
- */
-const BODY_PROFILE: [number, number][] = [
-  [0.001, 1.15],
-  [0.45, 1.13],
-  [0.78, 1.06],
-  [0.98, 0.92],
-  [1.08, 0.72],
-  [1.12, 0.48],
-  [1.1, 0.22],
-  [1.04, -0.05],
-  [0.96, -0.32],
-  [0.86, -0.58],
-  [0.74, -0.83],
-  [0.62, -1.06],
-  [0.5, -1.27],
-  [0.39, -1.46],
-  [0.29, -1.63],
-  [0.2, -1.78],
-  [0.12, -1.9],
-  [0.05, -1.98],
-  [0.001, -2.0],
+// ---- Body (Blender GLB) --------------------------------------------------
+// The body + its circuits live in public/auri/auri-body.glb. The head,
+// eyes, antenna and particles below are still procedural and unchanged.
+const BODY_GLB_URL = "/auri/auri-body.glb";
+
+/** Dot-node positions on the Blender body surface (body-local design
+ *  space), printed by docs/auri-lookdev/blender/build_auri_body.py. */
+const BODY_NODE_POSITIONS: [number, number, number][] = [
+  [0.0686, 0.7562, 0.855],
+  [-0.42, -0.9542, -0.0839],
+  [1.2656, -0.876, 0.517],
+  [1.787, -1.3527, 0.3942],
 ];
-const BODY_TOP_Y = 1.15;
-const BODY_BOTTOM_Y = -2.0;
 
 /**
- * Comma bend (iter 3, D2): the lathe's lower half drifts +x so the
- * silhouette flows instead of hanging straight. Applied to the lathe
- * vertices AND to every circuit/node/tail point, so all of them stay
- * on the bent surface. t=0 at the top, 1 at the bottom.
+ * Minimal GLB reader — just enough for the AURI body asset (one mesh per
+ * node, POSITION + optional NORMAL + INDEX, node TRS/matrix). Deliberately
+ * NOT three's GLTFLoader: that would add ~10 KB gzip to the lazy chunk
+ * and break the <=200 KB budget. Supports float32 and uint16-normalized
+ * (KHR_mesh_quantization) POSITIONs; computes smooth normals when the
+ * GLB carries none. Throws on fetch/parse failure — the host falls back
+ * to the SVG tier.
  */
-function bodyBend(y: number): number {
-  const t = Math.max(0, Math.min(1, (BODY_TOP_Y - y) / (BODY_TOP_Y - BODY_BOTTOM_Y)));
-  return 0.38 * t * t;
-}
+async function loadBodyGeometries(
+  THREE: typeof import("three"),
+): Promise<Map<string, THREE.BufferGeometry>> {
+  const res = await fetch(BODY_GLB_URL);
+  if (!res.ok) throw new Error(`AURI body GLB fetch failed: HTTP ${res.status}`);
+  const buf = await res.arrayBuffer();
+  const dv = new DataView(buf);
+  if (dv.getUint32(0, true) !== 0x46546c67) throw new Error("AURI body: not a GLB file");
+  const jsonLen = dv.getUint32(12, true);
+  const json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, jsonLen)));
+  const off = 20 + jsonLen;
+  const binLen = dv.getUint32(off, true);
+  const bin = new Uint8Array(buf, off + 8, binLen);
 
-/** Radius of the body surface at height y (linear interp of the profile). */
-function bodyRadiusAt(y: number): number {
-  const p = BODY_PROFILE;
-  if (y >= p[0][1]) return p[0][0];
-  for (let i = 0; i < p.length - 1; i++) {
-    const [r0, y0] = p[i];
-    const [r1, y1] = p[i + 1];
-    if (y <= y0 && y >= y1) {
-      const t = (y0 - y) / (y0 - y1 || 1);
-      return r0 + (r1 - r0) * t;
+  const ncomp = (type: string): number =>
+    ({ SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 })[type] ?? 0;
+  const readAccessor = (idx: number): { values: ArrayLike<number>; count: number } => {
+    const acc = json.accessors[idx];
+    const bv = json.bufferViews[acc.bufferView];
+    const start = (bv.byteOffset ?? 0) + (acc.byteOffset ?? 0);
+    const n = acc.count * ncomp(acc.type);
+    if (acc.componentType === 5126) {
+      return { values: new Float32Array(bin.buffer, bin.byteOffset + start, n), count: acc.count };
+    }
+    if (acc.componentType === 5123) {
+      const raw = new Uint16Array(bin.buffer, bin.byteOffset + start, n);
+      if (acc.normalized) {
+        // KHR_mesh_quantization: dequantize with the accessor min/max.
+        const out = new Float32Array(n);
+        const comps = ncomp(acc.type);
+        for (let i = 0; i < acc.count; i++) {
+          for (let k = 0; k < comps; k++) {
+            out[i * comps + k] =
+              acc.min[k] + (raw[i * comps + k] / 65535) * (acc.max[k] - acc.min[k]);
+          }
+        }
+        return { values: out, count: acc.count };
+      }
+      return { values: raw, count: acc.count };
+    }
+    if (acc.componentType === 5125) {
+      return { values: new Uint32Array(bin.buffer, bin.byteOffset + start, n), count: acc.count };
+    }
+    throw new Error(`AURI body: unsupported accessor componentType ${acc.componentType}`);
+  };
+
+  const out = new Map<string, THREE.BufferGeometry>();
+  for (const node of json.nodes ?? []) {
+    if (node.mesh === undefined) continue;
+    const mesh = json.meshes[node.mesh];
+    for (const prim of mesh.primitives) {
+      const geo = new THREE.BufferGeometry();
+      const pos = readAccessor(prim.attributes.POSITION);
+      geo.setAttribute("position", new THREE.BufferAttribute(pos.values as Float32Array, 3));
+      if (prim.attributes.NORMAL !== undefined) {
+        const nor = readAccessor(prim.attributes.NORMAL);
+        geo.setAttribute("normal", new THREE.BufferAttribute(nor.values as Float32Array, 3));
+      }
+      if (prim.indices !== undefined) {
+        const idx = readAccessor(prim.indices);
+        geo.setIndex(new THREE.BufferAttribute(idx.values as Uint16Array | Uint32Array, 1));
+      }
+      if (prim.attributes.NORMAL === undefined) geo.computeVertexNormals();
+      if (node.matrix) {
+        geo.applyMatrix4(new THREE.Matrix4().fromArray(node.matrix));
+      } else if (node.translation || node.rotation || node.scale) {
+        const m = new THREE.Matrix4().compose(
+          new THREE.Vector3(...(node.translation ?? [0, 0, 0])),
+          new THREE.Quaternion(...(node.rotation ?? [0, 0, 0, 1])),
+          new THREE.Vector3(...(node.scale ?? [1, 1, 1])),
+        );
+        geo.applyMatrix4(m);
+      }
+      out.set(mesh.name ?? `mesh-${node.mesh}`, geo);
     }
   }
-  return p[p.length - 1][0];
+  if (!out.has("AuriBody")) throw new Error("AURI body: GLB has no AuriBody mesh");
+  return out;
 }
 
 /** Point on the head ellipsoid. theta = azimuth around Y (0 = +Z/front), phi = polar from +Y. */
@@ -395,12 +479,16 @@ export function applyEyeBrightness(model: AuriModel, value: number): void {
   model.eyeHaloMaterial.opacity = 0.22 + 0.18 * n;
 }
 
-export function buildAuriModel(THREE: typeof import("three")): AuriModel {
+export async function buildAuriModel(THREE: typeof import("three")): Promise<AuriModel> {
   const disposables: { dispose(): void }[] = [];
   const track = <T extends { dispose(): void }>(d: T): T => {
     disposables.push(d);
     return d;
   };
+
+  // The Blender body GLB loads first; on failure this throws and the
+  // host falls back to the SVG tier (the head is never shown half-built).
+  const bodyGeos = await loadBodyGeometries(THREE);
 
   const ceramic = track(
     new THREE.MeshPhysicalMaterial({
@@ -513,62 +601,18 @@ export function buildAuriModel(THREE: typeof import("three")): AuriModel {
   tipNode.position.copy(antennaPts[antennaPts.length - 1]);
   antenna.add(tipNode);
 
-  // ---- Body: lathe blob (iter 3, D2 — 3.15 tall, 2.02× the head) +
-  // tapered tail sweeping DOWN-right with a small terminal hook. The
-  // lathe carries the comma bend (bodyBend) and 96 radial segments so
-  // no straight lathe-segment facets show. The whole body is rotated
-  // −0.5 around Y so the tail's Z-sweep reads as a curve from the side
-  // instead of a dangling bar (D4).
+  // ---- Body: Blender GLB (ONE integrated mass — no lathe, no tail tube,
+  // no junction). The z-scale (0.88) and the comma flow are baked into
+  // the exported geometry; the group keeps its position/rotation so the
+  // figure's framing is unchanged. (D2/D9: the old lathe + tail tube
+  // and its diagonal fold are gone.)
   const body = new THREE.Group();
   body.position.set(0, BODY_Y, 0);
   body.rotation.y = -0.5;
   group.add(body);
 
-  const profile = BODY_PROFILE.map(([r, y]) => new THREE.Vector2(r, y));
-  const bodyGeo = track(new THREE.LatheGeometry(profile, 96));
-  {
-    // Comma bend: drift every lathe vertex +x with depth, then rebuild
-    // smooth normals (a displaced lathe keeps its indexed topology, so
-    // computeVertexNormals gives a smooth shaded surface, no facets).
-    const pos = bodyGeo.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < pos.count; i++) {
-      pos.setX(i, pos.getX(i) + bodyBend(pos.getY(i)));
-    }
-    pos.needsUpdate = true;
-    bodyGeo.computeVertexNormals();
-  }
-  const bodyMesh = new THREE.Mesh(bodyGeo, ceramic);
-  bodyMesh.scale.set(1, 1, BODY_Z);
-  body.add(bodyMesh);
-
-  // The tail starts DEEP inside the body (iter 3, D9): its start
-  // (0.05,−0.95) sits near the body's axis where the body radius is
-  // ~0.68, with a 0.32 base — the tube emerges from the mass with no
-  // crease. It sweeps down-right as a SLENDER appendage (base 0.32,
-  // tip 0.05), thins, and ends in a small upward hook — the
-  // reference's comma tail. The strong Z-sweep (0.05→0.48→0.08) plus
-  // the bodyBend on every point gives the side view a visible curve
-  // (D4). Tip capped with a sphere.
-  const tailBase: [number, number, number][] = [
-    [0.05, -0.95, 0.05],
-    [0.45, -1.28, 0.18],
-    [0.85, -1.52, 0.35],
-    [1.25, -1.66, 0.48],
-    [1.58, -1.64, 0.45],
-    [1.82, -1.48, 0.32],
-    [1.94, -1.28, 0.18],
-    [1.96, -1.12, 0.08],
-  ];
-  const tailPts = tailBase.map(
-    ([x, y, z]) => new THREE.Vector3(x + bodyBend(y), y, z),
-  );
-  const tailGeo = track(
-    taperedTube(THREE, tailPts, (t) => 0.32 - 0.27 * t, 80, 16),
-  );
-  body.add(new THREE.Mesh(tailGeo, ceramic));
-  const tailTip = new THREE.Mesh(track(new THREE.SphereGeometry(0.05, 20, 14)), ceramic);
-  tailTip.position.copy(tailPts[tailPts.length - 1]);
-  body.add(tailTip);
+  const bodyGeo = track(bodyGeos.get("AuriBody")!);
+  body.add(new THREE.Mesh(bodyGeo, ceramic));
 
   // ---- Circuit lines (D8): finer (r 0.009) and more numerous, flowing
   // along the body's curves. The low head band that read as a mouth is
@@ -611,50 +655,27 @@ export function buildAuriModel(THREE: typeof import("three")): AuriModel {
   head.add(addCircuit(headCircuit([[-1.7, 1.85], [-1.45, 1.95], [-1.15, 1.9]])));
   head.add(addCircuit(headCircuit([[1.15, 1.9], [1.45, 1.95], [1.7, 1.85]])));
 
-  const bodyCircuit = (samples: [number, number][]): [number, number, number][] =>
-    samples.map(([y, a]) => {
-      const r = bodyRadiusAt(y) * 1.02;
-      // Angle a: 0 = +x (tail side), π/2 = +z (front), π = −x.
-      // Every point carries the comma bend, so the tube hugs the bent
-      // surface instead of cutting across it as a straight chord (D8).
-      return [r * Math.cos(a) + bodyBend(y), y, r * Math.sin(a) * BODY_Z * 1.02] as [number, number, number];
-    });
-  // (1) Upper flow arc across the broad front top — dense samples so
-  // the tube follows the surface curve instead of chord-ing across it.
-  body.add(addCircuit(bodyCircuit([[0.98, 0.6], [0.98, 0.9], [0.98, 1.2], [0.98, 1.57], [0.98, 1.9], [0.98, 2.2], [0.98, 2.5]])));
-  // (2) Left vertical flow, front-left down the body, bending with it.
-  body.add(addCircuit(bodyCircuit([[0.6, 1.9], [0.3, 2.0], [0.0, 2.1], [-0.3, 2.2], [-0.6, 2.3], [-0.9, 2.4], [-1.15, 2.45]])));
-  // (3) Right vertical flow, front-right down — stops at y=−0.95,
-  // well above the tail junction, and never crosses it (D8).
-  body.add(addCircuit(bodyCircuit([[0.7, 1.15], [0.4, 1.05], [0.1, 0.95], [-0.2, 0.85], [-0.5, 0.75], [-0.8, 0.65], [-0.95, 0.6]])));
-  // (4) Lower sweep wrapping from the front around the left side.
-  body.add(addCircuit(bodyCircuit([[-0.7, 2.5], [-0.85, 2.75], [-1.0, 3.0], [-1.1, 3.2]])));
-  // (5) Short arc high on the right shoulder.
-  body.add(addCircuit(bodyCircuit([[0.85, 0.3], [0.9, 0.6], [0.85, 0.9]])));
-  // Tail line following the tail's upper edge — starts past the junction
-  // (t=0.25) so it never crosses the body/tail seam (D8).
+  // Body circuits come from the GLB (tube geometry hugging the sculpted
+  // surface — D8a). Sorted by name so the THINKING stagger order is
+  // deterministic; they follow the 8 head circuits in circuitMaterials,
+  // exactly as the old procedural body circuits did.
   {
-    const tailCurve = new THREE.CatmullRomCurve3(tailPts);
-    const pts: [number, number, number][] = [];
-    for (let i = 0; i <= 10; i++) {
-      const t = 0.25 + (i / 10) * 0.75;
-      const p = tailCurve.getPointAt(t);
-      const r = 0.32 - 0.27 * t;
-      pts.push([p.x, p.y + r + 0.012, p.z]);
+    const names = [...bodyGeos.keys()].filter((n) => n.startsWith("AuriCircuit_")).sort();
+    for (const name of names) {
+      const mat = track(
+        new THREE.MeshStandardMaterial({
+          color: AURI_COLORS.gold,
+          metalness: 0.7,
+          roughness: 0.35,
+          emissive: AURI_COLORS.gold,
+          emissiveIntensity: 0.5,
+        }),
+      );
+      circuitMaterials.push(mat);
+      const mesh = new THREE.Mesh(track(bodyGeos.get(name)!), mat);
+      circuits.push(mesh);
+      body.add(mesh);
     }
-    body.add(addCircuit(pts));
-  }
-  // Tail underside line, shorter, for the comma flow.
-  {
-    const tailCurve = new THREE.CatmullRomCurve3(tailPts);
-    const pts: [number, number, number][] = [];
-    for (let i = 0; i <= 8; i++) {
-      const t = 0.35 + (i / 8) * 0.55;
-      const p = tailCurve.getPointAt(t);
-      const r = 0.32 - 0.27 * t;
-      pts.push([p.x, p.y - r - 0.012, p.z]);
-    }
-    body.add(addCircuit(pts));
   }
 
   // ---- Dot-nodes: small gold spheres on the circuits ----------------------
@@ -674,14 +695,10 @@ export function buildAuriModel(THREE: typeof import("three")): AuriModel {
     addNode(head, x3, y3, z3);
   }
   {
-    const placeBodyNode = (y: number, a: number) => {
-      const r = bodyRadiusAt(y) * 1.02;
-      addNode(body, r * Math.cos(a) + bodyBend(y), y, r * Math.sin(a) * BODY_Z * 1.02);
-    };
-    placeBodyNode(0.55, 0.9);
-    placeBodyNode(-0.45, -0.8);
-    placeBodyNode(-0.2, 1.3);
-    placeBodyNode(0.95, 1.4);
+    // Body dot-nodes: hardcoded surface positions (see BODY_NODE_POSITIONS).
+    for (const [x, y, z] of BODY_NODE_POSITIONS) {
+      addNode(body, x, y, z);
+    }
   }
 
   // ---- Orbital particles: gold + a few teal, capped at 40 -----------------

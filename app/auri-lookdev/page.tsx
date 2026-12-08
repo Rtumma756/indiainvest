@@ -167,7 +167,9 @@ function AuriStage({
       under.position.set(0, -3, 4);
       scene.add(under);
 
-      model = buildAuriModel(THREE);
+      // The Blender body GLB loads here (buildAuriModel is async and
+      // throws on fetch/parse failure -> caught below -> SVG fallback).
+      model = await buildAuriModel(THREE);
       scene.add(model.group);
 
       const current: AuriStateParams = createStateParams(stateRef.current);
