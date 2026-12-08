@@ -8,13 +8,15 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "tailwind-merge": "^3.7.3",
-    "tailwindcss": "^4.3.5"
+    "tailwindcss": "^4.3.5",
+    "three": "0.187.0"
   },
   "description": "IndiaInvest — free Indian stock-analysis tool for NSE and BSE stocks. Signals, supply and demand, sector linkage, backtesting, paper trading. Facilitator tool, not advice. Paper-only.",
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/three": "0.187.0",
     "typescript": "^5.7.0"
   },
   "name": "indiainvest",
