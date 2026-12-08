@@ -11,11 +11,14 @@
  * through the `state` prop the parent feeds from Genie's
  * onStateChange callback.
  *
- * Mascot: the existing Genie lamp (components/Genie.tsx GenieLamp)
- * given a face — same green/amber palette as the landing hero
- * (.hero gradient), friendly and professional, not childish.
- * States are CSS classes; prefers-reduced-motion and the app's
- * reduce-motion toggle turn every animation off (see globals.css).
+ * Mascot: AURI (components/Auri.tsx), the investment spirit — one
+ * Three.js model with states as parameter sets, lazy-loaded, with an
+ * animated SVG tier as the fallback (reduced motion / low-end /
+ * no-WebGL). The hero state comes from the parent via the `state`
+ * prop, mapped GenieFaceState → AuriState in lib/auri.ts. States are
+ * driven by the model, not CSS classes; prefers-reduced-motion and
+ * the app's reduce-motion toggle use the SVG tier (see Auri.tsx and
+ * globals.css).
  *
  * Text input is a deliberate, user-directed exception to the
  * Talk-only rule for this home screen only (brief, Dec 8, 2026):
@@ -23,8 +26,20 @@
  * text injection, or answerQuestion() on the browser fallback —
  * and Talk turns stay ephemeral (in-memory only, never persisted).
  */
+import dynamic from "next/dynamic";
 import { useState } from "react";
 import { useLang } from "./LanguageProvider";
+import { mapGenieFaceStateToAuri } from "../lib/auri";
+
+/** AURI loads lazily (ssr: false) so Three.js never touches the
+ *  initial bundle; the host component imports three itself, inside
+ *  its effect. While the chunk loads, the mascot slot stays empty
+ *  (fixed 160px, no layout shift) — the SVG tier inside Auri.tsx
+ *  covers the loading and fallback states. */
+const Auri = dynamic(() => import("./Auri"), {
+  ssr: false,
+  loading: () => <span aria-hidden="true" />,
+});
 
 export type GenieFaceState =
   | "idle"
@@ -59,17 +74,6 @@ export default function GenieFace(props: {
     props.onText(q);
   };
 
-  const faceClass =
-    state === "listening"
-      ? "genie-face-listening"
-      : state === "thinking"
-        ? "genie-face-thinking"
-        : state === "speaking"
-          ? "genie-face-speaking"
-          : state === "denied"
-            ? "genie-face-denied"
-            : "genie-face-idle";
-
   return (
     <section
       className="genie-home hero p-4 mb-3 text-center"
@@ -102,110 +106,80 @@ export default function GenieFace(props: {
         </div>
       </div>
 
-      <div className={`genie-face ${faceClass}`} role="img" aria-label={t("genieTitle")}>
-        {ready && (
-          <span className="genie-face-dot" data-testid="genie-ready-dot" title={t("genieResearchReady")} />
-        )}
-        <svg viewBox="0 0 120 120" aria-hidden="true">
-          {/* Lamp body — the existing Genie lamp, enlarged. */}
-          <path
-            d="M30 78c-7.5 0-12.5 5-12.5 11 0 4.5 3 8 7 9.5C28.5 101.5 35 103 45 103h37.5c14 0 22.5-8 22.5-18 0-9.5-8-16-18-16-1.5-11.5-8-21.5-17.5-27 .3-1 .5-2 .5-3.5C69.5 29 64 24 58.5 24S47.5 29 47.5 38.5c0 1.5.2 2.5.5 3.5C38.5 47.5 32 66.5 30 78Z"
-            fill="#ffffff"
-          />
-          {/* Face: eyes that blink, a calm smile. */}
-          <g className="genie-face-eyes" fill="#14532d">
-            <ellipse cx="48" cy="72" rx="4.5" ry="5.5" />
-            <ellipse cx="70" cy="72" rx="4.5" ry="5.5" />
-          </g>
-          <path
-            className="genie-face-mouth"
-            d="M50 84 Q59 91 68 84"
-            stroke="#14532d"
-            strokeWidth="3"
-            strokeLinecap="round"
-            fill="none"
-          />
-          {/* Wisp — the lamp's steam, amber like the hero gradient. */}
-          <path
-            className="genie-face-wisp"
-            d="M67 18c4-2 8.5-3 12.5-2M77 27c3 1.5 5 4.5 5.5 8"
-            stroke="#f59e0b"
-            strokeWidth="3.5"
-            strokeLinecap="round"
-            fill="none"
-          />
-        </svg>
-        {state === "listening" && (
-          <span className="genie-face-ring" aria-hidden="true" />
-        )}
-        {state === "thinking" && (
-          <span className="genie-face-orbit" aria-hidden="true" />
-        )}
-      </div>
-
-      <h1 className="h4 mb-1">{t("genieHomeGreeting")}</h1>
-      <p className="genie-home-sub mb-3">{t("genieHomeSub")}</p>
-
-      <div className="d-flex flex-column align-items-center gap-2">
-        <button
-          type="button"
-          className="btn btn-light btn-lg genie-home-mic"
-          onClick={props.onMic}
-          data-testid="genie-home-mic"
-          aria-label={t("genieHomeTalk")}
-        >
-          🎙️ {t("genieHomeTalk")}
-        </button>
-        <div className="genie-home-text input-group">
-          <input
-            type="text"
-            className="form-control"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") submitText();
-            }}
-            placeholder={t("genieTextPlaceholder")}
-            aria-label={t("genieTextPlaceholder")}
-            data-testid="genie-home-text"
-          />
-          <button
-            type="button"
-            className="btn btn-outline-light"
-            onClick={submitText}
-            disabled={!text.trim()}
-            data-testid="genie-home-text-send"
-          >
-            {t("genieTextSend")}
-          </button>
+      <div className="genie-hero-row">
+        <div className="genie-hero-mascot">
+          {ready && (
+            <span className="genie-face-dot" data-testid="genie-ready-dot" title={t("genieResearchReady")} />
+          )}
+          <Auri state={mapGenieFaceStateToAuri(state)} size="hero" />
         </div>
-      </div>
 
-      <div className="genie-home-chips d-flex flex-wrap justify-content-center gap-2 mt-3">
-        <button
-          type="button"
-          className="btn btn-outline-light"
-          onClick={() => props.onChip("research")}
-          data-testid="genie-chip-research"
-        >
-          {t("genieChipResearch")}
-        </button>
-        <button
-          type="button"
-          className="btn btn-outline-light"
-          onClick={() => props.onChip("ask")}
-          data-testid="genie-chip-ask"
-        >
-          {t("genieChipAsk")}
-        </button>
-        <button
-          type="button"
-          className="btn btn-outline-light"
-          onClick={() => props.onChip("app")}
-          data-testid="genie-chip-app"
-        >
-          {t("genieChipGoToApp")}
-        </button>
+        <div className="genie-hero-copy">
+          <h1 className="h4 mb-1">{t("auriGreeting")}</h1>
+          <p className="genie-home-sub mb-3">{t("genieHomeSub")}</p>
+
+          <div className="d-flex flex-column align-items-center gap-2">
+            <button
+              type="button"
+              className="btn btn-light btn-lg genie-home-mic"
+              onClick={props.onMic}
+              data-testid="genie-home-mic"
+              aria-label={t("genieHomeTalk")}
+            >
+              🎙️ {t("genieHomeTalk")}
+            </button>
+            <div className="genie-home-text input-group">
+              <input
+                type="text"
+                className="form-control"
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") submitText();
+                }}
+                placeholder={t("genieTextPlaceholder")}
+                aria-label={t("genieTextPlaceholder")}
+                data-testid="genie-home-text"
+              />
+              <button
+                type="button"
+                className="btn btn-outline-light"
+                onClick={submitText}
+                disabled={!text.trim()}
+                data-testid="genie-home-text-send"
+              >
+                {t("genieTextSend")}
+              </button>
+            </div>
+          </div>
+
+          <div className="genie-home-chips d-flex flex-wrap justify-content-center gap-2 mt-3">
+            <button
+              type="button"
+              className="btn btn-outline-light"
+              onClick={() => props.onChip("research")}
+              data-testid="genie-chip-research"
+            >
+              {t("genieChipResearch")}
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline-light"
+              onClick={() => props.onChip("ask")}
+              data-testid="genie-chip-ask"
+            >
+              {t("genieChipAsk")}
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline-light"
+              onClick={() => props.onChip("app")}
+              data-testid="genie-chip-app"
+            >
+              {t("genieChipGoToApp")}
+            </button>
+          </div>
+        </div>
       </div>
 
       {ready && (

@@ -406,6 +406,9 @@ const en: Dict = {
   genieAskMode: "Ask",
   // Genie-first home screen (Dec 8, 2026).
   genieHomeGreeting: "Namaste! I'm Genie — talk to me about your stocks.",
+  // AURI Phase 1 (Dec 8, 2026): the dashboard greeting. "AURI" stays
+  // untranslated in all three languages.
+  auriGreeting: "Hello! I'm AURI. Let's understand how your investments are performing.",
   genieHomeSub: "Know what you own. Understand what changes. See what matters.",
   genieHomeNote: "No account. No broker. No live orders, ever.",
   genieHomeDisclaimer: "Information only — not investment advice. Paper trading only.",
@@ -1196,6 +1199,7 @@ const te: Dict = {
   genieAskMode: "అడగండి",
   // Genie-first home screen (Dec 8, 2026).
   genieHomeGreeting: "నమస్తే! నేను జీనీ — మీ స్టాక్స్ గురించి నాతో మాట్లాడండి.",
+  auriGreeting: "నమస్తే! నేను AURI. మీ పెట్టుబడులు ఎలా పనిచేస్తున్నాయో అర్థం చేసుకుందాం.",
   genieHomeSub: "మీ వద్ద ఏముందో తెలుసుకోండి. ఏమి మారుతుందో అర్థం చేసుకోండి. ఏది ముఖ్యమో చూడండి.",
   genieHomeNote: "ఖాతా లేదు. బ్రోకర్ లేరు. నిజమైన ఆర్డర్లు ఎప్పుడూ లేవు.",
   genieHomeDisclaimer: "సమాచారం మాత్రమే — పెట్టుబడి సలహా కాదు. పేపర్ ట్రేడింగ్ మాత్రమే.",
@@ -1848,6 +1852,7 @@ const gu: Dict = {
   genieAskMode: "પૂછો",
   // Genie-first home screen (Dec 8, 2026).
   genieHomeGreeting: "નમસ્તે! હું જીની છું — તમારા શેરો વિશે મારી સાથે વાત કરો.",
+  auriGreeting: "નમસ્તે! હું AURI છું. ચાલો સમજીએ કે તમારા રોકાણો કેવું પ્રદર્શન કરી રહ્યા છે.",
   genieHomeSub: "તમારી પાસે શું છે તે જાણો. શું બદલાય છે તે સમજો. શું મહત્વનું છે તે જુઓ.",
   genieHomeNote: "કોઈ ખાતું નહીં. કોઈ બ્રોકર નહીં. ક્યારેય ખરો ઓર્ડર નહીં.",
   genieHomeDisclaimer: "માત્ર માહિતી — રોકાણ સલાહ નથી. માત્ર પેપર ટ્રેડિંગ.",

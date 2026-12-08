@@ -599,6 +599,40 @@ html[data-reduce-motion="true"] .genie-face-orbit, html[data-reduce-motion="true
   animation: none !important;
 }
 
+/* ---------------- AURI Phase 1 — dashboard hero (Dec 8, 2026) -------- */
+/* Layout: mobile keeps the centred stack (AURI above the greeting);
+ * desktop ≥768px is a side-by-side row — AURI left (~160px),
+ * greeting + sub + controls right — the TEMPLATES.md hero pattern
+ * (visual beside headline). The hero gradient itself is unchanged. */
+.genie-hero-row { display: flex; flex-direction: column; align-items: center; }
+.genie-hero-mascot { position: relative; width: 160px; height: 160px; flex-shrink: 0; margin: 0.25rem auto 0.75rem; }
+.genie-hero-mascot canvas { display: block; }
+.genie-hero-copy { width: 100%; }
+/* The hero drop shadow is the PANEL's shadow — it frames the panel
+ * below the gradient; it does not shadow the figure's own silhouette.
+ * The figure's amber-end separation comes from the ceramic itself
+ * (QA correction, color-scheme report §1). */
+.genie-home.hero { filter: drop-shadow(0 20px 30px rgba(10, 45, 25, 0.55)); }
+@media (min-width: 768px) {
+  .genie-home { text-align: left; }
+  .genie-hero-row { flex-direction: row; align-items: center; justify-content: center; gap: 1.5rem; }
+  .genie-hero-mascot { margin: 0; }
+  .genie-hero-copy { flex: 1 1 auto; min-width: 0; text-align: left; }
+  .genie-hero-copy > .d-flex { align-items: flex-start; }
+  .genie-home-chips { justify-content: flex-start; }
+}
+/* AURI SVG tier (components/AuriFallback.tsx) — same kill-switch
+ * pattern as .genie-face above: every AURI animation off under
+ * prefers-reduced-motion and the app's data-reduce-motion flag. */
+@media (prefers-reduced-motion: reduce) {
+  .auri-svg-bob, .auri-svg-blink, .auri-svg-glow { animation: none !important; }
+}
+html[data-reduce-motion="true"] .auri-svg-bob,
+html[data-reduce-motion="true"] .auri-svg-blink,
+html[data-reduce-motion="true"] .auri-svg-glow {
+  animation: none !important;
+}
+
 /* ---------------- Phase 2: Thesis wizard (3-step flow) ---------------- */
 /* Each step has its own background + a slow drift animation, so the
  * step is recognisable at a glance. Swipe works on touch (see
