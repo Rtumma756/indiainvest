@@ -23,6 +23,7 @@ import {
   AURI_STATES,
   AURI_STATE_LABELS,
   AURI_STATE_PARAMS,
+  applyEyeBrightness,
   createStateParams,
   lerpStateParams,
   buildAuriModel,
@@ -41,7 +42,7 @@ const VIEWS: { id: View; label: string }[] = [
 
 function readParams() {
   if (typeof window === "undefined")
-    return { state: "idle" as AuriState, view: "front" as View, bg: "dark", mode: "stage", size: 480 };
+    return { state: "idle" as AuriState, view: "front" as View, bg: "dark", mode: "stage", size: 480, motionFull: false };
   const q = new URLSearchParams(window.location.search);
   const state = q.get("state");
   const view = q.get("view");
@@ -56,6 +57,11 @@ function readParams() {
     bg: bg === "light" ? "light" : "dark",
     mode: mode === "sizes" ? "sizes" : "stage",
     size: Number.isFinite(size) && size >= 96 && size <= 800 ? size : 480,
+    // Lookdev-only override (QA verification gap, Dec 8): headless
+    // Chromium reports hardwareConcurrency 4, so the app's low-end rule
+    // sets data-reduce-motion=true and float/bob never animate live.
+    // ?motion=full bypasses the reduced-motion rule for THIS canvas only.
+    motionFull: q.get("motion") === "full",
   };
 }
 
@@ -67,11 +73,13 @@ function AuriStage({
   view,
   size,
   bg,
+  motionFull = false,
 }: {
   state: AuriState;
   view: View;
   size: number;
   bg: "dark" | "light";
+  motionFull?: boolean;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -94,6 +102,7 @@ function AuriStage({
     let observer: IntersectionObserver | null = null;
 
     const reducedMotion =
+      !motionFull &&
       typeof window !== "undefined" &&
       (document.documentElement.getAttribute("data-reduce-motion") === "true" ||
         window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -123,12 +132,12 @@ function AuriStage({
       renderer.setPixelRatio(dpr);
       renderer.setSize(size, size, false);
       renderer.toneMapping = THREE.NeutralToneMapping; // preserves amber saturation better than ACES
-      renderer.toneMappingExposure = 1.0;
+      renderer.toneMappingExposure = 1.25; // D3: brighter ceramic — pearl, not grey
 
       const scene = new THREE.Scene();
       const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
       const setCamera = (v: View) => {
-        const d = 9;
+        const d = 9.5; // figure is taller after the D2 re-profile
         if (v === "front") camera.position.set(0, 0.2, d);
         else if (v === "side") camera.position.set(d, 0.2, 0);
         else camera.position.set(d * 0.7071, 0.7, d * 0.7071);
@@ -136,16 +145,23 @@ function AuriStage({
       };
       setCamera(viewRef.current);
 
-      scene.add(new THREE.AmbientLight(0xffffff, 0.85));
+      // D3: brighter, FLATTER light so the ceramic reads pearl-white
+      // from every side — strong ambient + fills, modest key (the first
+      // build's 2.4 key made one bright side and one grey side). The
+      // eyes are unlit (D1) so this cannot trade eye amber for ceramic.
+      scene.add(new THREE.AmbientLight(0xffffff, 1.5));
       const key = new THREE.DirectionalLight(0xfff2dd, 1.7);
       key.position.set(3, 4, 5);
       scene.add(key);
-      const rim = new THREE.DirectionalLight(0xbfd8ff, 0.55);
+      const rim = new THREE.DirectionalLight(0xbfd8ff, 0.7);
       rim.position.set(-4, 2, -3);
       scene.add(rim);
-      const fill = new THREE.DirectionalLight(0xffffff, 0.35);
+      const fill = new THREE.DirectionalLight(0xffffff, 0.8);
       fill.position.set(-2, -1, 4);
       scene.add(fill);
+      const fillR = new THREE.DirectionalLight(0xfff6e8, 0.5);
+      fillR.position.set(4, -0.5, -2);
+      scene.add(fillR);
 
       model = buildAuriModel(THREE);
       scene.add(model.group);
@@ -157,7 +173,6 @@ function AuriStage({
       let blinking = 0; // remaining blink time, seconds
       let burst = 0; // HAPPY particle burst, decays
       let prevState = stateRef.current;
-      let thinkProgress = 0;
 
       const tick = (now: number) => {
         raf = requestAnimationFrame(tick);
@@ -168,7 +183,9 @@ function AuriStage({
         const target = AURI_STATE_PARAMS[stateRef.current];
         if (stateRef.current !== prevState) {
           if (stateRef.current === "happy") burst = 1;
-          if (stateRef.current === "thinking") thinkProgress = 0;
+          // D11: circuitProgress is driven, not lerped — reset on
+          // entering THINKING so the staggered illumination replays.
+          if (stateRef.current === "thinking") current.circuitProgress = 0;
           prevState = stateRef.current;
         }
         // Lerp ~250–400ms; under reduced motion, snap instantly, no
@@ -194,14 +211,16 @@ function AuriStage({
         const blinkScale = blinking > 0 ? 0.12 : 1;
 
         // THINKING: circuits illuminate progressively, staggered.
+        // circuitProgress is the driven parameter (D11): it advances
+        // 0→1 over ~1.6 s while THINKING and rests at 1 otherwise.
         if (stateRef.current === "thinking") {
-          thinkProgress = Math.min(1, thinkProgress + dt / 1.6);
+          current.circuitProgress = Math.min(1, current.circuitProgress + dt / 1.6);
         } else {
-          thinkProgress = 1;
+          current.circuitProgress = 1;
         }
         const n = model.circuitMaterials.length;
         model.circuitMaterials.forEach((m, i) => {
-          const lit = Math.max(0, Math.min(1, thinkProgress * n - i));
+          const lit = Math.max(0, Math.min(1, current.circuitProgress * n - i));
           let intensity = current.circuitIntensity * (0.25 + 0.75 * lit);
           // ALERT: subtle amber pulse — slow, never red, never fast.
           if (stateRef.current === "alert" && !reducedMotion) {
@@ -210,7 +229,8 @@ function AuriStage({
           m.emissiveIntensity = intensity;
         });
 
-        // Eyes.
+        // Eyes (D1): unlit core + halo, driven by applyEyeBrightness —
+        // no emissiveIntensity on a MeshStandardMaterial any more.
         const eyeSY = current.eyeScaleY * blinkScale;
         model.eyeL.scale.set(current.eyeScaleX, eyeSY, 0.5);
         model.eyeR.scale.set(current.eyeScaleX, eyeSY, 0.5);
@@ -220,7 +240,7 @@ function AuriStage({
           stateRef.current === "speaking" && !reducedMotion
             ? 1 + 0.08 * Math.sin(elapsed * Math.PI * 2 * current.headBobHz)
             : 1;
-        model.eyeMaterial.emissiveIntensity = current.eyeBrightness * eyePulse;
+        applyEyeBrightness(model, current.eyeBrightness * eyePulse);
 
         // Head: tilt + lift + speaking bob + idle sway.
         const bob = reducedMotion
@@ -230,9 +250,9 @@ function AuriStage({
         model.head.rotation.z = current.headTiltZ;
         model.head.position.y = 1.78 + current.headLiftY + bob;
         model.head.position.z = current.headForwardZ;
-        // Whole-figure float.
+        // Whole-figure float (base -0.30 centres the taller D2 figure).
         model.group.position.y =
-          -0.55 +
+          -0.3 +
           (reducedMotion ? 0 : current.floatAmp * Math.sin(elapsed * Math.PI * 2 * current.floatHz));
         // Slow sway on the head (idle).
         model.head.rotation.y = reducedMotion
@@ -358,11 +378,11 @@ export default function AuriLookdevPage() {
             <figcaption style={{ color: mutedCss, fontSize: 12, marginTop: 10 }}>SVG mark · 48px</figcaption>
           </figure>
           <figure style={{ margin: 0, textAlign: "center" }}>
-            <AuriStage state={state} view="front" size={132} bg={bg} />
+            <AuriStage state={state} view="front" size={132} bg={bg} motionFull={params.motionFull} />
             <figcaption style={{ color: mutedCss, fontSize: 12, marginTop: 10 }}>3D · 132px</figcaption>
           </figure>
           <figure style={{ margin: 0, textAlign: "center" }}>
-            <AuriStage state={state} view="front" size={240} bg={bg} />
+            <AuriStage state={state} view="front" size={240} bg={bg} motionFull={params.motionFull} />
             <figcaption style={{ color: mutedCss, fontSize: 12, marginTop: 10 }}>3D · 240px</figcaption>
           </figure>
         </div>
@@ -418,9 +438,10 @@ export default function AuriLookdevPage() {
 
         <div style={{ display: "flex", flexWrap: "wrap", gap: 40, alignItems: "flex-start", marginTop: 16 }}>
           <figure style={{ margin: 0 }}>
-            <AuriStage state={state} view={view} size={params.size} bg={bg} />
+            <AuriStage state={state} view={view} size={params.size} bg={bg} motionFull={params.motionFull} />
             <figcaption style={{ color: mutedCss, fontSize: 12, marginTop: 8, textAlign: "center" }}>
               3D procedural model · {params.size}px stage
+              {params.motionFull ? " · motion override: FULL (bypasses low-end reduced-motion rule)" : ""}
             </figcaption>
           </figure>
           <div>

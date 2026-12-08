@@ -100,28 +100,42 @@ export function AuriSvg({
             opacity="0.25"
           />
           <circle cx="186" cy="41" r="5.5" fill={GOLD} />
-          {/* Body: broad rounded top, narrowing tail sweeping down-right and curling up. */}
+          {/* Body: broad rounded top, long taper; tail is a separate
+              stroked sweep down-right with a small hook at the tip
+              (mirrors the 3D re-profile, D2). */}
           <path
             d="M 100 122
-               C 62 122, 40 148, 44 178
-               C 47 202, 66 218, 92 220
-               C 112 221, 128 214, 138 200
-               C 146 188, 148 176, 156 168
-               C 164 160, 176 160, 178 170
-               C 180 180, 172 186, 164 182
-               C 158 179, 158 170, 164 166
-               C 150 172, 138 168, 132 156
-               C 126 144, 122 132, 100 122 Z"
+               C 64 122, 44 146, 48 176
+               C 51 204, 70 224, 100 226
+               C 130 224, 148 204, 150 178
+               C 152 152, 136 122, 100 122 Z"
             fill="url(#auri-pearl)"
             stroke={GOLD}
             strokeWidth="1.2"
-            strokeOpacity="0.55"
+            strokeOpacity="0.7"
+          />
+          {/* Tail: pearl stroke over a gold underlay (same trick as the antenna). */}
+          <path
+            d="M 136 192 C 152 202, 168 206, 180 200 C 188 195, 187 185, 179 186 C 173 187, 174 194, 180 194"
+            stroke={GOLD}
+            strokeWidth="15"
+            strokeLinecap="round"
+            opacity="0.5"
+          />
+          <path
+            d="M 136 192 C 152 202, 168 206, 180 200 C 188 195, 187 185, 179 186 C 173 187, 174 194, 180 194"
+            stroke="url(#auri-pearl)"
+            strokeWidth="13"
+            strokeLinecap="round"
           />
           {/* Body circuits. */}
-          <path d="M 52 160 C 70 150, 96 152, 112 168 C 122 178, 128 188, 126 198" stroke={GOLD} strokeWidth="1.6" strokeLinecap="round" />
-          <path d="M 60 196 C 74 206, 96 210, 112 202" stroke={GOLD} strokeWidth="1.4" strokeLinecap="round" />
+          <path d="M 54 158 C 72 148, 98 150, 112 166 C 124 178, 130 190, 128 202" stroke={GOLD} strokeWidth="1.6" strokeLinecap="round" />
+          <path d="M 62 200 C 76 210, 98 214, 114 206" stroke={GOLD} strokeWidth="1.4" strokeLinecap="round" />
+          <path d="M 138 150 C 148 168, 148 186, 140 200" stroke={GOLD} strokeWidth="1.4" strokeLinecap="round" />
+          <path d="M 148 198 C 162 204, 174 204, 182 196" stroke={GOLD} strokeWidth="1.2" strokeLinecap="round" />
           <circle cx="86" cy="176" r="2.6" fill={GOLD} />
           <circle cx="112" cy="196" r="2.2" fill={GOLD} />
+          <circle cx="132" cy="178" r="2.2" fill={GOLD} />
           {/* Head: dome, wider than tall. */}
           <path
             d="M 100 14
@@ -132,12 +146,14 @@ export function AuriSvg({
             fill="url(#auri-pearl)"
             stroke={GOLD}
             strokeWidth="1.2"
-            strokeOpacity="0.55"
+            strokeOpacity="0.7"
           />
           {/* Head circuits. */}
           <path d="M 58 40 C 76 24, 122 22, 142 38" stroke={GOLD} strokeWidth="1.6" strokeLinecap="round" />
           <path d="M 148 52 C 154 68, 152 88, 142 100" stroke={GOLD} strokeWidth="1.4" strokeLinecap="round" />
-          <path d="M 56 96 C 72 108, 128 108, 144 96" stroke={GOLD} strokeWidth="1.4" strokeLinecap="round" />
+          {/* Low side arcs only — the old full-width band read as a mouth (D5). */}
+          <path d="M 56 96 C 62 102, 70 106, 78 107" stroke={GOLD} strokeWidth="1.4" strokeLinecap="round" />
+          <path d="M 122 107 C 130 106, 138 102, 144 96" stroke={GOLD} strokeWidth="1.4" strokeLinecap="round" />
           <circle cx="146" cy="82" r="2.6" fill={GOLD} />
           <circle cx="60" cy="58" r="2.2" fill={GOLD} />
           {/* Eyes: two vertical amber ovals, same spacing as the 3D model. */}
@@ -187,6 +203,15 @@ export function AuriMark({
             <stop offset="100%" stopColor="#EDEBE4" />
           </linearGradient>
         </defs>
+        {/* Antenna: gold underlay (D10 — the pearl stroke alone is
+            invisible on white at 22px) + pearl stroke. */}
+        <path
+          d="M 138 34 C 158 18, 182 12, 192 24 C 199 33, 194 44, 186 42 C 180 40, 180 32, 186 30"
+          stroke={GOLD}
+          strokeWidth="13"
+          strokeLinecap="round"
+          opacity="0.6"
+        />
         <path
           d="M 138 34 C 158 18, 182 12, 192 24 C 199 33, 194 44, 186 42 C 180 40, 180 32, 186 30"
           stroke="url(#auri-mark-pearl)"
@@ -202,11 +227,11 @@ export function AuriMark({
              C 44 38, 66 14, 100 14 Z"
           fill="url(#auri-mark-pearl)"
           stroke={GOLD}
-          strokeWidth="1.4"
-          strokeOpacity="0.55"
+          strokeWidth="2.4"
+          strokeOpacity="0.9"
         />
-        <ellipse cx="80" cy="68" rx="7" ry="13" fill="url(#auri-mark-eye)" />
-        <ellipse cx="120" cy="68" rx="7" ry="13" fill="url(#auri-mark-eye)" />
+        <ellipse cx="80" cy="68" rx="8" ry="14" fill="url(#auri-mark-eye)" stroke={GOLD} strokeWidth="1" />
+        <ellipse cx="120" cy="68" rx="8" ry="14" fill="url(#auri-mark-eye)" stroke={GOLD} strokeWidth="1" />
       </svg>
     </span>
   );
