@@ -1,10 +1,20 @@
 // AuriFallback.tsx — SVG tier for AURI (Phase 0, design lock).
 //
 // Same proportions as the 3D model (components/AuriModel.ts):
-// head dome rx:ry ≈ 1.18:0.96, eyes at ±0.34 of the head half-width,
+// head dome rx:ry ≈ 0.98:0.78, eyes at ±0.42 of the head half-width,
 // antenna sweeping up-right from the head's top-right, comma/teardrop
 // body below with a tail curling up-right. Same palette: pearl #F5F4F0,
 // champagne gold #D8AD62, warm amber #FFBF69.
+//
+// FIX ITERATION 3 (Dec 8, 2026 — re-QA NO SHIP):
+//  DOC — the header above previously said head rx:ry 1.18:0.96 (stale
+//     vs the 1.04:0.85 model, now 0.98:0.78); corrected here.
+//  D10 — 22px mark on white was a faint speck at true size: the mark
+//     now uses a darker gold outline (#A87F2D, 3px), deeper/more
+//     saturated eye gradient, and a stronger gold antenna underlay.
+//  D2 (SVG) — the full-figure body was an upright oval, visibly
+//     different from the 3D tilted leaf: the whole body group is now
+//     rotated −14° about the body centre, matching the 3D comma tilt.
 //
 // Two exports:
 //  - <AuriSvg>   — full figure, animated (bob + blink + eye glow). Used when
@@ -21,8 +31,10 @@ import type { CSSProperties } from "react";
 
 const PEARL = "#F5F4F0";
 const GOLD = "#D8AD62";
+const OUTLINE = "#C49A3F"; // darker gold for head/body outlines (D10 — legibility on white)
+const OUTLINE_DEEP = "#A87F2D"; // darkest gold, 22px mark outline
 const AMBER = "#FFBF69";
-const AMBER_DEEP = "#FF9E2C";
+const AMBER_DEEP = "#E8890C"; // deeper, more saturated eye edge (D10)
 
 function AuriStyle() {
   return (
@@ -68,7 +80,7 @@ export function AuriSvg({
       >
         <defs>
           <radialGradient id="auri-eye-grad" cx="50%" cy="42%" r="65%">
-            <stop offset="0%" stopColor="#FFE3A3" />
+            <stop offset="0%" stopColor="#FFD97A" />
             <stop offset="55%" stopColor={AMBER} />
             <stop offset="100%" stopColor={AMBER_DEEP} />
           </radialGradient>
@@ -100,6 +112,9 @@ export function AuriSvg({
             opacity="0.25"
           />
           <circle cx="186" cy="41" r="5.5" fill={GOLD} />
+          {/* Body group tilted −14° about the body centre (iter 3, D2):
+              the 3D body is a tilted comma leaf, not an upright oval. */}
+          <g transform="rotate(-14 100 175)">
           {/* Body: broad rounded top, long taper; tail is a separate
               stroked sweep down-right with a small hook at the tip
               (mirrors the 3D re-profile, D2). */}
@@ -110,9 +125,9 @@ export function AuriSvg({
                C 130 224, 148 204, 150 178
                C 152 152, 136 122, 100 122 Z"
             fill="url(#auri-pearl)"
-            stroke={GOLD}
-            strokeWidth="1.2"
-            strokeOpacity="0.7"
+            stroke={OUTLINE}
+            strokeWidth="1.6"
+            strokeOpacity="0.9"
           />
           {/* Tail: pearl stroke over a gold underlay (same trick as the antenna). */}
           <path
@@ -136,17 +151,18 @@ export function AuriSvg({
           <circle cx="86" cy="176" r="2.6" fill={GOLD} />
           <circle cx="112" cy="196" r="2.2" fill={GOLD} />
           <circle cx="132" cy="178" r="2.2" fill={GOLD} />
-          {/* Head: dome, wider than tall. */}
+          </g>
+          {/* Head: dome, wider than tall (rx:ry 0.98:0.78, like the 3D head). */}
           <path
-            d="M 100 14
-               C 134 14, 156 38, 156 68
-               C 156 98, 134 116, 100 116
-               C 66 116, 44 98, 44 68
-               C 44 38, 66 14, 100 14 Z"
+            d="M 100 16
+               C 138 16, 158 40, 158 68
+               C 158 96, 138 114, 100 114
+               C 62 114, 42 96, 42 68
+               C 42 40, 62 16, 100 16 Z"
             fill="url(#auri-pearl)"
-            stroke={GOLD}
-            strokeWidth="1.2"
-            strokeOpacity="0.7"
+            stroke={OUTLINE}
+            strokeWidth="1.6"
+            strokeOpacity="0.9"
           />
           {/* Head circuits. */}
           <path d="M 58 40 C 76 24, 122 22, 142 38" stroke={GOLD} strokeWidth="1.6" strokeLinecap="round" />
@@ -156,11 +172,11 @@ export function AuriSvg({
           <path d="M 122 107 C 130 106, 138 102, 144 96" stroke={GOLD} strokeWidth="1.4" strokeLinecap="round" />
           <circle cx="146" cy="82" r="2.6" fill={GOLD} />
           <circle cx="60" cy="58" r="2.2" fill={GOLD} />
-          {/* Eyes: two vertical amber ovals, same spacing as the 3D model. */}
+          {/* Eyes: two vertical amber ovals, same spacing as the 3D model (±0.42). */}
           <g className={animated ? "auri-svg-blink" : undefined}>
             <g className={animated ? "auri-svg-glow" : undefined} filter="url(#auri-eye-glow)">
-              <ellipse cx="80" cy="68" rx="7" ry="13" fill="url(#auri-eye-grad)" />
-              <ellipse cx="120" cy="68" rx="7" ry="13" fill="url(#auri-eye-grad)" />
+              <ellipse cx="76" cy="68" rx="8" ry="14" fill="url(#auri-eye-grad)" />
+              <ellipse cx="124" cy="68" rx="8" ry="14" fill="url(#auri-eye-grad)" />
             </g>
           </g>
         </g>
@@ -194,7 +210,7 @@ export function AuriMark({
       >
         <defs>
           <radialGradient id="auri-mark-eye" cx="50%" cy="42%" r="65%">
-            <stop offset="0%" stopColor="#FFE3A3" />
+            <stop offset="0%" stopColor="#FFD97A" />
             <stop offset="55%" stopColor={AMBER} />
             <stop offset="100%" stopColor={AMBER_DEEP} />
           </radialGradient>
@@ -204,13 +220,14 @@ export function AuriMark({
           </linearGradient>
         </defs>
         {/* Antenna: gold underlay (D10 — the pearl stroke alone is
-            invisible on white at 22px) + pearl stroke. */}
+            invisible on white at 22px) + pearl stroke. Underlay
+            strengthened in iter 3 (opacity 0.9, width 14). */}
         <path
           d="M 138 34 C 158 18, 182 12, 192 24 C 199 33, 194 44, 186 42 C 180 40, 180 32, 186 30"
           stroke={GOLD}
-          strokeWidth="13"
+          strokeWidth="14"
           strokeLinecap="round"
-          opacity="0.6"
+          opacity="0.9"
         />
         <path
           d="M 138 34 C 158 18, 182 12, 192 24 C 199 33, 194 44, 186 42 C 180 40, 180 32, 186 30"
@@ -220,18 +237,18 @@ export function AuriMark({
         />
         <circle cx="186" cy="41" r="5.5" fill={GOLD} />
         <path
-          d="M 100 14
-             C 134 14, 156 38, 156 68
-             C 156 98, 134 116, 100 116
-             C 66 116, 44 98, 44 68
-             C 44 38, 66 14, 100 14 Z"
+          d="M 100 16
+             C 138 16, 158 40, 158 68
+             C 158 96, 138 114, 100 114
+             C 62 114, 42 96, 42 68
+             C 42 40, 62 16, 100 16 Z"
           fill="url(#auri-mark-pearl)"
-          stroke={GOLD}
-          strokeWidth="2.4"
-          strokeOpacity="0.9"
+          stroke={OUTLINE_DEEP}
+          strokeWidth="3"
+          strokeOpacity="1"
         />
-        <ellipse cx="80" cy="68" rx="8" ry="14" fill="url(#auri-mark-eye)" stroke={GOLD} strokeWidth="1" />
-        <ellipse cx="120" cy="68" rx="8" ry="14" fill="url(#auri-mark-eye)" stroke={GOLD} strokeWidth="1" />
+        <ellipse cx="76" cy="68" rx="8.5" ry="15" fill="url(#auri-mark-eye)" stroke={OUTLINE_DEEP} strokeWidth="1.5" />
+        <ellipse cx="124" cy="68" rx="8.5" ry="15" fill="url(#auri-mark-eye)" stroke={OUTLINE_DEEP} strokeWidth="1.5" />
       </svg>
     </span>
   );

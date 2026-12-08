@@ -84,6 +84,101 @@ so pre-existing and out of scope here) which wipes
 keeps it `true`. Screenshots taken with the params above are
 unaffected visually (client recovery renders correctly).
 
+## Fix iteration 3 (Dec 8, 2026 — re-QA NO SHIP, defects D1–D10, MOTION, DOC)
+
+Re-QA measured everything itself and its numbers were the bar. Fixes, in
+the order assigned (implementation notes in the `AuriModel.ts` header):
+
+1. **D1 Eyes — FIXED by measurement.** Root cause was the white-centred
+   additive halo sprite laid OVER the core, clipping R/G to 255. Halo
+   planes are gone; the glow is now two amber aura capsules BEHIND each
+   core (front 0.73 vs core front 0.7475), so the opaque core occludes
+   the aura centre and only the amber rim bleeds onto the ceramic.
+   `applyEyeBrightness()` caps the core factor at 1.0 (never above the
+   authored `#EAB254`). Eyes bigger (r 0.115, len 0.28) and wider apart
+   (spread 0.42). Eye-face MEDIAN (core pixels, R−B>90, head rows only —
+   the old top-20-max metric is banned): **#E4AD52, R−B 146, G=173**,
+   identical on navy and on white, front and three-quarter views —
+   orange-amber against the reference cores #E7B350/#EFBD5E (R−B ≈145).
+2. **D2 Body — FIXED by measurement.** Lathe re-profiled to a flowing
+   comma: 3.15 tall (was 2.33), 19-point smooth profile, 96 radial
+   segments, plus a gentle C-bend (max +0.38 at the base) applied to the
+   lathe, circuits, nodes and tail alike. Head shrunk to 1.56 tall.
+   Ceramic-blob measurement (front, navy): **head 119 px, body 256 px,
+   total 412 px — head 28.9% of total, body/head 2.15×** (targets ~30%,
+   1.9–2×; re-QA had 36.5% / 1.47×). Three-quarter: 27.5% / 2.30×.
+   Side: 27.9% / 2.20×. Facets are gone at hero sizes; the tail starts
+   deep inside the body (0.05,−0.95, body r≈0.68) with a 0.32 base.
+   **Residual:** a faint diagonal fold is still visible where the tail
+   exits the body on close inspection (front, lower right) — softer
+   than before, not gone.
+3. **D8 Circuits — FIXED.** Body circuits re-routed as dense surface-flow
+   curves (7–8 samples each, angles tracked around the front) that carry
+   the comma bend, so the tubes hug the surface instead of chord-ing
+   across it. No circuit terminates at the tail junction; tail lines
+   start at t=0.25/0.35 past the seam.
+4. **D4 Side view — GENUINELY IMPROVED, still the weakest angle.**
+   Tail Z-sweep 0.05→0.48, body rotation.y −0.5, antenna Z-sweep (to
+   0.38): the 90° view now shows a teardrop body with a tail that
+   curves and hooks (no longer a straight trunk), and the antenna reads
+   as a curl with a gold node (no longer a vertical white stalk). The
+   halo stripe is gone with the halo planes. **Still short:** the head
+   is a featureless white ball from pure side — the eyes are on the
+   front face and only a thin amber sliver shows at the rim. That is
+   structural to a front-facing face, not fixable by retuning; hero and
+   companion use front/three-quarter, side stays a secondary angle.
+5. **D10 22px — SUBSTANTIALLY IMPROVED, honestly small.** Darker gold
+   outline (#A87F2D, 3px), deeper eye gradient (#E8890C edge), stronger
+   gold antenna underlay. At TRUE 1:1 size on white the mark measures
+   **18×12 px, 106 non-white pixels** (navy: 155) — up from a faint
+   speck; the two amber eyes and the dome outline read at true size
+   (verified in an 8× zoom: dome + two amber eyes + antenna curl with
+   gold node). The dome outline is still faint on white — pearl-on-white
+   at 22px remains at the edge of what an outline can save.
+6. **D3 Ceramic — FIXED.** Flatter/warmer light (ambient 1.9, key 1.4,
+   rim 0.5, new warm under-fill 0.7): lower-head ceramic median is now
+   **#F1EEE7 (front) / #EEEBE4 (three-quarter)** — pearl, not the old
+   grey #C8C7C4. Side lower-head #E4E1DA (shading, still pearl-family).
+7. **MOTION — FIXED.** The THINKING circuit sweep is now gated by
+   reducedMotion: circuits snap to fully lit. Measured THINKING, two
+   frames ~6 s apart in default (reduced-motion) mode: **0.24% pixels
+   differ** (SwiftShader dither level) and the circuit gold mean is
+   identical early vs late (194.10 vs 194.08, 736 vs 733 gold px) — no
+   sweep progression. Same pair with `?motion=full`: **1.18% differ**
+   (float + particles animating). (Previous round's 6.97% full-motion
+   figure is not reproduced with these budgets; the 1.18% vs 0.24%
+   separation is the operative proof.)
+8. **DOC — FIXED.** `AuriFallback.tsx` header now says head rx:ry
+   0.98:0.78 (was the stale 1.18:0.96). The SVG full-figure body group
+   is rotated −14° about the body centre, matching the 3D tilted
+   comma leaf; head widened (rx 58, ry 49), eyes moved to ±0.42
+   spacing (cx 76/124).
+
+**Motion verification note:** screenshots use Playwright Chromium
+(`~/.cache/ms-playwright/chromium-1255`) + SwiftShader; the
+`/opt/meta-chromium/chrome` binary refuses headless screenshots
+("Hatch WebGL domain policy is required").
+
+## Bundle (measured from the real production build, iter 3)
+
+- Lazy three chunk: `3-d1rft_59n9h.js` — 743,629 B minified /
+  **184,630 B gzip at level 9 (≈180 KB)** — under the ≤200 KB gzip
+  budget, byte-identical minified size to round 2.
+- Dashboard `/app` First Load JS: **unchanged** — the dashboard page
+  chunk is byte-identical in minified size to round 2 (1,036,357 B +
+  13,994 B; gzip 241,893 B + 3,541 B at level 9 vs 241,526 + 3,524
+  reported in round 2 — the <400 B gzip deltas are compression-level
+  noise, minified sizes match exactly). No three/AURI symbol appears
+  in any dashboard chunk; the three chunk appears in no route's
+  initial scripts (verified from the served `/app` and `/auri-lookdev`
+  HTML script lists — lazy chunk only).
+
+## Regression
+
+`npm run test:regression` against the production build (BASE_URL=
+http://localhost:3101): **114 passed, 0 failed** — same count as
+round 2.
+
 ## Fixes made during lookdev (all in `AuriModel.ts`)
 
 1. **Eyes were buried** — first render showed only thin amber slivers: the
@@ -102,28 +197,25 @@ unaffected visually (client recovery renders correctly).
 | `motion-full-t1.png` / `motion-full-t2.png` | THINKING with `?motion=full`, two frames 2.5 s apart — animation proof |
 | `motion-default-t1.png` / `motion-default-t2.png` | THINKING with reduced motion (plain load), two frames 2.5 s apart — frozen control |
 
-## Where the model falls short of the reference (honest)
+## Where the model falls short of the reference (honest, iter 3)
 
 - **Body swell is smooth/stylised, not sculpted.** The reference body's
-  curves swell and thin with a hand-sculpted flow; the lathe + tube
-  reproduces the silhouette but the surface is more uniform.
-- **Side view (90°) is the weakest angle** (see D4 above): recognisable
-  now, but the head is a featureless sphere from pure side. Hero and
-  companion use front/three-quarter.
-- **The body's shaded side is still warm off-white** on navy
-  (measured #ECE8DE) rather than pure pearl; on white it measures
-  #F5F4F1, i.e. the target. The remaining warmth is directional
-  shading, not a palette error.
-- **22px mark on white is faint** (see D10 above) — legible at 4×
-  zoom, subtle at true size. Pearl-on-white at 22px is at the edge
-  of what an outline can save.
-- **A faint diagonal seam is visible where the tail tube exits the
-  body mass** on close inspection (front view, lower right). It reads
-  as a fold rather than a crease, but it is there.
-- **Eyes have no true bloom** beyond the additive halo planes; the
-  halo is a flat plane, so from steep three-quarter angles its edge
-  can be faintly visible as a soft rectangle at the eye's rim. Not
-  noticeable at hero sizes.
+  curves swell and thin with a hand-sculpted flow; the lathe + bend +
+  tube reproduces the silhouette but the surface is more uniform. The
+  body's top edge is still flatter than the reference's rounded fold.
+- **Side view (90°) is the weakest angle** (see D4 above): the tail
+  curve, hook and antenna curl now read, but the head is a featureless
+  sphere from pure side (only an amber sliver at the rim). Structural;
+  hero and companion use front/three-quarter.
+- **A faint diagonal fold is still visible where the tail tube exits
+  the body mass** on close inspection (front view, lower right). Softer
+  than in round 2, but present.
+- **22px mark on white is small but legible** (see D10 above) — the two
+  amber eyes read at true size; the dome outline stays faint.
+  Pearl-on-white at 22px is at the edge of what an outline can save.
+- **Eyes have no true bloom** beyond the amber aura capsules; the aura
+  is a 3D volume hugging the eye, so it has no flat edge, but it is a
+  uniform amber shell rather than a graded glow.
 
 ## Bundle (measured from the real production build)
 

@@ -137,7 +137,7 @@ function AuriStage({
       const scene = new THREE.Scene();
       const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
       const setCamera = (v: View) => {
-        const d = 9.5; // figure is taller after the D2 re-profile
+        const d = 10.0; // figure is taller after the iter-3 D2 re-profile
         if (v === "front") camera.position.set(0, 0.2, d);
         else if (v === "side") camera.position.set(d, 0.2, 0);
         else camera.position.set(d * 0.7071, 0.7, d * 0.7071);
@@ -145,15 +145,16 @@ function AuriStage({
       };
       setCamera(viewRef.current);
 
-      // D3: brighter, FLATTER light so the ceramic reads pearl-white
-      // from every side — strong ambient + fills, modest key (the first
-      // build's 2.4 key made one bright side and one grey side). The
-      // eyes are unlit (D1) so this cannot trade eye amber for ceramic.
-      scene.add(new THREE.AmbientLight(0xffffff, 1.5));
-      const key = new THREE.DirectionalLight(0xfff2dd, 1.7);
+      // D3 (iter 3): flatter, warmer, brighter light so the ceramic
+      // reads pearl-white from every side — strong ambient + fills, a
+      // modest key, and a warm under-fill so the lower head never goes
+      // grey. The eyes are unlit (D1) so this cannot trade eye amber
+      // for ceramic.
+      scene.add(new THREE.AmbientLight(0xffffff, 1.9));
+      const key = new THREE.DirectionalLight(0xfff2dd, 1.4);
       key.position.set(3, 4, 5);
       scene.add(key);
-      const rim = new THREE.DirectionalLight(0xbfd8ff, 0.7);
+      const rim = new THREE.DirectionalLight(0xbfd8ff, 0.5);
       rim.position.set(-4, 2, -3);
       scene.add(rim);
       const fill = new THREE.DirectionalLight(0xffffff, 0.8);
@@ -162,6 +163,9 @@ function AuriStage({
       const fillR = new THREE.DirectionalLight(0xfff6e8, 0.5);
       fillR.position.set(4, -0.5, -2);
       scene.add(fillR);
+      const under = new THREE.DirectionalLight(0xfff6e8, 0.7);
+      under.position.set(0, -3, 4);
+      scene.add(under);
 
       model = buildAuriModel(THREE);
       scene.add(model.group);
@@ -213,7 +217,11 @@ function AuriStage({
         // THINKING: circuits illuminate progressively, staggered.
         // circuitProgress is the driven parameter (D11): it advances
         // 0→1 over ~1.6 s while THINKING and rests at 1 otherwise.
-        if (stateRef.current === "thinking") {
+        // MOTION (iter 3): under reduced motion the sweep is gated —
+        // circuits snap to fully lit, no progressive illumination.
+        if (reducedMotion) {
+          current.circuitProgress = 1;
+        } else if (stateRef.current === "thinking") {
           current.circuitProgress = Math.min(1, current.circuitProgress + dt / 1.6);
         } else {
           current.circuitProgress = 1;
@@ -229,13 +237,16 @@ function AuriStage({
           m.emissiveIntensity = intensity;
         });
 
-        // Eyes (D1): unlit core + halo, driven by applyEyeBrightness —
-        // no emissiveIntensity on a MeshStandardMaterial any more.
+        // Eyes (D1, iter 3): unlit core + amber aura capsules behind
+        // it, driven by applyEyeBrightness — no emissiveIntensity on a
+        // MeshStandardMaterial any more. Aura x follows eyeSpread.
         const eyeSY = current.eyeScaleY * blinkScale;
         model.eyeL.scale.set(current.eyeScaleX, eyeSY, 0.5);
         model.eyeR.scale.set(current.eyeScaleX, eyeSY, 0.5);
         model.eyeL.position.x = -current.eyeSpread;
         model.eyeR.position.x = current.eyeSpread;
+        model.auraL.position.x = -current.eyeSpread;
+        model.auraR.position.x = current.eyeSpread;
         const eyePulse =
           stateRef.current === "speaking" && !reducedMotion
             ? 1 + 0.08 * Math.sin(elapsed * Math.PI * 2 * current.headBobHz)
@@ -248,11 +259,11 @@ function AuriStage({
           : current.headBobAmp * Math.sin(elapsed * Math.PI * 2 * current.headBobHz) +
             current.floatAmp * 0.35 * Math.sin(elapsed * Math.PI * 2 * 0.9);
         model.head.rotation.z = current.headTiltZ;
-        model.head.position.y = 1.78 + current.headLiftY + bob;
+        model.head.position.y = 1.55 + current.headLiftY + bob;
         model.head.position.z = current.headForwardZ;
-        // Whole-figure float (base -0.30 centres the taller D2 figure).
+        // Whole-figure float (base 0.0 centres the taller iter-3 figure).
         model.group.position.y =
-          -0.3 +
+          0.0 +
           (reducedMotion ? 0 : current.floatAmp * Math.sin(elapsed * Math.PI * 2 * current.floatHz));
         // Slow sway on the head (idle).
         model.head.rotation.y = reducedMotion
