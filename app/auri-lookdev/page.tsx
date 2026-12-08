@@ -7,7 +7,12 @@
 //
 // - State switcher: all 7 states (one model, parameter sets only).
 // - View controls: front 0° / side 90° / three-quarter 45°.
-// - Light/dark background toggle (navy #111B2C and white).
+// - Light/dark background toggle (navy #111B2C and white), plus the
+//   ACTUAL landing background: the Genie-first hero gradient
+//   (14532d → 1a6b3c → f59e0b) with light/dark app-theme page chrome
+//   around it (?bg=hero&theme=light|dark). The hero gradient is
+//   theme-invariant on screen, so the stage is identical in both
+//   themes — only the surrounding page chrome changes.
 // - Size previews: SVG tier at 22/48px, 3D at 132/240px.
 // - Query params for scripted screenshots: ?state=idle&view=front&bg=dark
 //   &mode=stage|sizes&size=480
@@ -42,21 +47,23 @@ const VIEWS: { id: View; label: string }[] = [
 
 function readParams() {
   if (typeof window === "undefined")
-    return { state: "idle" as AuriState, view: "front" as View, bg: "dark", mode: "stage", size: 480, motionFull: false };
+    return { state: "idle" as AuriState, view: "front" as View, bg: "dark", mode: "stage", size: 480, motionFull: false, theme: "light" };
   const q = new URLSearchParams(window.location.search);
   const state = q.get("state");
   const view = q.get("view");
   const bg = q.get("bg");
   const mode = q.get("mode");
   const size = Number(q.get("size") || 480);
+  const theme = q.get("theme");
   return {
     state: (AURI_STATES as string[]).includes(state || "") ? (state as AuriState) : "idle",
     view: (["front", "side", "three-quarter"] as string[]).includes(view || "")
       ? (view as View)
       : "front",
-    bg: bg === "light" ? "light" : "dark",
+    bg: bg === "light" ? "light" : bg === "hero" ? "hero" : "dark",
     mode: mode === "sizes" ? "sizes" : "stage",
     size: Number.isFinite(size) && size >= 96 && size <= 800 ? size : 480,
+    theme: theme === "dark" ? "dark" : "light",
     // Lookdev-only override (QA verification gap, Dec 8): headless
     // Chromium reports hardwareConcurrency 4, so the app's low-end rule
     // sets data-reduce-motion=true and float/bob never animate live.
@@ -78,7 +85,7 @@ function AuriStage({
   state: AuriState;
   view: View;
   size: number;
-  bg: "dark" | "light";
+  bg: "dark" | "light" | "hero";
   motionFull?: boolean;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -154,7 +161,7 @@ function AuriStage({
       const key = new THREE.DirectionalLight(0xfff2dd, 1.4);
       key.position.set(3, 4, 5);
       scene.add(key);
-      const rim = new THREE.DirectionalLight(0xbfd8ff, 0.5);
+      const rim = new THREE.DirectionalLight(0xa9d6b5, 0.6);
       rim.position.set(-4, 2, -3);
       scene.add(rim);
       const fill = new THREE.DirectionalLight(0xffffff, 0.8);
@@ -321,6 +328,11 @@ function AuriStage({
     );
   }
 
+  // Color-scheme round (Dec 8, 2026): the rim light was cool blue
+  // #BFD8FF, which fought the warm green→amber hero gradient; it is
+  // now soft leaf-green #A9D6B5, echoing the hero's green end and
+  // defining the silhouette edge on the amber side. (The Phase 1 host
+  // must carry this same lighting — it is stage-owned, not model-owned.)
   return (
     <div
       ref={wrapRef}
@@ -328,10 +340,22 @@ function AuriStage({
         width: size,
         height: size,
         position: "relative",
+        // Hero gradient = the real .hero background from globals.css
+        // (theme-invariant on screen). The deep-green drop shadow is
+        // the silhouette's separation from the amber gradient end,
+        // where pearl-on-amber is only ~2:1 — stronger and greener
+        // than the navy/white shadows.
+        background:
+          bg === "hero"
+            ? "linear-gradient(135deg, #14532d 0%, #1a6b3c 45%, #f59e0b 100%)"
+            : undefined,
+        borderRadius: bg === "hero" ? "1rem" : undefined,
         filter:
-          bg === "light"
-            ? "drop-shadow(0 18px 24px rgba(17,27,44,0.20))"
-            : "drop-shadow(0 18px 28px rgba(0,0,0,0.45))",
+          bg === "hero"
+            ? "drop-shadow(0 20px 30px rgba(10,45,25,0.55))"
+            : bg === "light"
+              ? "drop-shadow(0 18px 24px rgba(17,27,44,0.20))"
+              : "drop-shadow(0 18px 28px rgba(0,0,0,0.45))",
       }}
     >
       <canvas ref={canvasRef} width={size} height={size} style={{ width: size, height: size, display: "block" }} />
@@ -360,11 +384,26 @@ export default function AuriLookdevPage() {
   const [params] = useState(readParams);
   const [state, setState] = useState<AuriState>(params.state);
   const [view, setView] = useState<View>(params.view);
-  const [bg, setBg] = useState<"dark" | "light">(params.bg as "dark" | "light");
+  const [bg, setBg] = useState<"dark" | "light" | "hero">(params.bg as "dark" | "light" | "hero");
+  const [theme, setTheme] = useState<"light" | "dark">(params.theme as "light" | "dark");
   const dark = bg === "dark";
-  const bgCss = dark ? "#111B2C" : "#FFFFFF";
-  const fgCss = dark ? "#F5F4F0" : "#111B2C";
-  const mutedCss = dark ? "rgba(245,244,240,0.65)" : "rgba(17,27,44,0.65)";
+  const hero = bg === "hero";
+  // Hero mode: the page chrome is the app theme's page colour
+  // (design-system tokens: light #f6f8f5 / dark #0b1410) around the
+  // gradient hero; the hero itself is identical in both themes.
+  const pageBg = hero ? (theme === "dark" ? "#0b1410" : "#f6f8f5") : dark ? "#111B2C" : "#FFFFFF";
+  const pageFg = hero ? (theme === "dark" ? "#e2e8f0" : "#0f172a") : dark ? "#F5F4F0" : "#111B2C";
+  const bgCss = pageBg;
+  const fgCss = pageFg;
+  const mutedCss =
+    hero
+      ? theme === "dark"
+        ? "rgba(226,232,240,0.65)"
+        : "rgba(15,23,42,0.65)"
+      : dark
+        ? "rgba(245,244,240,0.65)"
+        : "rgba(17,27,44,0.65)";
+  const bgLabel = hero ? `Hero gradient · ${theme} theme chrome` : dark ? "Navy #111B2C" : "White";
 
   const btn = (active: boolean): React.CSSProperties => ({
     padding: "6px 12px",
@@ -440,12 +479,22 @@ export default function AuriLookdevPage() {
             </button>
           ))}
           <span style={{ width: 16 }} />
-          <button type="button" onClick={() => setBg(dark ? "light" : "dark")} aria-pressed={!dark} style={btn(false)}>
-            {dark ? "Light background" : "Dark background"}
+          <button
+            type="button"
+            onClick={() => setBg(dark ? "light" : bg === "light" ? "hero" : "dark")}
+            aria-pressed={!dark}
+            style={btn(false)}
+          >
+            {dark ? "Light background" : bg === "light" ? "Hero gradient" : "Dark background"}
           </button>
+          {hero && (
+            <button type="button" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} style={btn(false)}>
+              {theme === "dark" ? "Light theme chrome" : "Dark theme chrome"}
+            </button>
+          )}
           <span style={{ color: mutedCss, fontSize: 13, marginLeft: 8 }}>
             State: <strong style={{ color: fgCss }}>{AURI_STATE_LABELS[state]}</strong> · View:{" "}
-            {VIEWS.find((v) => v.id === view)?.label} · {dark ? "Navy #111B2C" : "White"}
+            {VIEWS.find((v) => v.id === view)?.label} · {bgLabel}
           </span>
         </div>
 

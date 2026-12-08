@@ -24,6 +24,16 @@ All screenshots taken headless (Playwright Chromium + SwiftShader WebGL)
 against the production build (`next build` + `next start`), and visually
 checked — every frame shows the model, none blank/black.
 
+## Color-scheme adaptation renders — `color-scheme/` subfolder
+
+Same page, new background: the ACTUAL landing background (see the
+section below). `idle-{front,side,three-quarter}-hero-{light,dark}.png`,
+`state-{7 states}-hero-{light,dark}.png` (matrix sources),
+`state-matrix-hero-{light,dark}.png` (composed 7-across),
+`sizes-hero-{light,dark}.png` (22/48/132/240px on the gradient),
+`idle-{front,side,three-quarter}-{navy,white}.png` (identity comparison
+with the new palette on the old backgrounds).
+
 ## Fix iteration (Dec 8, 2026 — QA NO SHIP, defects D1–D11)
 
 QA's first-round verdict was NO SHIP on the visual bar. Fixes, in QA's
@@ -359,3 +369,90 @@ round 2.
 `npm run test:regression` against the production build (BASE_URL=
 http://localhost:3101): **114 passed, 0 failed** (static + live smoke
 vs localhost) — same count as round 1.
+
+## Color-scheme adaptation — landing on the Genie-first hero gradient (Dec 8, 2026)
+
+**The landing scheme, verified from the real code (not memory):**
+`components/GenieFace.tsx` renders the hero as
+`<div className="genie-home hero p-4 mb-3 text-center">`; `.hero`
+(`app/globals.css`) is `linear-gradient(135deg, #14532d 0%, #1a6b3c 45%,
+#f59e0b 100%)`, white text, radius 1rem, with NO dark-mode override on
+screen (the white `.hero` override is inside `@media print` only) — so
+AURI's immediate background is deep-green → green → amber in BOTH app
+themes. Page chrome around the hero (design-system tokens): light body
+#f6f8f5 / text #0f172a; dark body #0b1410 / text #e2e8f0. The lookdev
+page now renders `?bg=hero&theme=light|dark` — the real gradient as the
+stage, framed by the theme's page chrome — alongside the old navy/white
+backgrounds for identity comparison.
+
+**What changed, color by color (all in the existing palette families —
+pearl/gold/amber/navy/green; no new accent invented):**
+
+| Element | Old → New | Why |
+|---|---|---|
+| Ceramic pearl (`AURI_COLORS.pearl`, `AuriFallback PEARL`) | #F5F4F0 → **#F3EDDF** | Old pearl (L≈0.90) vs the amber gradient end #f59e0b (L≈0.42) is only ~2:1, so the silhouette edge went soft on the amber side. The warm ivory separates a touch more and harmonises with the warm gradient. Still pearl-family. SVG pearl gradient stops warmed to match (#FFFDF6 → #EAE2CE). |
+| Circuit/node gold (`AURI_COLORS.gold`, `AuriFallback GOLD`) | #D8AD62 → **#C49A3F** | Old champagne gold and amber #f59e0b share nearly identical luminance, so gold elements that touch the gradient directly — orbital particles, the antenna tip node — washed out on the amber end. #C49A3F is the SVG tier's own outline gold (D10 legibility fix), already proven in-family. Circuits sit on pearl so they were never at risk, but the deeper gold reads better on pearl too. Emissive intensities unchanged. |
+| Eye core (`eyeCore`) | **UNCHANGED #EAB254** | The eyes sit on the pearl head and never touch the gradient, so the amber-on-amber concern does not apply. The measured identity (#E4AD52, R−B 146) is a verified QA number — no retune by feel. Aura #FFB03C unchanged. |
+| Teal particles (`teal`) | Colour **unchanged #79D6CC**; share **~6/40 → 10/40** (`i % 7 === 3` → `i % 4 === 3`) | Teal is visible on green (light vs dark) and complementary on amber, so it is the particle colour that survives on the amber end where gold does not. Colour kept; only the proportion rose. Teal stays restricted to orbital particles only. |
+| Rim light (lookdev stage, `page.tsx`) | Cool blue #BFD8FF 0.5 → **soft leaf-green #A9D6B5 0.6** | The cool-blue rim fought the warm green→amber gradient. Leaf-green echoes the hero's green end and defines the silhouette edge on the amber side. Lighting is stage-owned — the Phase 1 host (`Auri.tsx`) must carry this same lighting. |
+| Hero drop shadow (lookdev stage, `page.tsx`) | — → **`drop-shadow(0 20px 30px rgba(10,45,25,0.55))`** on the hero background | The shadow is the silhouette's main separation from the amber end, where pearl-on-amber is only ~2:1. Stronger and greener than the navy/white shadows. |
+| SVG tier (`AuriFallback.tsx`) | GOLD #D8AD62 → #C49A3F; PEARL #F5F4F0 → #F3EDDF (same reasons as the 3D model) | The fallback shows the same character on the same hero, so it tracks the palette change. Eyes, OUTLINE_DEEP #A87F2D, AMBER/AMBER_DEEP unchanged. |
+
+**Measurements (fresh renders, same core-pixel median method as QA):**
+- Gradient verified in the renders: panel top-left **#14542E** (≈#14532d),
+  bottom-right **#F09D0C** (≈#f59e0b, dithered) — the stage really is the
+  hero gradient.
+- Eye face median: **#E4AD52, R−B 146 — byte-identical on hero-light,
+  hero-dark, navy and white** (n≈1,850–1,880 core px front) — the eye
+  identity is untouched by the palette round, as required.
+- Ceramic lower-head median (hero): **#F0E8D7** (front light),
+  **#EFE7D6** (front dark), **#EDE4D3** (three-quarter) — warm pearl, as
+  designed (was #F2EFE8 / #F1EDE5). (Navy/white ceramic is not
+  measurable by the blob method — white merges with ceramic, navy
+  shading drops most pixels below the bright threshold; known
+  limitation from round 3, unchanged.)
+- Proportions (hero, dome rule): front **head 117 px / body 253 px —
+  head 31.6%, body/head 2.16×**; dark 31.9% / 2.14×; three-quarter
+  31.3% / 2.19× — within measurement noise of QA's 30.1% / 2.10×.
+  Body shape untouched (GLB as-is, no re-sculpt).
+- 22px mark (sizes on hero): **18×12 px, 125 non-bg px on light chrome,
+  160 on dark** (was 122 / 155 on white/navy) — preserved, marginally
+  better with the deeper gold.
+- Particles: gold + teal dots visually confirmed orbiting on the green
+  end (3× zoom of the thinking frame shows both colours). A pixel-count
+  of gold particles on the amber end is NOT meaningful — the gradient
+  itself passes through gold/olive tones, so "gold pixels" there are
+  mostly background (measured 8.6k gold-ish px in the amber quadrant of
+  the idle control, which has no particles at all). The amber-end case
+  for teal rests on colour theory (teal vs amber is complementary) plus
+  the raised 10/40 share, not on a count — flagged for QA to judge
+  visually from the thinking/happy frames.
+- States: all 7 distinct on the gradient in both themes (see the two
+  `state-matrix-hero-*.png` sheets; min pairwise diff not re-measured
+  this round — the state parameters are byte-identical to the SHIP
+  round, only colours/lighting changed).
+
+**Bundle (real production build, gzip-9, Python mtime=0).** Lazy three
+chunk `3-d1rft_59n9h.js`: **743,629 B minified — byte-identical to the
+SHIP round — 184,444 B gzip-9**. GLB unchanged: 34,140 B / 18,952 B
+gzip-9. **Total lazy = 203,396 B — still UNDER the 204,800 B budget by
+1,404 B, exactly as before.** The palette round is numeric literals
+only, so the chunk did not move by a byte. Dashboard `/app` First Load
+JS unchanged (1,036,357 B + 13,994 B minified; 241,526 + 3,524 B gzip).
+
+**Regression.** `npm run test:regression` against the production build
+(BASE_URL=http://localhost:3101): **114 passed, 0 failed** — same count
+as the SHIP round.
+
+**Known limitations / for QA:**
+- The body's edge against the amber gradient end is still softer than
+  against the green end (pearl-on-amber is ~2:1 even warmed); the
+  deep-green drop shadow is what carries the separation there. Whether
+  that is enough is a look judgement for the user.
+- QA's Q2 (pale-cream aura rim when THINKING narrows the eyes) is
+  still visible in the thinking frame — untouched by this round.
+- QA's Q1 (side-view dotted circuit) and the side-view circuit X are
+  pre-existing and untouched (side view is a secondary angle).
+- The #418 hydration error on param-loaded lookdev URLs is pre-existing
+  (also fires on `/app`); screenshots taken with params are visually
+  unaffected, as before.

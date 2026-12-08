@@ -18,6 +18,30 @@
 // Palette: pearl #F5F4F0, champagne gold #D8AD62, warm amber #FFBF69,
 // midnight navy #111B2C, soft teal #79D6CC (teal ONLY for orbital particles).
 //
+// COLOR-SCHEME ROUND (Dec 8, 2026 — landing is the Genie-first hero
+// gradient, linear-gradient(135deg, #14532d → #1a6b3c → #f59e0b),
+// theme-invariant; see LOOKDEV-NOTES.md "Color-scheme adaptation"):
+//  - Pearl warmed/deepened #F5F4F0 → #F3EDDF: the old pearl (L≈0.90)
+//    against the amber gradient end #f59e0b (L≈0.42) is only ~2:1, so
+//    the silhouette edge went soft on the amber side; the warm ivory
+//    separates a touch more and harmonises with the warm gradient.
+//  - Gold deepened #D8AD62 → #C49A3F (the SVG tier's own outline gold,
+//    proven in-family by the D10 legibility fix): old champagne gold
+//    and amber #f59e0b share nearly identical luminance, so gold
+//    elements that touch the gradient directly — orbital particles,
+//    the antenna tip node — washed out on the amber end. Circuits sit
+//    on pearl so they were never at risk, but the deeper gold reads
+//    better on pearl too. Emissive stays gold; intensities unchanged.
+//  - Eye core UNCHANGED #EAB254: the eyes sit on the pearl head and
+//    never touch the gradient, so the amber-on-amber concern does not
+//    apply; the #E4AD52 / R−B 146 identity is a verified QA number.
+//  - Teal particles #79D6CC unchanged in colour (visible on green and
+//    complementary on amber) but raised from ~6/40 to 10/40 — teal is
+//    the particle colour that survives on the amber end, gold is not.
+//  - Rim light retint lives in app/auri-lookdev/page.tsx (lighting is
+//    stage-owned): cool blue #BFD8FF → soft leaf-green #A9D6B5,
+//    echoing the hero's green end instead of fighting the warm gradient.
+//
 // BLENDER FALLBACK — BODY ONLY (Dec 8, 2026 — three procedural rounds
 // ended NO SHIP on the body; the head/eyes/antenna/particles are verified
 // and untouched). The body is ONE integrated flowing mass sculpted in
@@ -237,10 +261,10 @@ export function lerpStateParams(
 // Palette (single source of truth for the character's colours)
 // ---------------------------------------------------------------------------
 export const AURI_COLORS = {
-  pearl: 0xf5f4f0,
-  pearlCss: "#F5F4F0",
-  gold: 0xd8ad62,
-  goldCss: "#D8AD62",
+  pearl: 0xf3eddf,
+  pearlCss: "#F3EDDF",
+  gold: 0xc49a3f,
+  goldCss: "#C49A3F",
   amber: 0xffbf69,
   amberCss: "#FFBF69",
   amberDeep: 0xff9e2c,
@@ -714,8 +738,11 @@ export async function buildAuriModel(THREE: typeof import("three")): Promise<Aur
     pos[i * 3] = Math.cos(angle) * radius;
     pos[i * 3 + 1] = y;
     pos[i * 3 + 2] = Math.sin(angle) * radius;
-    // ~6 of 40 are teal "insight" particles; the rest gold.
-    const c = i % 7 === 3 ? teal : gold;
+    // ~10 of 40 are teal "insight" particles; the rest gold.
+    // (Color-scheme round: raised from ~6/40 — teal is the particle
+    // colour that survives on the hero's amber gradient end, where
+    // gold-on-amber washes out.)
+    const c = i % 4 === 3 ? teal : gold;
     col[i * 3] = c.r;
     col[i * 3 + 1] = c.g;
     col[i * 3 + 2] = c.b;

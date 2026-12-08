@@ -3,8 +3,14 @@
 // Same proportions as the 3D model (components/AuriModel.ts):
 // head dome rx:ry ≈ 0.98:0.78, eyes at ±0.42 of the head half-width,
 // antenna sweeping up-right from the head's top-right, comma/teardrop
-// body below with a tail curling up-right. Same palette: pearl #F5F4F0,
-// champagne gold #D8AD62, warm amber #FFBF69.
+// body below with a tail curling up-right. Same palette: pearl #F3EDDF,
+// champagne gold #C49A3F, warm amber #FFBF69.
+//
+// COLOR-SCHEME ROUND (Dec 8, 2026 — matches AuriModel.ts): pearl
+// #F5F4F0 → #F3EDDF and gold #D8AD62 → #C49A3F, same reasons as the
+// 3D model (silhouette separation on the hero's amber gradient end;
+// gold-on-amber washout). Eyes unchanged (#EAB254 family via the
+// AMBER gradient). OUTLINE was already #C49A3F, so it now equals GOLD.
 //
 // FIX ITERATION 3 (Dec 8, 2026 — re-QA NO SHIP):
 //  DOC — the header above previously said head rx:ry 1.18:0.96 (stale
@@ -29,8 +35,8 @@
 
 import type { CSSProperties } from "react";
 
-const PEARL = "#F5F4F0";
-const GOLD = "#D8AD62";
+const PEARL = "#F3EDDF";
+const GOLD = "#C49A3F";
 const OUTLINE = "#C49A3F"; // darker gold for head/body outlines (D10 — legibility on white)
 const OUTLINE_DEEP = "#A87F2D"; // darkest gold, 22px mark outline
 const AMBER = "#FFBF69";
@@ -92,8 +98,8 @@ export function AuriSvg({
             </feMerge>
           </filter>
           <linearGradient id="auri-pearl" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#FFFFFF" />
-            <stop offset="100%" stopColor="#EDEBE4" />
+            <stop offset="0%" stopColor="#FFFDF6" />
+            <stop offset="100%" stopColor="#EAE2CE" />
           </linearGradient>
         </defs>
         <g className={animated ? "auri-svg-bob" : undefined}>
@@ -215,8 +221,8 @@ export function AuriMark({
             <stop offset="100%" stopColor={AMBER_DEEP} />
           </radialGradient>
           <linearGradient id="auri-mark-pearl" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#FFFFFF" />
-            <stop offset="100%" stopColor="#EDEBE4" />
+            <stop offset="0%" stopColor="#FFFDF6" />
+            <stop offset="100%" stopColor="#EAE2CE" />
           </linearGradient>
         </defs>
         {/* Antenna: gold underlay (D10 — the pearl stroke alone is
