@@ -149,6 +149,17 @@ export class AuriAnimationController {
   particleOpacity = 0;
   /** Read by AuriScene each frame (HAPPY burst brightens + speeds them). */
   particleBurstPublic = 0;
+  /** Procedural idle motion (fix8 F3 + F5): bones the float/yaw ride
+   *  on, resolved from the mixer root. Null-safe — if the rig ever
+   *  renames a bone, the motion is skipped instead of crashing. */
+  private rootBone: THREE.Object3D | null = null;
+  private headBone: THREE.Object3D | null = null;
+  /** The mixer root (the GLB scene) — the turntable rides it, since
+   *  no clip track targets it (see update()). */
+  private modelRoot: THREE.Object3D;
+  /** Smoothed idle gate (0→1 in idle, 1→0 elsewhere, ~0.4 s) so the
+   *  procedural float/yaw/turntable never snap on a state change. */
+  private idleAmount = 0;
   /** Probe/QA log: last clip switches with mixer time. */
   actionLog: string[] = [];
 
@@ -171,6 +182,13 @@ export class AuriAnimationController {
       }
     };
     handles.mixer.addEventListener("finished", this.finishedHandler as (e: unknown) => void);
+    // Procedural idle motion rides these bones (fix8 F3/F5); the
+    // turntable rides the mixer root itself (no clip track targets it).
+    // The mixer is built on the GLB scene (AuriRiggedModel), so the
+    // root is an Object3D — getRoot() types it wider.
+    this.modelRoot = handles.mixer.getRoot() as THREE.Object3D;
+    this.rootBone = this.modelRoot.getObjectByName("Root") ?? null;
+    this.headBone = this.modelRoot.getObjectByName("Head") ?? null;
   }
 
   /** Start the initial persistent clip. The prop floor alone never
@@ -574,11 +592,43 @@ export class AuriAnimationController {
     this.particleBurst = Math.max(0, this.particleBurst - dt * 0.8);
     this.particleBurstPublic = this.particleBurst;
 
-    // Particle opacity: thinking 0.7, success flash up to 0.9, else 0.
+    // Particle opacity (fix8 F1): idle baseline 0.4 so the orbital
+    // particles — the only depth cue that reads at 160 px — are
+    // visible on the landing view, not only while thinking (0.7) or
+    // on a success burst (up to 0.9).
     this.particleOpacity = Math.max(
-      state === "thinking" ? 0.7 : 0,
+      state === "thinking" ? 0.7 : state === "idle" ? 0.4 : 0,
       this.particleBurst * 0.9,
     );
+
+    // Procedural idle motion (fix8 F3 + F5): the authored idle clip's
+    // bob (±0.07 u ≈ ±1.8 px) is below the notice threshold, and the
+    // hero lands in idle — so the float, head sway and turntable are
+    // added here, on top of the clip, idle-only. Bone offsets are
+    // ADDED after mixer.update (the clip rewrites those transforms
+    // next frame and we re-apply); the turntable is ASSIGNED to the
+    // scene root, which no clip track targets. All three ride
+    // idleAmount, which eases 0↔1 over ~0.4 s, so a state change
+    // never snaps the figure. Periods (float 3.6 s, yaw 7 s,
+    // turntable 12 s) are deliberately different from the clip's 4 s
+    // so the combined motion never sits still.
+    this.idleAmount +=
+      ((state === "idle" ? 1 : 0) - this.idleAmount) * (1 - Math.exp(-dt / 0.4));
+    const idle = this.idleAmount;
+    const t = this.elapsed;
+    if (idle > 0.001) {
+      // Float ±0.2 u (~±6.5 px at the closer camera) + head yaw ±4°.
+      if (this.rootBone) {
+        this.rootBone.position.y += idle * 0.2 * Math.sin((t * Math.PI * 2) / 3.6);
+      }
+      if (this.headBone) {
+        this.headBone.rotation.y += idle * 0.07 * Math.sin((t * Math.PI * 2) / 7);
+      }
+    }
+    // Turntable (F5, user-approved Dec 9, 2026 — overrides the
+    // "front view only" note in AuriScene): slow ±12° sway on Y so
+    // the comma body's depth is visible. Idle only, gentle by design.
+    this.modelRoot.rotation.y = idle * 0.21 * Math.sin((t * Math.PI * 2) / 12);
 
     // THINKING: circuits illuminate progressively, staggered, 0→1 over
     // ~1.6 s (controller-driven — the exporter cannot animate emissive).

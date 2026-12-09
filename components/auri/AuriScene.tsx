@@ -2,10 +2,12 @@
 // model, procedural particles. No Genie imports — the controller is the
 // only bridge, and it speaks only the event bus (lib/auri-events.ts).
 //
-// Lighting is stage-owned, carried from Phase 1 (Auri.tsx): flat,
-// warm, bright so the ceramic reads pearl; rim is soft leaf-green
-// #A9D6B5, echoing the hero's green end. Dot-nodes and orbital teal
-// particles stay procedural here — they are not in the GLB (RIG-NOTES).
+// Lighting is stage-owned, carried from Phase 1 (Auri.tsx) and
+// rebalanced in fix8 (Dec 9, 2026): ambient cut 1.9 → 0.7 and
+// exposure 1.25 → 1.0 so the ceramic shades instead of washing to
+// uniform cream; rim is leaf-green #A9D6B5, echoing the hero's green
+// end. Dot-nodes and orbital teal particles stay procedural here —
+// they are not in the GLB (RIG-NOTES).
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
@@ -25,15 +27,19 @@ const TEAL = 0x79d6cc;
 function CameraSetup() {
   const camera = useThree((s) => s.camera);
   useEffect(() => {
-    // Front view only for the hero (side is the weakest angle).
-    camera.position.set(0, 0.2, 10.0);
+    // Hero framing (fix8 F4): z 10 → 8 so the figure fills the stage.
+    // The idle turntable (F5, user-approved Dec 9, 2026) overrides
+    // the old "front view only" note — the controller now sways the
+    // model ±12° on Y in idle so the comma body's depth reads.
+    camera.position.set(0, 0.2, 8.0);
     camera.lookAt(0, 0.05, 0);
   }, [camera]);
   return null;
 }
 
 /** Orbital particles: gold + teal, capped at 40 (Phase 1 count).
- *  Opacity/speed follow the controller (thinking 0.7, success burst). */
+ *  Opacity/speed follow the controller (idle 0.4, thinking 0.7,
+ *  success burst). */
 function AuriParticles({ controller }: { controller: AuriAnimationController | null }) {
   const ref = useRef<THREE.Points>(null);
   const { geometry, material } = useMemo(() => {
@@ -175,10 +181,13 @@ export function AuriScene({
   return (
     <>
       <CameraSetup />
-      {/* Lighting (stage-owned, Phase 1 values — see file header). */}
-      <ambientLight intensity={1.9} />
+      {/* Lighting (stage-owned, Phase 1 values, rebalanced fix8 F2:
+          ambient 1.9 → 0.7 so the ceramic shades instead of washing
+          to uniform cream; rim strengthened 0.6 → 1.0; warm key kept
+          at 1.4). */}
+      <ambientLight intensity={0.7} />
       <directionalLight color={0xfff2dd} intensity={1.4} position={[3, 4, 5]} />
-      <directionalLight color={0xa9d6b5} intensity={0.6} position={[-4, 2, -3]} />
+      <directionalLight color={0xa9d6b5} intensity={1.0} position={[-4, 2, -3]} />
       <directionalLight color={0xffffff} intensity={0.8} position={[-2, -1, 4]} />
       <directionalLight color={0xfff6e8} intensity={0.5} position={[4, -0.5, -2]} />
       <directionalLight color={0xfff6e8} intensity={0.7} position={[0, -3, 4]} />

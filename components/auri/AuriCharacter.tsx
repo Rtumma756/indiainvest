@@ -196,11 +196,11 @@ export default function AuriCharacter({
           dpr={dpr}
           frameloop={visible ? "always" : "never"}
           gl={{ antialias: true, alpha: true, powerPreference: "low-power" }}
-          camera={{ fov: 34, position: [0, 0.2, 10.0] }}
+          camera={{ fov: 34, position: [0, 0.2, 8.0] }}
           onCreated={({ gl }) => {
             setRendererCreated(true);
             gl.toneMapping = THREE.NeutralToneMapping; // preserves amber saturation better than ACES
-            gl.toneMappingExposure = 1.25; // brighter ceramic — pearl, not grey
+            gl.toneMappingExposure = 1.0; // fix8 F2: 1.25 washed the pearl to uniform cream
             // A lost context falls back to the SVG tier — never a black box.
             gl.domElement.addEventListener("webglcontextlost", (e) => {
               e.preventDefault();
