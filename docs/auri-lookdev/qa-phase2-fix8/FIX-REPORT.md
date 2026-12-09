@@ -216,6 +216,25 @@ no page/console errors, no overflow:
 **114 passed, 0 failed.** Green. (First run 105/9 was the egress
 outage; all 9 were LIVE fetch timeouts, zero local failures.)
 
+## Lazy bundle size
+
+- No new imports, no new chunks in fix8 — the lazy bundle is
+  materially unchanged from the readout round.
+- Local build (iter5 code, `.next` 16:25): AURI component chunk
+  gzip 11,803 B + Three.js chunk gzip 186,932 B = **~198,735 B gzip**
+  for the two chunks the AURI dynamic import pulls in.
+- Live /app total JS transfer measured once (measure-bundle.mjs,
+  before the egress flap): **677,013 B across 12 JS files**. The
+  initial-vs-lazy split (measure-bundle2.mjs) could not be run — the
+  egress outage blocked all retries. QA to re-measure live and state
+  its method; the readout round's 281,018 B vs 204,800 B budget
+  decision is still open with the user.
+
+## Independent QA
+
+Spawned after regression green. QA report:
+`QA-REPORT-fix8.md` (same dir). QA verdict pending at this writing.
+
 Independent QA (separate agent) — report to be filed here as
 `QA-REPORT.md` with probe evidence (use `probe-fix8.mjs` +
 `analyze-fix8.py` in this directory; Chromium iPhone 390 px +
