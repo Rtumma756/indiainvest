@@ -504,7 +504,7 @@ check(
     read("components/design-system/use-reduced-motion.ts").includes("deviceMemory") &&
     read("app/layout.tsx").includes('data-reduce-motion') &&
     css.includes("html[data-reduce-motion=\"true\"]"),
-  "reduced-motion path: media query + manual setting + low-end detection, wired to <html> and CSS",
+  "reduced-motion path: media query + manual setting, wired to <html> and CSS (device heuristics are NOT a source since the AURI Phase 2 fix round — they misclassified 4-core devices)",
 );
 check(
   "ds-reduce-motion-toggle",

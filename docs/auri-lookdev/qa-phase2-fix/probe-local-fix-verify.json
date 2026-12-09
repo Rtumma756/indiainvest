@@ -1,0 +1,123 @@
+[
+  {
+    "variant": "default",
+    "errors": [
+      "Failed to load resource: the server responded with a status of 502 (Bad Gateway)"
+    ],
+    "infos": [
+      "[AURI] tier=canvas"
+    ],
+    "samples": [
+      {
+        "canvas": null,
+        "svgCount": 0,
+        "tier": null,
+        "reduceMotionAttr": "false",
+        "lsMotion": null,
+        "marketStatusLine": "Market status: Open now — Regular session",
+        "t": 14
+      },
+      {
+        "canvas": null,
+        "svgCount": 0,
+        "tier": null,
+        "reduceMotionAttr": "false",
+        "lsMotion": null,
+        "marketStatusLine": "Market status: Open now — Regular session",
+        "t": 19
+      },
+      {
+        "canvas": {
+          "w": 160,
+          "h": 160
+        },
+        "svgCount": 1,
+        "tier": "canvas",
+        "reduceMotionAttr": "false",
+        "lsMotion": null,
+        "marketStatusLine": "Market status: Open now — Regular session",
+        "t": 57
+      },
+      {
+        "canvas": {
+          "w": 160,
+          "h": 160
+        },
+        "svgCount": 1,
+        "tier": "canvas",
+        "reduceMotionAttr": "false",
+        "lsMotion": null,
+        "marketStatusLine": "Market status: Open now — Regular session",
+        "t": 67
+      }
+    ],
+    "screenshot": "/home/hatch/workspace/indiainvest/docs/auri-lookdev/qa-phase2-fix/local3-default.png"
+  },
+  {
+    "variant": "toggle-on",
+    "errors": [
+      "PAGEERROR: Error: Minified React error #418; visit https://react.dev/errors/418?args[]=text&args[]= for the full message or use the non-minified dev environment for full errors and additional helpful warnings.",
+      "Failed to load resource: the server responded with a status of 502 (Bad Gateway)"
+    ],
+    "infos": [
+      "[AURI] tier=svg-reduced-motion"
+    ],
+    "samples": [
+      {
+        "canvas": null,
+        "svgCount": 0,
+        "tier": null,
+        "reduceMotionAttr": "true",
+        "lsMotion": "on",
+        "marketStatusLine": "Market status: Open now — Regular session",
+        "t": 7
+      },
+      {
+        "canvas": null,
+        "svgCount": 0,
+        "tier": null,
+        "reduceMotionAttr": "true",
+        "lsMotion": "on",
+        "marketStatusLine": "Market status: Open now — Regular session",
+        "t": 13
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "tier": "svg-reduced-motion",
+        "reduceMotionAttr": "true",
+        "lsMotion": "on",
+        "marketStatusLine": "Market status: Open now — Regular session",
+        "t": 18
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "tier": "svg-reduced-motion",
+        "reduceMotionAttr": "true",
+        "lsMotion": "on",
+        "marketStatusLine": "Market status: Open now — Regular session",
+        "t": 23
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "tier": "svg-reduced-motion",
+        "reduceMotionAttr": "true",
+        "lsMotion": "on",
+        "marketStatusLine": "Market status: Open now — Regular session",
+        "t": 28
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "tier": "svg-reduced-motion",
+        "reduceMotionAttr": "true",
+        "lsMotion": "on",
+        "marketStatusLine": "Market status: Open now — Regular session",
+        "t": 33
+      }
+    ],
+    "screenshot": "/home/hatch/workspace/indiainvest/docs/auri-lookdev/qa-phase2-fix/local3-toggle-on.png"
+  }
+]

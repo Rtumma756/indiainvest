@@ -1,0 +1,165 @@
+[
+  {
+    "variant": "baseline-off",
+    "canvasSeen": true,
+    "canvasEverSeen": true,
+    "errors": [
+      "Failed to load resource: the server responded with a status of 502 (Bad Gateway)"
+    ],
+    "failedReqs": [],
+    "auriReqs": [],
+    "samples": [
+      {
+        "canvas": null,
+        "svgCount": 0,
+        "reduceMotionAttr": "false",
+        "lsMotion": "off",
+        "t": 16
+      },
+      {
+        "canvas": {
+          "w": 300,
+          "h": 150
+        },
+        "svgCount": 1,
+        "reduceMotionAttr": "false",
+        "lsMotion": "off",
+        "t": 21
+      },
+      {
+        "canvas": {
+          "w": 300,
+          "h": 150
+        },
+        "svgCount": 1,
+        "reduceMotionAttr": "false",
+        "lsMotion": "off",
+        "t": 36
+      }
+    ],
+    "screenshot": "/home/hatch/workspace/indiainvest/docs/auri-lookdev/qa-phase2-fix/local2-baseline-off.png"
+  },
+  {
+    "variant": "glb-blocked-off",
+    "canvasSeen": true,
+    "canvasEverSeen": true,
+    "errors": [
+      "Failed to load resource: the server responded with a status of 502 (Bad Gateway)",
+      "Failed to load resource: net::ERR_FAILED",
+      "PAGEERROR: Error: Could not load /auri/auri.glb: Failed to fetch",
+      "Error: Could not load /auri/auri.glb: Failed to fetch\n    at http://127.0.0.1:3123/_next/static/chunks/1vwijeook3km0.js:1:10672\n    at Object.i [as onError] (http://127.0.0.1:3123/_next/static/chunks/1vwijeook3km0.js:12:38257)\n    at http://127.0.0.1:3123/_next/static/chunks/2yfbilphd0rvb.js:1:276521"
+    ],
+    "failedReqs": [
+      "auri/auri.glb :: net::ERR_FAILED"
+    ],
+    "auriReqs": [],
+    "samples": [
+      {
+        "canvas": null,
+        "svgCount": 0,
+        "reduceMotionAttr": "false",
+        "lsMotion": "off",
+        "t": 15
+      },
+      {
+        "canvas": null,
+        "svgCount": 0,
+        "reduceMotionAttr": "false",
+        "lsMotion": "off",
+        "t": 21
+      },
+      {
+        "canvas": {
+          "w": 300,
+          "h": 150
+        },
+        "svgCount": 1,
+        "reduceMotionAttr": "false",
+        "lsMotion": "off",
+        "t": 26
+      },
+      {
+        "canvas": {
+          "w": 160,
+          "h": 160
+        },
+        "svgCount": 1,
+        "reduceMotionAttr": "false",
+        "lsMotion": "off",
+        "t": 44
+      }
+    ],
+    "screenshot": "/home/hatch/workspace/indiainvest/docs/auri-lookdev/qa-phase2-fix/local2-glb-blocked-off.png"
+  },
+  {
+    "variant": "draco-blocked-off",
+    "canvasSeen": true,
+    "canvasEverSeen": true,
+    "errors": [
+      "Failed to load resource: the server responded with a status of 502 (Bad Gateway)",
+      "Failed to load resource: net::ERR_FAILED",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "PAGEERROR: TypeError: Failed to fetch",
+      "Failed to load resource: net::ERR_FAILED"
+    ],
+    "failedReqs": [
+      "draco/draco_wasm_wrapper.js :: net::ERR_FAILED",
+      "draco/draco_decoder.wasm :: net::ERR_FAILED"
+    ],
+    "auriReqs": [
+      "200 auri/auri.glb"
+    ],
+    "samples": [
+      {
+        "canvas": null,
+        "svgCount": 0,
+        "reduceMotionAttr": "false",
+        "lsMotion": "off",
+        "t": 1
+      },
+      {
+        "canvas": {
+          "w": 160,
+          "h": 160
+        },
+        "svgCount": 1,
+        "reduceMotionAttr": "false",
+        "lsMotion": "off",
+        "t": 6
+      },
+      {
+        "canvas": {
+          "w": 160,
+          "h": 160
+        },
+        "svgCount": 1,
+        "reduceMotionAttr": "false",
+        "lsMotion": "off",
+        "t": 21
+      }
+    ],
+    "screenshot": "/home/hatch/workspace/indiainvest/docs/auri-lookdev/qa-phase2-fix/local2-draco-blocked-off.png"
+  }
+]

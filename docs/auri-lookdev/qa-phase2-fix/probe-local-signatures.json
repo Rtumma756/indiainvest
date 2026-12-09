@@ -1,0 +1,262 @@
+[
+  {
+    "variant": "baseline",
+    "canvasSeen": false,
+    "errors": [
+      "PAGEERROR: Error: Minified React error #418; visit https://react.dev/errors/418?args[]=text&args[]= for the full message or use the non-minified dev environment for full errors and additional helpful warnings.",
+      "Failed to load resource: the server responded with a status of 502 (Bad Gateway)"
+    ],
+    "failedReqs": [],
+    "auriReqs": [],
+    "samples": [
+      {
+        "canvas": null,
+        "svgCount": 0,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 13
+      },
+      {
+        "canvas": null,
+        "svgCount": 0,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 18
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 24
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 29
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 34
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 39
+      }
+    ],
+    "screenshot": "/home/hatch/workspace/indiainvest/docs/auri-lookdev/qa-phase2-fix/local-baseline.png"
+  },
+  {
+    "variant": "glb-blocked",
+    "canvasSeen": false,
+    "errors": [
+      "PAGEERROR: Error: Minified React error #418; visit https://react.dev/errors/418?args[]=text&args[]= for the full message or use the non-minified dev environment for full errors and additional helpful warnings.",
+      "Failed to load resource: the server responded with a status of 502 (Bad Gateway)"
+    ],
+    "failedReqs": [],
+    "auriReqs": [],
+    "samples": [
+      {
+        "canvas": null,
+        "svgCount": 0,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 9
+      },
+      {
+        "canvas": null,
+        "svgCount": 0,
+        "reduceMotionAttr": null,
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 15
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 21
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 26
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 31
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 36
+      }
+    ],
+    "screenshot": "/home/hatch/workspace/indiainvest/docs/auri-lookdev/qa-phase2-fix/local-glb-blocked.png"
+  },
+  {
+    "variant": "draco-blocked",
+    "canvasSeen": false,
+    "errors": [
+      "PAGEERROR: Error: Minified React error #418; visit https://react.dev/errors/418?args[]=text&args[]= for the full message or use the non-minified dev environment for full errors and additional helpful warnings.",
+      "Failed to load resource: the server responded with a status of 502 (Bad Gateway)"
+    ],
+    "failedReqs": [],
+    "auriReqs": [],
+    "samples": [
+      {
+        "canvas": null,
+        "svgCount": 0,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 3
+      },
+      {
+        "canvas": null,
+        "svgCount": 0,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 9
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 14
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 19
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 24
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 29
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 34
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": null,
+        "t": 39
+      }
+    ],
+    "screenshot": "/home/hatch/workspace/indiainvest/docs/auri-lookdev/qa-phase2-fix/local-draco-blocked.png"
+  },
+  {
+    "variant": "reduced-motion",
+    "canvasSeen": false,
+    "errors": [
+      "PAGEERROR: Error: Minified React error #418; visit https://react.dev/errors/418?args[]=text&args[]= for the full message or use the non-minified dev environment for full errors and additional helpful warnings.",
+      "Failed to load resource: the server responded with a status of 502 (Bad Gateway)"
+    ],
+    "failedReqs": [],
+    "auriReqs": [],
+    "samples": [
+      {
+        "canvas": null,
+        "svgCount": 0,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": "on",
+        "t": 13
+      },
+      {
+        "canvas": null,
+        "svgCount": 0,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": "on",
+        "t": 19
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": "on",
+        "t": 24
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": "on",
+        "t": 29
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": "on",
+        "t": 34
+      },
+      {
+        "canvas": null,
+        "svgCount": 1,
+        "reduceMotionAttr": "true",
+        "matchMediaReduce": false,
+        "lsMotion": "on",
+        "t": 39
+      }
+    ],
+    "screenshot": "/home/hatch/workspace/indiainvest/docs/auri-lookdev/qa-phase2-fix/local-reduced-motion.png"
+  }
+]

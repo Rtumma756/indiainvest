@@ -16,7 +16,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem('indiainvest-theme')||'auto';var d=t==='auto'?(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):t;document.documentElement.setAttribute('data-bs-theme',d);}catch(e){}try{var m=localStorage.getItem('indiainvest-reduce-motion');var r=m==='on'||(m!=='off'&&(window.matchMedia('(prefers-reduced-motion: reduce)').matches||(navigator.hardwareConcurrency||8)<=4||(navigator.deviceMemory||8)<=4||(navigator.connection&&navigator.connection.saveData)));document.documentElement.setAttribute('data-reduce-motion',r?'true':'false');}catch(e){}})();`,
+            __html: `(function(){try{var t=localStorage.getItem('indiainvest-theme')||'auto';var d=t==='auto'?(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):t;document.documentElement.setAttribute('data-bs-theme',d);}catch(e){}try{var m=localStorage.getItem('indiainvest-reduce-motion');var r=m==='on'||(m!=='off'&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);document.documentElement.setAttribute('data-reduce-motion',r?'true':'false');}catch(e){}})();`,
           }}
         />
       </head>

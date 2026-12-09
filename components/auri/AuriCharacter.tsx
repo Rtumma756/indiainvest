@@ -49,7 +49,11 @@ class AuriErrorBoundary extends Component<{
   static getDerivedStateFromError(): { failed: boolean } {
     return { failed: true };
   }
-  componentDidCatch(): void {
+  componentDidCatch(error: Error): void {
+    // Log the cause: without this, a canvas failure degrades to the SVG
+    // tier silently and a UAT cannot tell why (Phase 2 fix round, Dec 9,
+    // 2026 — the live Preview showed no canvas and no error anywhere).
+    console.error("[AURI] canvas failed, falling back to SVG tier:", error);
     this.props.onError();
   }
   render(): ReactNode {
@@ -76,6 +80,19 @@ export default function AuriCharacter({
   const [visible, setVisible] = useState(true);
   const wrapRef = useRef<HTMLDivElement>(null);
 
+  // Tier diagnostics (Phase 2 fix round): the rendered tier + reason is
+  // logged once per change and exposed as data-auri-tier, so a UAT can
+  // tell "SVG because reduced-motion" apart from "SVG because the canvas
+  // failed" from the DOM alone. Before this fix the low-end gate could
+  // silently swap in the SVG tier with no signal anywhere.
+  const tier = reducedMotion ? "svg-reduced-motion" : failed ? "svg-failed" : "canvas";
+  const tierRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (tierRef.current === tier) return;
+    tierRef.current = tier;
+    console.info(`[AURI] tier=${tier}`);
+  }, [tier]);
+
   // Pause rendering offscreen (IntersectionObserver) and when the tab
   // is hidden (visibilitychange) — the Phase 1 GPU discipline, as
   // <Canvas frameloop="never">.
@@ -97,6 +114,7 @@ export default function AuriCharacter({
 
   const svgTier = (
     <div
+      data-auri-tier={tier}
       style={{ width: stageSize, height: stageSize, display: "grid", placeItems: "center" }}
       role="img"
       aria-label="AURI"
@@ -118,6 +136,7 @@ export default function AuriCharacter({
   return (
     <div
       ref={wrapRef}
+      data-auri-tier={tier}
       style={{ width: stageSize, height: stageSize, position: "relative" }}
       role="img"
       aria-label="AURI"

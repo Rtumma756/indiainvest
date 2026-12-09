@@ -44,9 +44,9 @@ export function marketStatus(now = new Date()): { open: boolean; label: string; 
   const mins = ist.getUTCHours() * 60 + ist.getUTCMinutes();
   const holiday = NSE_HOLIDAYS_2026.find((h) => h.date === ymd);
   const upcoming = NSE_HOLIDAYS_2026.find((h) => h.date >= ymd);
-  if (holiday) return { open: false, label: `Closed today — ${holiday.name}`, nextHoliday: upcoming };
-  if (day === 0 || day === 6) return { open: false, label: "Closed — weekend", nextHoliday: upcoming };
-  if (mins >= 555 && mins < 930) return { open: true, label: "Open now — regular session", nextHoliday: upcoming };
+  if (holiday) return { open: false, label: `Today — ${holiday.name}`, nextHoliday: upcoming };
+  if (day === 0 || day === 6) return { open: false, label: "Weekend", nextHoliday: upcoming };
+  if (mins >= 555 && mins < 930) return { open: true, label: "Regular session", nextHoliday: upcoming };
   if (mins >= 540 && mins < 555) return { open: false, label: "Pre-open session (9:00–9:15 a.m.)", nextHoliday: upcoming };
-  return { open: false, label: "Closed — outside 9:15 a.m.–3:30 p.m. IST", nextHoliday: upcoming };
+  return { open: false, label: "Outside 9:15 a.m.–3:30 p.m. IST", nextHoliday: upcoming };
 }
