@@ -41,7 +41,7 @@ function CameraSetup() {
 }
 
 /** Orbital particles: gold + teal, capped at 40 (Phase 1 count).
- *  Opacity/speed follow the controller (idle 0.4, thinking 0.7,
+ *  Opacity/speed follow the controller (idle 0.5, thinking 0.7,
  *  success burst). */
 function AuriParticles({ controller }: { controller: AuriAnimationController | null }) {
   const ref = useRef<THREE.Points>(null);
@@ -53,7 +53,11 @@ function AuriParticles({ controller }: { controller: AuriAnimationController | n
     const teal = new THREE.Color(TEAL);
     for (let i = 0; i < COUNT; i++) {
       const angle = Math.random() * Math.PI * 2;
-      const radius = 2.3 + Math.random() * 0.7;
+      // Orbit radius 1.8–2.5 u (fix8 iter3): the 2.3–3.0 u ring sat
+      // mostly outside the 160 px stage at the closer camera, so
+      // almost no particles were ever in frame. This ring hugs the
+      // figure — visible, still clearly orbital.
+      const radius = 1.8 + Math.random() * 0.7;
       const y = -1.9 + Math.random() * 4.6;
       pos[i * 3] = Math.cos(angle) * radius;
       pos[i * 3 + 1] = y;
@@ -78,7 +82,7 @@ function AuriParticles({ controller }: { controller: AuriAnimationController | n
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 64, 64);
     const material = new THREE.PointsMaterial({
-      size: 0.14,
+      size: 0.18, // fix8 iter3: 0.14 read as dust at 160 px
       map: new THREE.CanvasTexture(c),
       transparent: true,
       opacity: 0,
@@ -185,15 +189,15 @@ export function AuriScene({
     <>
       <CameraSetup />
       {/* Lighting (stage-owned, Phase 1 values, rebalanced fix8 F2:
-          ambient 1.9 → 0.55 and front fills cut so the ceramic shades
+          ambient 1.9 → 0.45 and front fills cut so the ceramic shades
           instead of washing to uniform cream; rim strengthened
           0.6 → 1.0; warm key kept at 1.4). */}
-      <ambientLight intensity={0.55} />
+      <ambientLight intensity={0.45} />
       <directionalLight color={0xfff2dd} intensity={1.4} position={[3, 4, 5]} />
       <directionalLight color={0xa9d6b5} intensity={1.0} position={[-4, 2, -3]} />
-      <directionalLight color={0xffffff} intensity={0.5} position={[-2, -1, 4]} />
+      <directionalLight color={0xffffff} intensity={0.35} position={[-2, -1, 4]} />
       <directionalLight color={0xfff6e8} intensity={0.5} position={[4, -0.5, -2]} />
-      <directionalLight color={0xfff6e8} intensity={0.5} position={[0, -3, 4]} />
+      <directionalLight color={0xfff6e8} intensity={0.35} position={[0, -3, 4]} />
       <Suspense fallback={null}>
         <AuriRiggedModel onReady={handleReady} />
         <AuriParticles controller={controller} />

@@ -592,12 +592,12 @@ export class AuriAnimationController {
     this.particleBurst = Math.max(0, this.particleBurst - dt * 0.8);
     this.particleBurstPublic = this.particleBurst;
 
-    // Particle opacity (fix8 F1): idle baseline 0.4 so the orbital
+    // Particle opacity (fix8 F1): idle baseline 0.5 so the orbital
     // particles — the only depth cue that reads at 160 px — are
     // visible on the landing view, not only while thinking (0.7) or
     // on a success burst (up to 0.9).
     this.particleOpacity = Math.max(
-      state === "thinking" ? 0.7 : state === "idle" ? 0.4 : 0,
+      state === "thinking" ? 0.7 : state === "idle" ? 0.5 : 0,
       this.particleBurst * 0.9,
     );
 

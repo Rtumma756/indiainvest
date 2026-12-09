@@ -1,0 +1,13 @@
+Traceback (most recent call last):
+  File "/home/hatch/workspace/indiainvest/docs/auri-lookdev/qa-phase2-fix8/analyze-fix8.py", line 145, in <module>
+    main(sys.argv[1:])
+  File "/home/hatch/workspace/indiainvest/docs/auri-lookdev/qa-phase2-fix8/analyze-fix8.py", line 69, in main
+    im, px, w, h = load(p)
+                   ^^^^^^^
+  File "/home/hatch/workspace/indiainvest/docs/auri-lookdev/qa-phase2-fix8/analyze-fix8.py", line 29, in load
+    im = Image.open(p).convert("RGB")
+         ^^^^^^^^^^^^^
+  File "/usr/lib/python3/dist-packages/PIL/Image.py", line 3241, in open
+    fp = builtins.open(filename, "rb")
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'probe2-iphone-stage-s2.png'

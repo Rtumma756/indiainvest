@@ -101,7 +101,33 @@ iteration before QA:**
    (`probe-fix8-think.mjs`) will settle whether the system renders
    at all (0.7 opacity) vs an idle-only issue.
 
-Second-iteration commit: (see git log). Deployment: (filled after push).
+Second-iteration commit: `8c59c3a`, deployment `dpl_Gk8kMxaDR9zNVNYeig4yTfxcFKtb`
+(https://indiainvest-a474w9qpy-rtumma756.vercel.app).
+
+## Builder re-verification, iter2 (own probe)
+
+Probe `probe-fix8.mjs` + `analyze-fix8.py` against the iter2 Preview
+(Chromium iPhone 390 px): settled `tier=canvas ready=1`, no overflow,
+no page/console errors. Fill **90.2% / 87.5%** (no clipping — y0 5.3 /
+16.7, y1 149.3 / 156.3) ✓. Motion: diff 19.37%, centroid dy range
+7.1 px ✓. Luminance stddev **18.13 / 18.28** — still short of 20.
+Particles: **8 gold px in one shot, 0 in the other** — present but
+barely readable (1–2 faint dots; the 2.3–3.0 u orbit still sits
+mostly out of frame). Bbox width varied 85.0 → 80.7 px between shots
+— the turntable yaw is moving the silhouette. (Shots s2–s4 failed on
+SwiftShader scroll-into-view timeouts; s0/s1 suffice.)
+
+## Third iteration (before QA — same round, same branch)
+
+- **Particles (F1):** orbit radius 2.3–3.0 → **1.8–2.5 u** (hugs the
+  figure, in frame at z=9.7), size 0.14 → **0.18 u**, idle opacity
+  0.4 → **0.5** (top of the specified ~0.35–0.5 range).
+- **Shading (F2):** ambient 0.55 → **0.45**, front fills 0.5 → **0.35**
+  (key 1.4, rim 1.0, exposure 1.0 kept) to push stddev over 20
+  without touching the highlight.
+- Camera stays 9.7; F3/F5 unchanged.
+
+Third-iteration commit: (see git log). Deployment: (filled after push).
 
 Independent QA (separate agent) — report to be filed here as
 `QA-REPORT.md` with probe evidence (use `probe-fix8.mjs` +
