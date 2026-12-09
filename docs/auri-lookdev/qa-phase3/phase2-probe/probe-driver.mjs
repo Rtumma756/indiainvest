@@ -1,6 +1,7 @@
 // Phase 2 probe driver (builder's own verification, not independent QA).
-// Drives the local prod build's /auri-v3-preview diagnostic page in
-// headless Chromium (SwiftShader) via CDP and the /app hero at 390px:
+// Drives the /auri-v3-preview diagnostic page in headless Chromium
+// (SwiftShader) via CDP and the /app hero at 390px. BASE defaults to
+// the local prod build; set PROBE_BASE to run against a Preview URL.
 //   - all 11 clip states + sleeping via driveState (stills + debugInfo)
 //   - crossfade weight trajectory (HeadlessExperimental.beginFrame
 //     stepping, sampled between frames)
@@ -25,7 +26,7 @@ import WebSocket from "ws";
 const OUT = process.argv[2] || "docs/auri-lookdev/qa-phase3/phase2-probe";
 const CHROME = "/home/hatch/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome";
 const PORT = 9233;
-const BASE = "http://localhost:3101";
+const BASE = process.env.PROBE_BASE || "http://localhost:3101";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 fs.mkdirSync(OUT, { recursive: true });
@@ -42,12 +43,25 @@ function getJson(url) {
 }
 
 function launchChrome(windowSize) {
-  return execFile(CHROME, [
+  // PROBE_PROXY: headless Chrome does not read the shell's proxy env
+  // vars, so an external PROBE_BASE (e.g. a Vercel Preview) fails with
+  // ERR_TUNNEL_CONNECTION_FAILED unless the egress proxy is passed
+  // explicitly. Set PROBE_PROXY to the full proxy URL (with auth) from
+  // the environment at run time; never write it into a file. Local
+  // runs (localhost) leave it unset.
+  const args = [
     "--headless=new", `--remote-debugging-port=${PORT}`, "--no-sandbox",
     "--enable-unsafe-swiftshader", "--use-angle=swiftshader",
     "--autoplay-policy=no-user-gesture-required",
     `--window-size=${windowSize}`, "--hide-scrollbars", "about:blank",
-  ], () => {});
+  ];
+  if (process.env.PROBE_PROXY) {
+    args.splice(2, 0, `--proxy-server=${process.env.PROBE_PROXY}`);
+    // The egress proxy MITMs TLS with its own CA, which curl trusts via
+    // the system bundle but this Chromium build does not — probe-only.
+    args.splice(2, 0, "--ignore-certificate-errors");
+  }
+  return execFile(CHROME, args, () => {});
 }
 
 async function connectPage() {
