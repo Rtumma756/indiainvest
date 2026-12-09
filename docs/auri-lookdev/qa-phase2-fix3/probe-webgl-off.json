@@ -1,0 +1,596 @@
+{
+  "url": "https://indiainvest-ah4dkojm1-rtumma756.vercel.app/app",
+  "variant": "webgl-off",
+  "width": 1280,
+  "height": 900,
+  "waitMs": 90000,
+  "navMs": 92760,
+  "canvasFirstSeenMs": null,
+  "tierFirstSeenMs": 10328,
+  "tierFirst": "svg-failed",
+  "samples": [
+    {
+      "t": 5,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": null,
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": false,
+      "lsMotion": null,
+      "webgl": "none",
+      "svgInStage": null,
+      "animClasses": {
+        "bob": false,
+        "blink": false,
+        "glow": false
+      },
+      "bob": null,
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 10,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-failed",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": false,
+      "lsMotion": null,
+      "webgl": "none",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": true,
+        "blink": true,
+        "glow": true
+      },
+      "bob": {
+        "top": 178.95,
+        "anim": "auri-bob"
+      },
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 15,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-failed",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": false,
+      "lsMotion": null,
+      "webgl": "none",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": true,
+        "blink": true,
+        "glow": true
+      },
+      "bob": {
+        "top": 176.52,
+        "anim": "auri-bob"
+      },
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 20,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-failed",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": false,
+      "lsMotion": null,
+      "webgl": "none",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": true,
+        "blink": true,
+        "glow": true
+      },
+      "bob": {
+        "top": 176.78,
+        "anim": "auri-bob"
+      },
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 25,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-failed",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": false,
+      "lsMotion": null,
+      "webgl": "none",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": true,
+        "blink": true,
+        "glow": true
+      },
+      "bob": {
+        "top": 179.2,
+        "anim": "auri-bob"
+      },
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 30,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-failed",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": false,
+      "lsMotion": null,
+      "webgl": "none",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": true,
+        "blink": true,
+        "glow": true
+      },
+      "bob": {
+        "top": 178.88,
+        "anim": "auri-bob"
+      },
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 36,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-failed",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": false,
+      "lsMotion": null,
+      "webgl": "none",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": true,
+        "blink": true,
+        "glow": true
+      },
+      "bob": {
+        "top": 176.2,
+        "anim": "auri-bob"
+      },
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 41,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-failed",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": false,
+      "lsMotion": null,
+      "webgl": "none",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": true,
+        "blink": true,
+        "glow": true
+      },
+      "bob": {
+        "top": 177.89,
+        "anim": "auri-bob"
+      },
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 46,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-failed",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": false,
+      "lsMotion": null,
+      "webgl": "none",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": true,
+        "blink": true,
+        "glow": true
+      },
+      "bob": {
+        "top": 179.5,
+        "anim": "auri-bob"
+      },
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 51,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-failed",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": false,
+      "lsMotion": null,
+      "webgl": "none",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": true,
+        "blink": true,
+        "glow": true
+      },
+      "bob": {
+        "top": 177.76,
+        "anim": "auri-bob"
+      },
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 56,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-failed",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": false,
+      "lsMotion": null,
+      "webgl": "none",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": true,
+        "blink": true,
+        "glow": true
+      },
+      "bob": {
+        "top": 176.2,
+        "anim": "auri-bob"
+      },
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 61,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-failed",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": false,
+      "lsMotion": null,
+      "webgl": "none",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": true,
+        "blink": true,
+        "glow": true
+      },
+      "bob": {
+        "top": 177.98,
+        "anim": "auri-bob"
+      },
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 66,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-failed",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": false,
+      "lsMotion": null,
+      "webgl": "none",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": true,
+        "blink": true,
+        "glow": true
+      },
+      "bob": {
+        "top": 179.13,
+        "anim": "auri-bob"
+      },
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 71,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-failed",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": false,
+      "lsMotion": null,
+      "webgl": "none",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": true,
+        "blink": true,
+        "glow": true
+      },
+      "bob": {
+        "top": 176.66,
+        "anim": "auri-bob"
+      },
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 76,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-failed",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": false,
+      "lsMotion": null,
+      "webgl": "none",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": true,
+        "blink": true,
+        "glow": true
+      },
+      "bob": {
+        "top": 176.59,
+        "anim": "auri-bob"
+      },
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 81,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-failed",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": false,
+      "lsMotion": null,
+      "webgl": "none",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": true,
+        "blink": true,
+        "glow": true
+      },
+      "bob": {
+        "top": 179.04,
+        "anim": "auri-bob"
+      },
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 86,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-failed",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": false,
+      "lsMotion": null,
+      "webgl": "none",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": true,
+        "blink": true,
+        "glow": true
+      },
+      "bob": {
+        "top": 179.08,
+        "anim": "auri-bob"
+      },
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 91,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-failed",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": false,
+      "lsMotion": null,
+      "webgl": "none",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": true,
+        "blink": true,
+        "glow": true
+      },
+      "bob": {
+        "top": 176.63,
+        "anim": "auri-bob"
+      },
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    }
+  ],
+  "auriLogs": [
+    {
+      "t": 7644,
+      "type": "info",
+      "text": "[AURI] tier=canvas"
+    },
+    {
+      "t": 7781,
+      "type": "error",
+      "text": "[AURI] canvas failed, falling back to SVG tier: Error: THREE.WebGLRenderer: Error creating WebGL context.\n    at new um (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/0e0tdl7rt7rm-.js:347:23476)\n    at d (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/1_yvef6scx8tz.js:12:32337)\n    at Object.configure (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/1_yvef6scx8tz.js:12:32461)\n    at https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/1_yvef6scx8tz.js:12:34437\n    at iE (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/2pszz35dq42qk.js:1:114797)\n    at un (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/c"
+    },
+    {
+      "t": 7782,
+      "type": "info",
+      "text": "[AURI] tier=svg-failed"
+    }
+  ],
+  "exceptions": [],
+  "consoleErrors": [
+    {
+      "t": 7727,
+      "type": "error",
+      "text": "THREE.WebGLRenderer: A WebGL context could not be created. Reason:  disabled by enterprise policy or commandline switch"
+    },
+    {
+      "t": 7728,
+      "type": "error",
+      "text": "THREE.WebGLRenderer: A WebGL context could not be created. Reason:  disabled by enterprise policy or commandline switch"
+    },
+    {
+      "t": 7728,
+      "type": "error",
+      "text": "THREE.WebGLRenderer: THREE.WebGLRenderer: Error creating WebGL context."
+    },
+    {
+      "t": 7776,
+      "type": "error",
+      "text": "Error: THREE.WebGLRenderer: Error creating WebGL context.\n    at new um (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/0e0tdl7rt7rm-.js:347:23476)\n    at d (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/1_yvef6scx8tz.js:12:32337)\n    at Object.configure (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/1_yvef6scx8tz.js:12:32461)\n    at https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/1_yvef6scx8tz.js:12:34437\n    at iE (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/2pszz35dq42qk.js:1:114797)\n    at un (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/2pszz35dq42qk.js:1:125409)\n    at uv (http"
+    },
+    {
+      "t": 7781,
+      "type": "error",
+      "text": "[AURI] canvas failed, falling back to SVG tier: Error: THREE.WebGLRenderer: Error creating WebGL context.\n    at new um (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/0e0tdl7rt7rm-.js:347:23476)\n    at d (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/1_yvef6scx8tz.js:12:32337)\n    at Object.configure (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/1_yvef6scx8tz.js:12:32461)\n    at https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/1_yvef6scx8tz.js:12:34437\n    at iE (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/2pszz35dq42qk.js:1:114797)\n    at un (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/c"
+    }
+  ],
+  "consoleWarns": [
+    {
+      "t": 7714,
+      "type": "warning",
+      "text": "THREE.Clock: This module has been deprecated. Please use THREE.Timer instead."
+    }
+  ],
+  "failedReqs": [],
+  "netReqs": [],
+  "bobProbe": {
+    "top1": 176.63,
+    "top2": 177.84
+  },
+  "allConsole": [
+    {
+      "t": 7644,
+      "type": "info",
+      "text": "[AURI] tier=canvas"
+    },
+    {
+      "t": 7714,
+      "type": "warning",
+      "text": "THREE.Clock: This module has been deprecated. Please use THREE.Timer instead."
+    },
+    {
+      "t": 7727,
+      "type": "error",
+      "text": "THREE.WebGLRenderer: A WebGL context could not be created. Reason:  disabled by enterprise policy or commandline switch"
+    },
+    {
+      "t": 7728,
+      "type": "error",
+      "text": "THREE.WebGLRenderer: A WebGL context could not be created. Reason:  disabled by enterprise policy or commandline switch"
+    },
+    {
+      "t": 7728,
+      "type": "error",
+      "text": "THREE.WebGLRenderer: THREE.WebGLRenderer: Error creating WebGL context."
+    },
+    {
+      "t": 7776,
+      "type": "error",
+      "text": "Error: THREE.WebGLRenderer: Error creating WebGL context.\n    at new um (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/0e0tdl7rt7rm-.js:347:23476)\n    at d (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/1_yvef6scx8tz.js:12:32337)\n    at Object.configure (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/1_yvef6scx8tz.js:12:32461)\n    at https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/1_yvef6scx8tz.js:12:34437\n    at iE (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/2pszz35dq42qk.js:1:114797)\n    at un (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/2pszz35dq42qk.js:1:125409)\n    at uv (http"
+    },
+    {
+      "t": 7781,
+      "type": "error",
+      "text": "[AURI] canvas failed, falling back to SVG tier: Error: THREE.WebGLRenderer: Error creating WebGL context.\n    at new um (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/0e0tdl7rt7rm-.js:347:23476)\n    at d (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/1_yvef6scx8tz.js:12:32337)\n    at Object.configure (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/1_yvef6scx8tz.js:12:32461)\n    at https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/1_yvef6scx8tz.js:12:34437\n    at iE (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/chunks/2pszz35dq42qk.js:1:114797)\n    at un (https://indiainvest-ah4dkojm1-rtumma756.vercel.app/_next/static/immutable/c"
+    },
+    {
+      "t": 7782,
+      "type": "info",
+      "text": "[AURI] tier=svg-failed"
+    }
+  ]
+}

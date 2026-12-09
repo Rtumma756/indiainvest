@@ -30,12 +30,27 @@ import type { AuriState } from "../../lib/auri";
  *  the centred stack with AURI above the greeting at the same size. */
 export const AURI_HERO_SIZE = 160;
 
+/** The app's single source of truth for reduced motion is the
+ *  `data-reduce-motion` attribute on <html>, set pre-hydration by the
+ *  layout inline script and kept in sync by `applyMotionPreference()`
+ *  (components/design-system/use-reduced-motion.ts): stored "on" wins,
+ *  stored "off" overrides the OS query, otherwise the OS media query
+ *  decides. Read ONLY the attribute here.
+ *
+ *  Do NOT OR in a raw `matchMedia("(prefers-reduced-motion: reduce)")`
+ *  check: that bypasses the stored "off" override. Third-diagnosis
+ *  round, Dec 9, 2026 — the live UAT showed the flat SVG tier with
+ *  the Reduce-motion toggle OFF, because localStorage was "off" while
+ *  the browser reported reduce: the toggle/hook/attribute all said
+ *  motion ON, but this raw media-query check forced the SVG tier
+ *  anyway (probe `ls-off-mm-reduce`: toggle not pressed,
+ *  data-reduce-motion "false", tier svg-reduced-motion, no canvas,
+ *  zero /auri requests). The attribute and getReducedMotion() agree
+ *  in every case (the script implements the same priority order), so
+ *  the attribute alone is the whole signal. */
 function readReducedMotion(): boolean {
   if (typeof window === "undefined" || typeof document === "undefined") return false;
-  return (
-    document.documentElement.getAttribute("data-reduce-motion") === "true" ||
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
+  return document.documentElement.getAttribute("data-reduce-motion") === "true";
 }
 
 /** A renderer-creation failure (no WebGL, context loss at startup)

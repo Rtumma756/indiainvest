@@ -1,0 +1,467 @@
+{
+  "url": "https://indiainvest-ah4dkojm1-rtumma756.vercel.app/app",
+  "variant": "ls-off-mm-reduce",
+  "width": 1280,
+  "height": 900,
+  "waitMs": 90000,
+  "navMs": 96708,
+  "canvasFirstSeenMs": null,
+  "tierFirstSeenMs": 13099,
+  "tierFirst": "svg-reduced-motion",
+  "samples": [
+    {
+      "t": 6,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": null,
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": true,
+      "lsMotion": "off",
+      "webgl": "webgl2:ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "svgInStage": null,
+      "animClasses": {
+        "bob": false,
+        "blink": false,
+        "glow": false
+      },
+      "bob": null,
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 13,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-reduced-motion",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": true,
+      "lsMotion": "off",
+      "webgl": "webgl2:ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": false,
+        "blink": false,
+        "glow": false
+      },
+      "bob": null,
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 18,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-reduced-motion",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": true,
+      "lsMotion": "off",
+      "webgl": "webgl2:ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": false,
+        "blink": false,
+        "glow": false
+      },
+      "bob": null,
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 23,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-reduced-motion",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": true,
+      "lsMotion": "off",
+      "webgl": "webgl2:ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": false,
+        "blink": false,
+        "glow": false
+      },
+      "bob": null,
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 28,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-reduced-motion",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": true,
+      "lsMotion": "off",
+      "webgl": "webgl2:ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": false,
+        "blink": false,
+        "glow": false
+      },
+      "bob": null,
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 33,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-reduced-motion",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": true,
+      "lsMotion": "off",
+      "webgl": "webgl2:ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": false,
+        "blink": false,
+        "glow": false
+      },
+      "bob": null,
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 39,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-reduced-motion",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": true,
+      "lsMotion": "off",
+      "webgl": "webgl2:ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": false,
+        "blink": false,
+        "glow": false
+      },
+      "bob": null,
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 44,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-reduced-motion",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": true,
+      "lsMotion": "off",
+      "webgl": "webgl2:ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": false,
+        "blink": false,
+        "glow": false
+      },
+      "bob": null,
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 49,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-reduced-motion",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": true,
+      "lsMotion": "off",
+      "webgl": "webgl2:ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": false,
+        "blink": false,
+        "glow": false
+      },
+      "bob": null,
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 54,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-reduced-motion",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": true,
+      "lsMotion": "off",
+      "webgl": "webgl2:ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": false,
+        "blink": false,
+        "glow": false
+      },
+      "bob": null,
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 59,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-reduced-motion",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": true,
+      "lsMotion": "off",
+      "webgl": "webgl2:ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": false,
+        "blink": false,
+        "glow": false
+      },
+      "bob": null,
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 64,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-reduced-motion",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": true,
+      "lsMotion": "off",
+      "webgl": "webgl2:ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": false,
+        "blink": false,
+        "glow": false
+      },
+      "bob": null,
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 70,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-reduced-motion",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": true,
+      "lsMotion": "off",
+      "webgl": "webgl2:ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": false,
+        "blink": false,
+        "glow": false
+      },
+      "bob": null,
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 75,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-reduced-motion",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": true,
+      "lsMotion": "off",
+      "webgl": "webgl2:ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": false,
+        "blink": false,
+        "glow": false
+      },
+      "bob": null,
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 80,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-reduced-motion",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": true,
+      "lsMotion": "off",
+      "webgl": "webgl2:ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": false,
+        "blink": false,
+        "glow": false
+      },
+      "bob": null,
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 85,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-reduced-motion",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": true,
+      "lsMotion": "off",
+      "webgl": "webgl2:ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": false,
+        "blink": false,
+        "glow": false
+      },
+      "bob": null,
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 90,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-reduced-motion",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": true,
+      "lsMotion": "off",
+      "webgl": "webgl2:ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": false,
+        "blink": false,
+        "glow": false
+      },
+      "bob": null,
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    },
+    {
+      "t": 95,
+      "canvas": null,
+      "canvasCount": 0,
+      "tier": "svg-reduced-motion",
+      "reduceMotion": "false",
+      "cores": 4,
+      "mem": 8,
+      "mmReduce": true,
+      "lsMotion": "off",
+      "webgl": "webgl2:ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "svgInStage": 1,
+      "animClasses": {
+        "bob": false,
+        "blink": false,
+        "glow": false
+      },
+      "bob": null,
+      "toggle": {
+        "pressed": "false",
+        "text": "▶ Reduce motion"
+      },
+      "title": "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)"
+    }
+  ],
+  "auriLogs": [
+    {
+      "t": 9483,
+      "type": "info",
+      "text": "[AURI] tier=svg-reduced-motion"
+    }
+  ],
+  "exceptions": [],
+  "consoleErrors": [],
+  "consoleWarns": [],
+  "failedReqs": [],
+  "netReqs": [],
+  "bobProbe": {
+    "bob": null
+  },
+  "allConsole": [
+    {
+      "t": 9483,
+      "type": "info",
+      "text": "[AURI] tier=svg-reduced-motion"
+    }
+  ]
+}
