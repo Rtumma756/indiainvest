@@ -133,11 +133,26 @@ export default function GenieFace(props: {
       </div>
 
       <div className="genie-hero-row">
-        <div className="genie-hero-mascot">
-          {ready && (
-            <span className="genie-face-dot" data-testid="genie-ready-dot" title={t("genieResearchReady")} />
-          )}
-          <Auri state={mapGenieFaceStateToAuri(state)} size="hero" />
+        {/* Preview diagnostic (Dec 9, 2026): the readout lives in its
+            own column-flex wrapper under the fixed 160px mascot box —
+            NOT inside it. QA D-1 (fix6): inside the fixed-height box
+            the ~63px readout overflowed downward and covered the hero
+            greeting at 390px. In flow here, it pushes the copy down
+            instead of overlapping it, on mobile and desktop. */}
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            flexShrink: 0,
+          }}
+        >
+          <div className="genie-hero-mascot">
+            {ready && (
+              <span className="genie-face-dot" data-testid="genie-ready-dot" title={t("genieResearchReady")} />
+            )}
+            <Auri state={mapGenieFaceStateToAuri(state)} size="hero" />
+          </div>
           {/* Preview diagnostic readout (Dec 9, 2026): tiny startup
               line under the figure — tier / ready / GLB / visibility /
               renderer / chunk / last error. Renders in every tier so
@@ -154,7 +169,7 @@ export default function GenieFace(props: {
               padding: "2px 6px",
               borderRadius: 4,
               marginTop: 4,
-              maxWidth: 220,
+              maxWidth: 200,
               overflowWrap: "anywhere",
               textAlign: "center",
             }}
