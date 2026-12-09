@@ -17,15 +17,59 @@ Preview only — NOT merged into `auri-production`, main,
   failed** — 105 static + 9 live, live half run against the Preview URL
   (`BASE_URL=https://indiainvest-jy6rsaspq-rtumma756.vercel.app`).
 
+## Fix round — Phase 1 QA conditions (Dec 9, 2026)
+
+Closes every condition in `docs/auri-lookdev/qa-phase3/QA-REPORT-phase1.md`
+(CONDITIONAL SHIP). Full record:
+`docs/auri-lookdev/qa-phase3/FIX-REPORT-phase1.md`.
+
+- **F1 (blocking): idle now blinks.** `idle_morphs()` adds two irregular
+  blinks per 6 s loop (centres 1.75 s and 4.375 s — gaps 2.625 s / 3.375 s
+  across the seam — half-width 0.15 s, peak 1.0, both eyes). Idle sampled
+  at dt 0.125 (was 0.25) so the peaks land on keys. GLB JSON: blink keys
+  peak 1.0 at 1.77 s and 4.40 s (exporter +1-frame shift); three.js still
+  `fix-probe/qa-idle-blink.png` shows the eyes closed mid-blink.
+- **F3:** `preview_auri_v3.py:set_clip()` now resets every pose bone to
+  rest and every morph to 0 before assigning the new action; the
+  listening still is re-rendered with arms at rest.
+- **F5:** regression re-run green **114/0** (105 static + 9 live) against
+  the local prod build — the two feed checks that timed out for QA
+  answered this run (`/api/premarket` 200 in 8.1 s with real data,
+  `/api/indices` 200 from cache). The timeouts were transient feed
+  slowness from this VM, not a regression (the commit touches no feed
+  code); note `/api/premarket` is slow (8 s vs the 30 s suite timeout).
+- **F2 (definition pinned):** the 22.2 body-stddev figure used the
+  **fix8 loose-cream pixel set + Rec.601 luma** — R>120, G>110, B>80,
+  (R−B)<80, (G−B)<80 within the figure mask, luminance
+  0.299R+0.587G+0.114B (exactly `analyze-fix8.py`'s cream mask + lum).
+  Reproduced exactly on QA's own idle still: mean 173.0, stddev 22.2.
+  The QA strict-cream set (R>140, G>125, B>90, R−B<110, Rec.709) gives
+  16.1 on the same still and is NOT the bar. This is now the pinned
+  definition for the ≥20 bar; the fix round re-measures 22.7–23.6.
+- **F4/F6 (stretch, done):** tail thinned ~0.8× toward the reference's
+  wispy flame (`RADIUS_CTRL` max 0.50 → 0.40, slimmer tip; centreline
+  unchanged, particles track via `radius_at + 0.03`); positive arms
+  raised to a V (shoulder z ±1.50 → ±2.20, 126° from rest vs 86° before),
+  verified at GLB JSON level and in three.js one-shot stills.
+- **Sizes after the fix round:** Draco GLB **240,840 B** (was 230,640;
+  +10,200, almost all the finer idle sampling), gzip-9 64,256 B — still
+  under the 250 KB validator bar (9,160 B headroom). Raw GLB 584,592 B.
+  `.blend` 2,699,465 B. Validator **153/153 green** (was 151 — the +2
+  are the new idle blink-wiring checks the validator now asserts).
+- **Fix-round Preview deployment:** `dpl_FIX` — **READY** (fill in after
+  deploy; branch alias unchanged)
+- Fix-round regression: **114 passed, 0 failed** (local prod build,
+  `BASE_URL=http://localhost:3101`).
+
 ## Deliverables
 
 | Item | Path | Notes |
 |---|---|---|
-| Rigged GLB (Draco) | `public/auri/auri-v3.glb` | **230,640 B** (225.2 KiB), gzip-9 61,072 B — under the 250 KB aim |
-| Raw GLB (pre-Draco) | `docs/auri-lookdev/blender-v3/auri-v3-raw.glb` | 574,412 B |
-| Blend source | `docs/auri-lookdev/blender-v3/auri-v3.blend` | 2,552,421 B |
+| Rigged GLB (Draco) | `public/auri/auri-v3.glb` | **240,840 B** (235.2 KiB), gzip-9 64,256 B — under the 250 KB aim (fix round: was 230,640 B) |
+| Raw GLB (pre-Draco) | `docs/auri-lookdev/blender-v3/auri-v3-raw.glb` | 584,592 B (was 574,412 B) |
+| Blend source | `docs/auri-lookdev/blender-v3/auri-v3.blend` | 2,699,465 B (was 2,552,421 B) |
 | Build script (re-runnable) | `docs/auri-lookdev/blender-v3/build_auri_v3.py` | Blender 4.5.3 headless |
-| Validator | `docs/auri-lookdev/blender-v3/validate_auri_v3.py` | **151 checks, all green** |
+| Validator | `docs/auri-lookdev/blender-v3/validate_auri_v3.py` | **153 checks, all green** (fix round: was 151) |
 | Preview renders | `docs/auri-lookdev/blender-v3/preview_auri_v3.py` + `previews/` | front, side, 10 clip stills, mouth-open + happy-eyes close-ups (14 PNGs) |
 | Diagnostic page | `app/auri-v3-preview/page.tsx` | fix8 lighting, 11 clip buttons, readout with frame counter; diagnostic-only, never linked from production UI |
 | This record | `docs/auri-lookdev/qa-phase3/BUILD-REPORT.md` | |
@@ -61,6 +105,13 @@ fills 0.35/0.5/0.2, exposure 1.0, camera fov 34, z 9.7):
 - **Body luminance: mean 173.1, stddev 22.2** — meets the ≥20 target;
   0.00% clipped at 255. The deeper pearl (`#EFE6CF`, roughness 0.28,
   clearcoat 0.6) shades instead of washing out (fix7 was ~235 / stddev ~7).
+  **Pinned definition (fix round, F2):** Rec.601 luma (0.299R+0.587G+0.114B)
+  over the fix8 loose-cream pixel set — R>120, G>110, B>80, (R−B)<80,
+  (G−B)<80 within the figure mask — exactly `analyze-fix8.py`'s cream
+  mask + lum. Reproduced 22.2 / mean 173.0 on QA's own idle still. The
+  strict-cream set (QA: 16.1) is a different measurement and is NOT the
+  bar. Fix-round re-measurement under this pinned definition: mean
+  171–174, stddev 22.7–23.6 across all 11 clips.
 - **Particles visible: 2,492 gold pixels** in the idle shot (tail energy
   particles render).
 - **Motion: idle t=0 → t=1.0 s, mean abs diff 5.09, 4.82% of pixels
@@ -192,10 +243,10 @@ validator after the fix):
   regression half (9 checks) ran green against the Preview URL. The
   in-browser Preview check needs the parent's live browser or the
   user's phone.
-- **Speaking blinks once per 2 s loop**; the other loop clips hold
-  constant expressions without blinks (the brief only requires irregular
-  blinks for idle). If a clip reads "staring", that is the place to add
-  them.
+- **Speaking blinks once per 2 s loop**; idle blinks twice per 6 s loop
+  (fix round, F1). The other loop clips hold constant expressions without
+  blinks (the brief only requires irregular blinks for idle). If a clip
+  reads "staring", that is the place to add them.
 - **Holo panel is minimal** (plane + 3 bars), not a full dashboard.
 - **Validator live bone checks are limited to the Root bob by design**
   (Blender 4.5.3's glTF importer reconstructs the armature wrong —

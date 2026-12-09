@@ -115,9 +115,13 @@ SPINE_CTRL = [
     (1.82, -1.46, 0.30), (1.93, -1.32, 0.22), (1.97, -1.16, 0.15),
 ]
 RADIUS_CTRL = [
-    (0.000, 0.40), (0.100, 0.48), (0.200, 0.50), (0.300, 0.48),
-    (0.400, 0.44), (0.550, 0.36), (0.700, 0.26), (0.820, 0.18),
-    (0.920, 0.13), (0.970, 0.14), (1.000, 0.001),
+    # Fix round (Phase 1 QA F4): thinned ~0.8x toward the reference's
+    # wispy translucent flame — the 0.50 max read as a thick solid comma.
+    # Centreline (SPINE_CTRL) unchanged, so the span, skin weights and
+    # particle placement (radius_at + 0.03) all track automatically.
+    (0.000, 0.32), (0.100, 0.38), (0.200, 0.40), (0.300, 0.38),
+    (0.400, 0.34), (0.550, 0.27), (0.700, 0.19), (0.820, 0.13),
+    (0.920, 0.09), (0.970, 0.10), (1.000, 0.001),
 ]
 
 # --- arms (design space, L = -x) -------------------------------------------
@@ -830,6 +834,19 @@ def speaking_bones(t):
     }
 
 
+def idle_morphs(t):
+    # Fix round (Phase 1 QA F1): two IRREGULAR blinks in the 6 s loop.
+    # Centres 1.75 s and 4.375 s (gaps 2.625 s / 3.375 s across the seam),
+    # half-width 0.15 s — a snappy blink, not a slow close. Both eyes
+    # together, peak 1.0. Sampled at dt 0.125 so the peak lands on a key
+    # (1.75 and 4.375 are both on the 0.125 grid).
+    blink = _bump(t, 1.75, 0.15, 6.0) + _bump(t, 4.375, 0.15, 6.0)
+    return {
+        "AuriEye_L.blink": 1.0 * blink,
+        "AuriEye_R.blink": 1.0 * blink,
+    }
+
+
 def speaking_morphs(t):
     # Viseme cycle, periodic in the 2.0 s loop (bumps close exactly).
     # Plus one blink mid-cycle — a speaking loop with no blink reads dead.
@@ -867,8 +884,8 @@ EYE_HAPPY_09 = {"AuriEye_L.happy": 0.9, "AuriEye_R.happy": 0.9}
 EYE_HAPPY_06 = {"AuriEye_L.happy": 0.6, "AuriEye_R.happy": 0.6}
 
 CLIPS = [
-    {"name": "idle", "dur": 6.0, "loop": True, "dt": 0.25,
-     "bone_fn": idle_bones, "morphs": {}},
+    {"name": "idle", "dur": 6.0, "loop": True, "dt": 0.125,
+     "bone_fn": idle_bones, "morph_fn": idle_morphs},
     {"name": "greeting", "dur": 2.5, "loop": False,
      "keys": [
          (0.0, dict(REST_POSE), {}),
@@ -906,8 +923,11 @@ CLIPS = [
          (0.0, dict(REST_POSE), {}),
          (0.5, {"Root": _bp("Root", dloc=(0, 0.18, 0)),
                 "Head": _bp("Head", rot=(-0.08, 0, 0)),
-                "ShoulderL": _bp("ShoulderL", rot=(0, 0, -1.50)),
-                "ShoulderR": _bp("ShoulderR", rot=(0, 0, 1.50)),
+                # Fix round (Phase 1 QA F4/F6): arms RAISED in a V
+                # (~36 deg above horizontal, z +/-2.20) as in the
+                # reference Happy pose — not horizontal (was +/-1.50).
+                "ShoulderL": _bp("ShoulderL", rot=(0, 0, -2.20)),
+                "ShoulderR": _bp("ShoulderR", rot=(0, 0, 2.20)),
                 "ElbowL": _bp("ElbowL", rot=(-0.30, 0, 0)),
                 "ElbowR": _bp("ElbowR", rot=(-0.30, 0, 0)),
                 "FingerIndexL": _bp("FingerIndexL", rot=(-1.3, 0, 0)),
@@ -918,8 +938,8 @@ CLIPS = [
                 "FingerThumbR": _bp("FingerThumbR", rot=(-0.8, 0, 0))},
           {**{"AuriMouth.smile": 0.9}, **EYE_HAPPY_09}),
          (1.0, {"Root": _bp("Root", dloc=(0, 0.06, 0)),
-                "ShoulderL": _bp("ShoulderL", rot=(0, 0, -1.35)),
-                "ShoulderR": _bp("ShoulderR", rot=(0, 0, 1.35)),
+                "ShoulderL": _bp("ShoulderL", rot=(0, 0, -2.05)),
+                "ShoulderR": _bp("ShoulderR", rot=(0, 0, 2.05)),
                 "FingerIndexL": _bp("FingerIndexL", rot=(-1.3, 0, 0)),
                 "FingerIndexR": _bp("FingerIndexR", rot=(-1.3, 0, 0)),
                 "FingerRestL": _bp("FingerRestL", rot=(-1.3, 0, 0)),

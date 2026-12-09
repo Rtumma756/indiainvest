@@ -6,7 +6,7 @@ import math
 import os
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 ROOT = os.path.expanduser("~/workspace/indiainvest")
 BLEND = os.path.join(ROOT, "docs/auri-lookdev/blender-v3/auri-v3.blend")
@@ -95,12 +95,28 @@ def _set_action(anim_data, act):
     anim_data.action = act
 
 
+def reset_pose():
+    """Reset every pose bone to rest and every morph to 0 BEFORE a new
+    action is assigned. Fix round (Phase 1 QA F3): set_clip() used to
+    switch actions without this, so bones the new action does not key
+    kept the previous clip's pose — the listening still showed the
+    greeting's raised arm. Keyed bones are re-driven by frame_set
+    afterwards; unkeyed bones now correctly stay at rest."""
+    for pb in arm.pose.bones:
+        pb.matrix_basis = Matrix.Identity(4)
+    for obj in morph_meshes:
+        for kb in obj.data.shape_keys.key_blocks:
+            kb.value = 0.0
+    panel.scale = (0.001, 0.001, 0.001)
+
+
 def set_clip(name, frame):
     """Assign the clip's action to armature + all morph meshes + panel,
     go to frame. NLA must be off: with the strips unmuted, Blender layers
     the NLA stack under the active action and the Head bone lands too high."""
     act = bpy.data.actions.get(name)
     assert act is not None, f"action {name} missing"
+    reset_pose()
     _set_action(arm.animation_data, act)
     for obj in morph_meshes:
         sk = obj.data.shape_keys
@@ -119,6 +135,7 @@ def set_clip(name, frame):
 
 
 def clear_clip():
+    reset_pose()
     if arm.animation_data is not None:
         arm.animation_data.use_nla = False
         arm.animation_data.action = None
@@ -127,12 +144,9 @@ def clear_clip():
         if sk.animation_data is not None:
             sk.animation_data.use_nla = False
             sk.animation_data.action = None
-        for kb in sk.key_blocks:
-            kb.value = 0.0
     if panel.animation_data is not None:
         panel.animation_data.use_nla = False
         panel.animation_data.action = None
-    panel.scale = (0.001, 0.001, 0.001)
     scene.frame_set(1)
     bpy.context.view_layer.update()
 
