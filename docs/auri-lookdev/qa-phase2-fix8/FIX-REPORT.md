@@ -1,8 +1,8 @@
 # AURI fix8 — make the idle scene visibly 3D (F1–F5)
 
 **Date:** Dec 9, 2026. **Branch:** `auri-fix8-visible-3d` off `auri-tier-readout` @ `12e3c8a`.
-**Commits:** (see git log). **Deployment:** (filled after push — Vercel auto-deploys the branch Preview).
-**Preview:** (filled after push).
+**Commit:** `f4f8ace`. **Deployment:** `dpl_FctHkB5RUa6d1f5HW2LfQkh8T55Q` READY.
+**Preview:** https://indiainvest-7d6wwkcf3-rtumma756.vercel.app
 
 ## Why
 
