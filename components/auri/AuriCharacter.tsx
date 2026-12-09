@@ -196,7 +196,7 @@ export default function AuriCharacter({
           dpr={dpr}
           frameloop={visible ? "always" : "never"}
           gl={{ antialias: true, alpha: true, powerPreference: "low-power" }}
-          camera={{ fov: 34, position: [0, 0.2, 8.0] }}
+          camera={{ fov: 34, position: [0, 0.2, 9.7] }}
           onCreated={({ gl }) => {
             setRendererCreated(true);
             gl.toneMapping = THREE.NeutralToneMapping; // preserves amber saturation better than ACES

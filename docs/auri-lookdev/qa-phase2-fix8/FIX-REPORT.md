@@ -68,7 +68,40 @@ reduced-motion handling. Preview-only; do NOT merge into
   prod homepage curl 000 at 30 s while example.com answered 200;
   retry 200 in 2.0 s; re-run green).
 
-## QA
+## Builder re-verification (own probe, before independent QA)
+
+Probe `probe-fix8.mjs` + `analyze-fix8.py` against the Preview
+(Chromium iPhone 390 px): settled `tier=canvas ready=1 glb=ready
+vis=1 renderer=1 chunk=loaded err=—` at ~91 s (slow SwiftShader +
+egress), no overflow (scrollW 390 = innerW). Motion is now obvious:
+frame diffs 18–30% changed between shots (old idle: 9.14%),
+centroid travel dx 3.3 px / dy 7.2 px, max pair distance 7.8 px —
+the ≥4–5 px motion bar is met. **But two findings forced a second
+iteration before QA:**
+
+1. **F4 overshot — the figure clips.** At z=8 the stage bbox is
+   101×160 CSS px (fill 100%, y0=0.0, y1=159.7): the antenna is cut
+   at the top edge and the tail at the bottom. The fix7 diagnosis's
+   "currently ~65%" was wrong — it used the 4.1 u body-only height;
+   re-measuring the fix7 shot with the same mask gives 81.7×140.7 px
+   = **87.9% fill at z=10**, already above the 85% target. The full
+   figure (antenna to tail) is ~5.35 u. Camera corrected to **z=9.7**
+   (~90% fill with float headroom), not 8.
+2. **Shading improved but short of the bar on the strict mask.**
+   Cream-mask stddev 7.86 (fix7) → 12.77 (fix8). With a body mask
+   that keeps the shadowed ceramic (low-saturation warm pixels),
+   stddev is 13.44 → 17.29 — real gradient (scanline 168→247 across
+   the body), but still <20. Second iteration: ambient 0.7 → 0.55,
+   front fills 0.8/0.7 → 0.5 (key 1.4, rim 1.0, exposure 1.0 kept).
+3. **Particles not seen in idle** (0 gold / 0 teal outside the bbox
+   in 5 shots over 90 s). Suspect framing, not the system: at z=8
+   the orbit (radius 2.3–3.0 u) sits mostly outside the 4.89 u
+   visible height, so most particles are out of frame. z=9.7
+   (visible 5.93 u) brings the orbit in frame. The think probe
+   (`probe-fix8-think.mjs`) will settle whether the system renders
+   at all (0.7 opacity) vs an idle-only issue.
+
+Second-iteration commit: (see git log). Deployment: (filled after push).
 
 Independent QA (separate agent) — report to be filed here as
 `QA-REPORT.md` with probe evidence (use `probe-fix8.mjs` +

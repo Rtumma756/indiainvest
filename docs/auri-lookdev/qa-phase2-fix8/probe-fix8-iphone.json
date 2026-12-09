@@ -1,0 +1,50 @@
+{
+  "variant": "chromium-iphone",
+  "url": "https://indiainvest-7d6wwkcf3-rtumma756.vercel.app/app",
+  "settled": {
+    "diag": "AURI tier=canvas ready=1 glb=ready vis=1 renderer=1 chunk=loaded err=—",
+    "tier": "canvas",
+    "svgInStage": false,
+    "coverPresent": false,
+    "canvasCount": 1,
+    "dpr": 3,
+    "scrollW": 390,
+    "innerW": 390
+  },
+  "shots": [
+    "probe-fix8-iphone-stage-s0.png",
+    "probe-fix8-iphone-stage-s1.png",
+    "probe-fix8-iphone-stage-s2.png",
+    "probe-fix8-iphone-stage-s3.png",
+    "probe-fix8-iphone-stage-s4.png"
+  ],
+  "pageErrors": [],
+  "consoleErrorCount": 0,
+  "auriConsole": [
+    {
+      "t": 23831,
+      "type": "info",
+      "text": "[AURI] tier=canvas"
+    },
+    {
+      "t": 23889,
+      "type": "info",
+      "text": "[AURI] diag AURI tier=canvas ready=0 glb=loading vis=1 renderer=0 chunk=loaded err=—"
+    },
+    {
+      "t": 31602,
+      "type": "info",
+      "text": "[AURI] diag AURI tier=canvas ready=0 glb=loading vis=1 renderer=1 chunk=loaded err=—"
+    },
+    {
+      "t": 61912,
+      "type": "info",
+      "text": "[AURI] diag AURI tier=canvas ready=0 glb=ready vis=1 renderer=1 chunk=loaded err=—"
+    },
+    {
+      "t": 89909,
+      "type": "info",
+      "text": "[AURI] diag AURI tier=canvas ready=1 glb=ready vis=1 renderer=1 chunk=loaded err=—"
+    }
+  ]
+}

@@ -27,11 +27,14 @@ const TEAL = 0x79d6cc;
 function CameraSetup() {
   const camera = useThree((s) => s.camera);
   useEffect(() => {
-    // Hero framing (fix8 F4): z 10 → 8 so the figure fills the stage.
+    // Hero framing (fix8 F4): z 10 → 9.7 so the figure fills the stage.
+    // (z=8 clipped the antenna/tail — the full figure is ~5.35 u tall
+    // with antenna, not the 4.1 u body the fix7 diagnosis used, so
+    // 9.7 lands ~90% fill with float headroom. Verified by pixels.)
     // The idle turntable (F5, user-approved Dec 9, 2026) overrides
     // the old "front view only" note — the controller now sways the
     // model ±12° on Y in idle so the comma body's depth reads.
-    camera.position.set(0, 0.2, 8.0);
+    camera.position.set(0, 0.2, 9.7);
     camera.lookAt(0, 0.05, 0);
   }, [camera]);
   return null;
@@ -182,15 +185,15 @@ export function AuriScene({
     <>
       <CameraSetup />
       {/* Lighting (stage-owned, Phase 1 values, rebalanced fix8 F2:
-          ambient 1.9 → 0.7 so the ceramic shades instead of washing
-          to uniform cream; rim strengthened 0.6 → 1.0; warm key kept
-          at 1.4). */}
-      <ambientLight intensity={0.7} />
+          ambient 1.9 → 0.55 and front fills cut so the ceramic shades
+          instead of washing to uniform cream; rim strengthened
+          0.6 → 1.0; warm key kept at 1.4). */}
+      <ambientLight intensity={0.55} />
       <directionalLight color={0xfff2dd} intensity={1.4} position={[3, 4, 5]} />
       <directionalLight color={0xa9d6b5} intensity={1.0} position={[-4, 2, -3]} />
-      <directionalLight color={0xffffff} intensity={0.8} position={[-2, -1, 4]} />
+      <directionalLight color={0xffffff} intensity={0.5} position={[-2, -1, 4]} />
       <directionalLight color={0xfff6e8} intensity={0.5} position={[4, -0.5, -2]} />
-      <directionalLight color={0xfff6e8} intensity={0.7} position={[0, -3, 4]} />
+      <directionalLight color={0xfff6e8} intensity={0.5} position={[0, -3, 4]} />
       <Suspense fallback={null}>
         <AuriRiggedModel onReady={handleReady} />
         <AuriParticles controller={controller} />

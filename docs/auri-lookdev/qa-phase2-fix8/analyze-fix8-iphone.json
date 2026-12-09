@@ -1,0 +1,181 @@
+{
+  "shots": [
+    {
+      "file": "probe-fix8-iphone-stage-s0.png",
+      "cream_px": 70990,
+      "bbox_css": [
+        31.7,
+        0.0,
+        132.3,
+        159.7
+      ],
+      "size_css": [
+        101.0,
+        160.0
+      ],
+      "fill_pct": 100.0,
+      "lum_mean": 204.4,
+      "lum_stddev": 12.77,
+      "clipped_frac": 0.0,
+      "gold_outside": 0,
+      "teal_outside": 0,
+      "centroid_css": [
+        74.8,
+        88.5
+      ]
+    },
+    {
+      "file": "probe-fix8-iphone-stage-s1.png",
+      "cream_px": 64788,
+      "bbox_css": [
+        33.3,
+        8.0,
+        130.7,
+        159.7
+      ],
+      "size_css": [
+        97.7,
+        152.0
+      ],
+      "fill_pct": 95.0,
+      "lum_mean": 203.9,
+      "lum_stddev": 12.97,
+      "clipped_frac": 0.0,
+      "gold_outside": 1,
+      "teal_outside": 0,
+      "centroid_css": [
+        71.8,
+        95.7
+      ]
+    },
+    {
+      "file": "probe-fix8-iphone-stage-s2.png",
+      "cream_px": 71058,
+      "bbox_css": [
+        31.7,
+        0.0,
+        133.0,
+        159.7
+      ],
+      "size_css": [
+        101.7,
+        160.0
+      ],
+      "fill_pct": 100.0,
+      "lum_mean": 204.0,
+      "lum_stddev": 12.92,
+      "clipped_frac": 0.0,
+      "gold_outside": 0,
+      "teal_outside": 0,
+      "centroid_css": [
+        74.6,
+        89.0
+      ]
+    },
+    {
+      "file": "probe-fix8-iphone-stage-s3.png",
+      "cream_px": 66655,
+      "bbox_css": [
+        32.7,
+        0.0,
+        129.3,
+        159.7
+      ],
+      "size_css": [
+        97.0,
+        160.0
+      ],
+      "fill_pct": 100.0,
+      "lum_mean": 204.3,
+      "lum_stddev": 13.06,
+      "clipped_frac": 0.0,
+      "gold_outside": 0,
+      "teal_outside": 0,
+      "centroid_css": [
+        72.7,
+        92.5
+      ]
+    },
+    {
+      "file": "probe-fix8-iphone-stage-s4.png",
+      "cream_px": 71972,
+      "bbox_css": [
+        32.7,
+        0.0,
+        137.0,
+        159.7
+      ],
+      "size_css": [
+        104.7,
+        160.0
+      ],
+      "fill_pct": 100.0,
+      "lum_mean": 204.7,
+      "lum_stddev": 13.19,
+      "clipped_frac": 0.0,
+      "gold_outside": 0,
+      "teal_outside": 0,
+      "centroid_css": [
+        75.1,
+        90.2
+      ]
+    }
+  ],
+  "diffs": [
+    {
+      "pair": "s0-s1",
+      "changed_pct": 30.08,
+      "mean_absmax": 32.99
+    },
+    {
+      "pair": "s0-s2",
+      "changed_pct": 7.92,
+      "mean_absmax": 5.26
+    },
+    {
+      "pair": "s0-s3",
+      "changed_pct": 24.83,
+      "mean_absmax": 23.88
+    },
+    {
+      "pair": "s0-s4",
+      "changed_pct": 9.89,
+      "mean_absmax": 7.22
+    },
+    {
+      "pair": "s1-s2",
+      "changed_pct": 29.44,
+      "mean_absmax": 31.69
+    },
+    {
+      "pair": "s1-s3",
+      "changed_pct": 18.01,
+      "mean_absmax": 15.21
+    },
+    {
+      "pair": "s1-s4",
+      "changed_pct": 29.27,
+      "mean_absmax": 30.77
+    },
+    {
+      "pair": "s2-s3",
+      "changed_pct": 23.72,
+      "mean_absmax": 22.49
+    },
+    {
+      "pair": "s2-s4",
+      "changed_pct": 10.08,
+      "mean_absmax": 7.39
+    },
+    {
+      "pair": "s3-s4",
+      "changed_pct": 22.83,
+      "mean_absmax": 21.29
+    }
+  ],
+  "centroid_travel_css": {
+    "dx_range": 3.3,
+    "dy_range": 7.2,
+    "max_pair_dist": 7.8
+  }
+}

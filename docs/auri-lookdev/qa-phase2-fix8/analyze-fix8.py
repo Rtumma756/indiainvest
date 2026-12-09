@@ -30,15 +30,24 @@ def load(p):
     return im, im.load(), im.width, im.height
 
 def cream_mask(px, w, h):
+    """Warm near-neutral ceramic (the body mass). Excludes the
+    saturated hero gradient (green/amber/olive), the amber eyes and
+    the gold circuits. The strict cream test used in fix7 excluded
+    the shadowed ceramic and understated the shading contrast."""
     pts = []
     for y in range(h):
         for x in range(w):
             r, g, b = px[x, y]
-            if r > 180 and g > 160 and b > 130:
+            if r > 120 and g > 110 and b > 80 and (r - b) < 80 and (g - b) < 80:
                 pts.append((x, y))
     return pts
 
 def particle_counts(px, w, h, bbox):
+    """Orbital particles at 0.4 (idle) / 0.7 (thinking) opacity over the
+    dark-green hero gradient — the blend values, not the raw colours:
+    gold ~ (90,111,52), teal ~ (60,135,109). Counted OUTSIDE the figure
+    bbox only. The amber background (R>200) and olive gradient
+    (R-B>80) are excluded by the ranges below."""
     x0, y0, x1, y1 = bbox
     gold = teal = 0
     for y in range(h):
@@ -46,9 +55,9 @@ def particle_counts(px, w, h, bbox):
             if x0 <= x <= x1 and y0 <= y <= y1:
                 continue
             r, g, b = px[x, y]
-            if r > 150 and g > 120 and b < 100 and r - b > 80:
+            if 70 < r < 170 and 85 < g < 150 and 25 < b < 90 and 15 < (r - b) < 70:
                 gold += 1
-            elif g > 180 and b > 170 and r < 160 and g - r > 40:
+            elif g > 120 and b > 85 and r < 110 and (g - r) > 50 and (b - r) > 30:
                 teal += 1
     return gold, teal
 
