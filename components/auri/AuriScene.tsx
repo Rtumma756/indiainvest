@@ -138,11 +138,15 @@ export function AuriScene({
   propState,
   onFirstFrame,
   onController,
+  onGlbReady,
 }: {
   propState: AuriState;
   onFirstFrame: () => void;
   /** Lookdev probe only — GenieFace never passes this. */
   onController?: (c: AuriAnimationController | null) => void;
+  /** Preview diagnostic: fires once the GLB has loaded and the
+   *  controller handles are built (AuriRiggedModel onReady). */
+  onGlbReady?: () => void;
 }) {
   const [controller, setController] = useState<AuriAnimationController | null>(null);
 
@@ -159,6 +163,7 @@ export function AuriScene({
     c.start();
     c.update(0);
     setController(c);
+    onGlbReady?.();
   };
 
   useEffect(() => {

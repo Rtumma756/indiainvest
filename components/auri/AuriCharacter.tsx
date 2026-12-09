@@ -25,6 +25,12 @@ import { AuriScene } from "./AuriScene";
 import type { AuriAnimationController } from "./AuriAnimationController";
 import { AuriSvg } from "../AuriFallback";
 import type { AuriState } from "../../lib/auri";
+import { setAuriDiagLine } from "../../lib/auri-diag";
+
+/** Truncate an error message to fit the visible readout line. */
+function truncErr(msg: string): string {
+  return msg.length > 80 ? `${msg.slice(0, 77)}...` : msg;
+}
 
 /** Hero stage size (px). Desktop AURI column is ~160px; mobile keeps
  *  the centred stack with AURI above the greeting at the same size. */
@@ -57,7 +63,7 @@ function readReducedMotion(): boolean {
  *  throws out of <Canvas> — the boundary swaps in the SVG tier. */
 class AuriErrorBoundary extends Component<{
   fallback: ReactNode;
-  onError: () => void;
+  onError: (error: Error) => void;
   children: ReactNode;
 }> {
   state = { failed: false };
@@ -68,8 +74,10 @@ class AuriErrorBoundary extends Component<{
     // Log the cause: without this, a canvas failure degrades to the SVG
     // tier silently and a UAT cannot tell why (Phase 2 fix round, Dec 9,
     // 2026 — the live Preview showed no canvas and no error anywhere).
+    // Preview diagnostic (Dec 9, 2026): also hand the message to the
+    // visible readout via onError, so a phone screenshot carries it.
     console.error("[AURI] canvas failed, falling back to SVG tier:", error);
-    this.props.onError();
+    this.props.onError(error);
   }
   render(): ReactNode {
     return this.state.failed ? this.props.fallback : this.props.children;
@@ -93,6 +101,14 @@ export default function AuriCharacter({
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
   const [visible, setVisible] = useState(true);
+  // Preview diagnostic (Dec 9, 2026): the phone shows the flat SVG
+  // after 80 s while raw WebGL passes 8/8 on that device, so the
+  // readout must show WHERE the app's own startup stalls — renderer
+  // created? GLB loaded? last error? These flags feed the visible
+  // readout in GenieFace via lib/auri-diag (no behaviour change).
+  const [rendererCreated, setRendererCreated] = useState(false);
+  const [glb, setGlb] = useState<"loading" | "ready">("loading");
+  const [lastError, setLastError] = useState<string | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   // Tier diagnostics (Phase 2 fix round): the rendered tier + reason is
@@ -107,6 +123,19 @@ export default function AuriCharacter({
     tierRef.current = tier;
     console.info(`[AURI] tier=${tier}`);
   }, [tier]);
+
+  // Visible readout (Preview diagnostic): mirror the tier + startup
+  // flags into lib/auri-diag, which GenieFace renders as a text line
+  // under the figure. The bus dedupes identical lines.
+  useEffect(() => {
+    const glbDisp = tier === "canvas" ? glb : "n/a";
+    const diag =
+      `AURI tier=${tier} ready=${ready ? 1 : 0} glb=${glbDisp} ` +
+      `vis=${visible ? 1 : 0} renderer=${rendererCreated ? 1 : 0} ` +
+      `chunk=loaded err=${lastError ? truncErr(lastError) : "—"}`;
+    setAuriDiagLine(diag);
+    console.info(`[AURI] diag ${diag}`);
+  }, [tier, ready, glb, visible, rendererCreated, lastError]);
 
   // Pause rendering offscreen (IntersectionObserver) and when the tab
   // is hidden (visibilitychange) — the Phase 1 GPU discipline, as
@@ -156,24 +185,37 @@ export default function AuriCharacter({
       role="img"
       aria-label="AURI"
     >
-      <AuriErrorBoundary fallback={svgTier} onError={() => setFailed(true)}>
+      <AuriErrorBoundary
+        fallback={svgTier}
+        onError={(e) => {
+          setFailed(true);
+          setLastError(e instanceof Error ? e.message : String(e));
+        }}
+      >
         <Canvas
           dpr={dpr}
           frameloop={visible ? "always" : "never"}
           gl={{ antialias: true, alpha: true, powerPreference: "low-power" }}
           camera={{ fov: 34, position: [0, 0.2, 10.0] }}
           onCreated={({ gl }) => {
+            setRendererCreated(true);
             gl.toneMapping = THREE.NeutralToneMapping; // preserves amber saturation better than ACES
             gl.toneMappingExposure = 1.25; // brighter ceramic — pearl, not grey
             // A lost context falls back to the SVG tier — never a black box.
             gl.domElement.addEventListener("webglcontextlost", (e) => {
               e.preventDefault();
               setFailed(true);
+              setLastError("webglcontextlost");
             });
           }}
           style={{ width: stageSize, height: stageSize, display: "block", position: "relative", zIndex: 1 }}
         >
-          <AuriScene propState={state} onFirstFrame={() => setReady(true)} onController={onController} />
+          <AuriScene
+            propState={state}
+            onFirstFrame={() => setReady(true)}
+            onController={onController}
+            onGlbReady={() => setGlb("ready")}
+          />
         </Canvas>
       </AuriErrorBoundary>
       {/* Loading cover: animates (bob + blink + glow) so the 19–33 s

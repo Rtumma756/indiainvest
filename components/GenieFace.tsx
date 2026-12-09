@@ -27,19 +27,38 @@
  * and Talk turns stay ephemeral (in-memory only, never persisted).
  */
 import dynamic from "next/dynamic";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLang } from "./LanguageProvider";
 import { mapGenieFaceStateToAuri } from "../lib/auri";
+import {
+  getAuriDiagLine,
+  setAuriDiagLine,
+  subscribeAuriDiag,
+} from "../lib/auri-diag";
 
 /** AURI loads lazily (ssr: false) so Three.js never touches the
  *  initial bundle; the host component imports three itself, inside
  *  its chunk. While the chunk loads, the mascot slot stays empty
  *  (fixed 160px, no layout shift) — the SVG tier inside
- *  AuriCharacter.tsx covers the loading and fallback states. */
-const Auri = dynamic(() => import("./auri/AuriCharacter"), {
-  ssr: false,
-  loading: () => <span aria-hidden="true" />,
-});
+ *  AuriCharacter.tsx covers the loading and fallback states.
+ *
+ *  Preview diagnostic (Dec 9, 2026): if the chunk import itself
+ *  rejects, record it on the diag bus and render nothing for the
+ *  mascot — the visible readout in GenieFace below still shows the
+ *  failure, so a phone screenshot carries the cause instead of a
+ *  blank slot. The branch is Preview-only and never merges. */
+const Auri = dynamic(
+  () =>
+    import("./auri/AuriCharacter").catch((e: unknown) => {
+      const msg = e instanceof Error ? e.message : String(e);
+      setAuriDiagLine(`AURI chunk=FAILED tier=— ready=0 glb=n/a vis=1 renderer=0 err=${msg.slice(0, 80)}`);
+      return { default: () => null };
+    }),
+  {
+    ssr: false,
+    loading: () => <span aria-hidden="true" />,
+  },
+);
 
 export type GenieFaceState =
   | "idle"
@@ -66,6 +85,13 @@ export default function GenieFace(props: {
   const { lang, setLang, t } = useLang();
   const [text, setText] = useState("");
   const { state, ready } = props;
+  // Preview diagnostic (Dec 9, 2026): visible AURI startup readout —
+  // tier / ready / GLB / visibility / renderer / chunk / last error —
+  // rendered under the figure in every tier, so a phone screenshot
+  // carries the cause. AuriCharacter reports via lib/auri-diag; the
+  // bus starts at "chunk=loading" until the chunk reports in.
+  const [auriDiag, setAuriDiag] = useState(() => getAuriDiagLine());
+  useEffect(() => subscribeAuriDiag(setAuriDiag), []);
 
   const submitText = () => {
     const q = text.trim();
@@ -112,6 +138,29 @@ export default function GenieFace(props: {
             <span className="genie-face-dot" data-testid="genie-ready-dot" title={t("genieResearchReady")} />
           )}
           <Auri state={mapGenieFaceStateToAuri(state)} size="hero" />
+          {/* Preview diagnostic readout (Dec 9, 2026): tiny startup
+              line under the figure — tier / ready / GLB / visibility /
+              renderer / chunk / last error. Renders in every tier so
+              a phone screenshot always shows it. Preview-only. */}
+          <div
+            data-testid="auri-diag"
+            aria-label="AURI diagnostic"
+            style={{
+              fontSize: 11,
+              fontFamily: "monospace",
+              lineHeight: 1.35,
+              color: "#fff",
+              background: "rgba(0,0,0,0.45)",
+              padding: "2px 6px",
+              borderRadius: 4,
+              marginTop: 4,
+              maxWidth: 220,
+              overflowWrap: "anywhere",
+              textAlign: "center",
+            }}
+          >
+            {auriDiag}
+          </div>
         </div>
 
         <div className="genie-hero-copy">
