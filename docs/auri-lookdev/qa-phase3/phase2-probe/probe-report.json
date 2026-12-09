@@ -1,0 +1,484 @@
+{
+  "states": {
+    "idle": {
+      "state": "idle",
+      "oneShot": null,
+      "runningActions": [
+        "idle@1"
+      ],
+      "frame": 86
+    },
+    "listening": {
+      "state": "listening",
+      "oneShot": null,
+      "runningActions": [
+        "listening@1"
+      ],
+      "frame": 125
+    },
+    "thinking": {
+      "state": "thinking",
+      "oneShot": null,
+      "runningActions": [
+        "thinking@1"
+      ],
+      "frame": 162
+    },
+    "researching": {
+      "state": "researching",
+      "oneShot": null,
+      "runningActions": [
+        "researching@1"
+      ],
+      "frame": 202
+    },
+    "speaking": {
+      "state": "speaking",
+      "oneShot": null,
+      "runningActions": [
+        "speaking@1"
+      ],
+      "frame": 244
+    },
+    "explaining": {
+      "state": "explaining",
+      "oneShot": null,
+      "runningActions": [
+        "explaining@1"
+      ],
+      "frame": 281
+    },
+    "sleeping": {
+      "state": "sleeping",
+      "oneShot": null,
+      "runningActions": [
+        "idle@1"
+      ],
+      "frame": 320
+    },
+    "greeting": {
+      "midOneShot": "greeting",
+      "midDissolve": 0,
+      "midRunning": [
+        "greeting@1"
+      ],
+      "endState": "sleeping",
+      "endOneShot": null,
+      "endDissolve": 0,
+      "endRunning": [
+        "idle@1"
+      ]
+    },
+    "positive": {
+      "midOneShot": "positive",
+      "midDissolve": 0,
+      "midRunning": [
+        "positive@1"
+      ],
+      "endState": "sleeping",
+      "endOneShot": null,
+      "endDissolve": 0,
+      "endRunning": [
+        "idle@1"
+      ]
+    },
+    "negative": {
+      "midOneShot": "negative",
+      "midDissolve": 0,
+      "midRunning": [
+        "negative@1"
+      ],
+      "endState": "sleeping",
+      "endOneShot": null,
+      "endDissolve": 0,
+      "endRunning": [
+        "idle@1"
+      ]
+    },
+    "error": {
+      "midOneShot": "error",
+      "midDissolve": 0,
+      "midRunning": [
+        "error@1"
+      ],
+      "endState": "sleeping",
+      "endOneShot": null,
+      "endDissolve": 0,
+      "endRunning": [
+        "idle@1"
+      ]
+    },
+    "goodbye": {
+      "midOneShot": "goodbye",
+      "midDissolve": 0.55,
+      "midRunning": [
+        "goodbye@1"
+      ],
+      "endState": "sleeping",
+      "endOneShot": null,
+      "endDissolve": 0.02,
+      "endRunning": [
+        "idle@1"
+      ]
+    }
+  },
+  "events": {
+    "greetingOnMount": {
+      "state": "idle",
+      "oneShot": "greeting"
+    },
+    "crossfadeTrajectory": [
+      "listening@0.83 + thinking@0.17",
+      "listening@0.83 + thinking@0.17",
+      "listening@0.83 + thinking@0.17",
+      "listening@0.83 + thinking@0.17",
+      "listening@0.83 + thinking@0.17",
+      "listening@0.6 + thinking@0.4",
+      "listening@0.6 + thinking@0.4",
+      "listening@0.44 + thinking@0.56",
+      "listening@0.27 + thinking@0.73",
+      "listening@0.1 + thinking@0.9",
+      "thinking@1",
+      "thinking@1",
+      "thinking@1",
+      "thinking@1"
+    ],
+    "sleepingBlink": {
+      "blinkL": 1,
+      "blinkR": 1
+    },
+    "arc": [
+      {
+        "label": "session-opened",
+        "state": "idle",
+        "oneShot": null,
+        "dissolve": 0
+      },
+      {
+        "label": "listening",
+        "state": "listening",
+        "oneShot": null,
+        "dissolve": 0
+      },
+      {
+        "label": "user-turn",
+        "state": "listening",
+        "oneShot": null,
+        "dissolve": 0
+      },
+      {
+        "label": "thinking",
+        "state": "thinking",
+        "oneShot": null,
+        "dissolve": 0
+      },
+      {
+        "label": "researching",
+        "state": "researching",
+        "oneShot": null,
+        "dissolve": 0
+      },
+      {
+        "label": "tool-finished-thinking",
+        "state": "thinking",
+        "oneShot": null,
+        "dissolve": 0
+      },
+      {
+        "label": "speaking-explaining",
+        "state": "explaining",
+        "oneShot": null,
+        "dissolve": 0
+      },
+      {
+        "label": "listening-again",
+        "state": "listening",
+        "oneShot": null,
+        "dissolve": 0
+      },
+      {
+        "label": "research-ready-positive",
+        "state": "listening",
+        "oneShot": null,
+        "dissolve": 0
+      },
+      {
+        "label": "warning-error",
+        "state": "listening",
+        "oneShot": "error",
+        "dissolve": 0
+      },
+      {
+        "label": "goodbye-mid",
+        "state": "thinking",
+        "oneShot": "goodbye",
+        "dissolve": 0.89
+      },
+      {
+        "label": "goodbye-end",
+        "state": "thinking",
+        "oneShot": null,
+        "dissolve": 0
+      },
+      {
+        "label": "sleeping",
+        "state": "sleeping",
+        "oneShot": null,
+        "dissolve": 0
+      },
+      {
+        "label": "wake",
+        "state": "thinking",
+        "oneShot": "greeting",
+        "dissolve": 0
+      }
+    ]
+  },
+  "speech": {
+    "oscillator": {
+      "samples": [
+        {
+          "mouth": 0.971,
+          "rms": 0.2085,
+          "path": "cloud-tts"
+        },
+        {
+          "mouth": 1,
+          "rms": 0.6183,
+          "path": "cloud-tts"
+        },
+        {
+          "mouth": 1,
+          "rms": 0.2767,
+          "path": "cloud-tts"
+        },
+        {
+          "mouth": 1,
+          "rms": 0.4248,
+          "path": "cloud-tts"
+        },
+        {
+          "mouth": 1,
+          "rms": 0.6201,
+          "path": "cloud-tts"
+        },
+        {
+          "mouth": 1,
+          "rms": 0.6171,
+          "path": "cloud-tts"
+        },
+        {
+          "mouth": 0.882,
+          "rms": 0.1499,
+          "path": "cloud-tts"
+        },
+        {
+          "mouth": 1,
+          "rms": 0.6269,
+          "path": "cloud-tts"
+        },
+        {
+          "mouth": 0.811,
+          "rms": 0.1042,
+          "path": "cloud-tts"
+        },
+        {
+          "mouth": 1,
+          "rms": 0.4115,
+          "path": "cloud-tts"
+        },
+        {
+          "mouth": 1,
+          "rms": 0.6261,
+          "path": "cloud-tts"
+        },
+        {
+          "mouth": 0.89,
+          "rms": 0.197,
+          "path": "cloud-tts"
+        },
+        {
+          "mouth": 1,
+          "rms": 0.5389,
+          "path": "cloud-tts"
+        },
+        {
+          "mouth": 1,
+          "rms": 0.6065,
+          "path": "cloud-tts"
+        }
+      ],
+      "mouthMax": 1,
+      "mouthMean": 0.968,
+      "mouthStd": 0.059,
+      "rmsMax": 0.6269,
+      "rmsSamples": 14,
+      "mouthAfterStop": 0
+    },
+    "words": {
+      "samples": [
+        {
+          "mouth": 0.654,
+          "visMax": 0.698,
+          "path": "speech-synthesis"
+        },
+        {
+          "mouth": 0.066,
+          "visMax": 0.297,
+          "path": null
+        },
+        {
+          "mouth": 0.007,
+          "visMax": 0,
+          "path": null
+        },
+        {
+          "mouth": 0,
+          "visMax": 0,
+          "path": null
+        },
+        {
+          "mouth": 0,
+          "visMax": 0,
+          "path": null
+        },
+        {
+          "mouth": 0,
+          "visMax": 0,
+          "path": null
+        },
+        {
+          "mouth": 0,
+          "visMax": 0,
+          "path": null
+        },
+        {
+          "mouth": 0,
+          "visMax": 0,
+          "path": null
+        },
+        {
+          "mouth": 0,
+          "visMax": 0,
+          "path": null
+        },
+        {
+          "mouth": 0,
+          "visMax": 0,
+          "path": null
+        },
+        {
+          "mouth": 0,
+          "visMax": 0,
+          "path": null
+        },
+        {
+          "mouth": 0,
+          "visMax": 0,
+          "path": null
+        },
+        {
+          "mouth": 0,
+          "visMax": 0,
+          "path": null
+        },
+        {
+          "mouth": 0,
+          "visMax": 0,
+          "path": null
+        },
+        {
+          "mouth": 0,
+          "visMax": 0,
+          "path": null
+        },
+        {
+          "mouth": 0,
+          "visMax": 0,
+          "path": null
+        }
+      ],
+      "mouthMax": 0.654,
+      "visMax": 0.698
+    }
+  },
+  "hero": {
+    "browsing": {
+      "mascotClass": "genie-hero-mascot genie-hero-mascot-mini",
+      "hasDiag": false,
+      "hasCanvas": true,
+      "tier": "canvas"
+    },
+    "panelOpen": {
+      "mascotClass": "genie-hero-mascot",
+      "panelOpen": true,
+      "panelText": " Genie⟲—✕ModeAskResearchLanguageEnglishతెలుగుગુજરાતીBrowser voice🎙️Mic denied — not listening Live voice isn't set up y"
+    },
+    "consoleErrors": [
+      "WARN: THREE.Clock: This module has been deprecated. Please use THREE.Timer instead."
+    ],
+    "failedResponses": []
+  },
+  "consoleErrors": [
+    "WARN: THREE.Clock: This module has been deprecated. Please use THREE.Timer instead.",
+    "WARN: [AURI] analyser unavailable mid-speech — TIME_ENVELOPE_FALLBACK"
+  ],
+  "failedResponses": [],
+  "jsTransfers": [
+    {
+      "url": "310vm2bl3xxpt.js",
+      "transfer": 2270,
+      "decoded": 5364
+    },
+    {
+      "url": "2whg2n5r_t_s1.js",
+      "transfer": 9159,
+      "decoded": 33580
+    },
+    {
+      "url": "39_j1bdzreq0m.js",
+      "transfer": 72052,
+      "decoded": 229288
+    },
+    {
+      "url": "turbopack-2u1d16houkiyo.js",
+      "transfer": 4205,
+      "decoded": 9974
+    },
+    {
+      "url": "3qfy96eoyh-ek.js",
+      "transfer": 3815,
+      "decoded": 13994
+    },
+    {
+      "url": "2pdavqnl1f8l_.js",
+      "transfer": 45654,
+      "decoded": 164984
+    },
+    {
+      "url": "0yl7h5--lhu14.js",
+      "transfer": 5457,
+      "decoded": 14377
+    },
+    {
+      "url": "19n-dqce1h0lh.js",
+      "transfer": 2010,
+      "decoded": 6633
+    },
+    {
+      "url": "2yfbilphd0rvb.js",
+      "transfer": 188043,
+      "decoded": 749224
+    },
+    {
+      "url": "31w5lb_jc_652.js",
+      "transfer": 79007,
+      "decoded": 252343
+    },
+    {
+      "url": "draco_wasm_wrapper.js",
+      "transfer": 12048,
+      "decoded": 58456
+    }
+  ]
+}

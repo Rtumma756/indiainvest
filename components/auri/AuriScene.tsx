@@ -104,8 +104,12 @@ function AuriParticles({ controller }: { controller: AuriAnimationController | n
   useFrame((_, dt) => {
     if (!ref.current) return;
     const burst = controller?.particleBurstPublic ?? 0;
+    const dissolve = controller?.dissolve ?? 0;
+    // Goodbye dissolve: the orbital particles are the gold the figure
+    // dissolves INTO, so they flare with the burst — then fade with
+    // the figure as the dissolve completes.
     const opacity = controller
-      ? Math.max(controller.particleOpacity, burst * 0.9)
+      ? Math.max(controller.particleOpacity, burst * 0.9) * (1 - dissolve * 0.85)
       : 0;
     material.opacity = opacity;
     const speed = 0.15 + burst * 1.2;

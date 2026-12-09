@@ -23,6 +23,7 @@ import { fetchMarketNewsCached } from "../../lib/market-news-client";
 import type { MarketNewsResult } from "../../lib/market-news";
 import Genie from "../../components/Genie";
 import GenieFace, { type GenieChipAction, type GenieFaceState } from "../../components/GenieFace";
+import { emitAuriEvent } from "../../lib/auri-events";
 import type { AnswerLinkView } from "../../lib/genie-links";
 import { marketStatus, MARKET_HOURS, NSE_HOLIDAYS_2026, NSE_WEEKEND_FESTIVALS_2026 } from "../../lib/holidays";
 import { inr, inr0, mcapCr, pct, num } from "../../lib/format";
@@ -822,6 +823,28 @@ function App() {
   }, [stocks]);
 
   const regime = useMemo(() => computeRegime(stocks), [stocks]);
+  // AURI Phase 2 (Phase 3 redesign): the mascot reacts to REAL
+  // market-regime flips — Risk-on → positive one-shot, Risk-off →
+  // negative one-shot — via the `market-signal` event
+  // (lib/auri-events.ts). Mount-guarded: the initial regime never
+  // fires (no "change" has happened); only a flip on a later data
+  // refresh does. Mixed / No data never fires.
+  const prevRegimeRef = useRef<string | null>(null);
+  useEffect(() => {
+    const label = regime.label;
+    const prev = prevRegimeRef.current;
+    prevRegimeRef.current = label;
+    if (prev === null) return;
+    const wasOn = prev.startsWith("Risk-on");
+    const isOn = label.startsWith("Risk-on");
+    const wasOff = prev.startsWith("Risk-off");
+    const isOff = label.startsWith("Risk-off");
+    if (!wasOn && isOn) {
+      emitAuriEvent({ type: "market-signal", sentiment: "positive", source: "regime" });
+    } else if (!wasOff && isOff) {
+      emitAuriEvent({ type: "market-signal", sentiment: "negative", source: "regime" });
+    }
+  }, [regime.label]);
   // Hard rule (assessment §2D): never display a confident buy signal
   // when the underlying data is incomplete or stale. Sample fallback
   // or under half the universe -> withheld (no signal cards at all);
@@ -1018,7 +1041,7 @@ function App() {
               compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare}
               lang={lang} minRR={minRR} watchlists={watchlists} firedAlerts={firedAlerts}
               onViewWatchlists={() => setView("watchlists")}
-              genieFaceState={genieFaceState} genieReady={genieReady}
+              genieFaceState={genieFaceState} genieReady={genieReady} genieOpen={genieOpen}
               onGenieMic={handleGenieMic} onGenieChip={handleGenieChip} onGenieText={handleGenieText}
             />
           )}
@@ -1185,6 +1208,10 @@ function DashboardView(props: {
   // Genie-first home hero (Dec 8, 2026): the mascot is Genie's face.
   genieFaceState: GenieFaceState;
   genieReady: boolean;
+  /** Whether the Genie panel is open — the mascot expands in the
+   *  hero while true, minimizes into a floating assistant while
+   *  false (Phase 3 redesign, Phase 2). */
+  genieOpen: boolean;
   onGenieMic: () => void;
   onGenieChip: (action: GenieChipAction) => void;
   onGenieText: (text: string) => void;
@@ -1196,6 +1223,7 @@ function DashboardView(props: {
       <GenieFace
         state={props.genieFaceState}
         ready={props.genieReady}
+        panelOpen={props.genieOpen}
         dataAsOf={props.dataAsOf}
         onMic={props.onGenieMic}
         onChip={props.onGenieChip}

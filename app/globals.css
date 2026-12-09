@@ -605,8 +605,30 @@ html[data-reduce-motion="true"] .genie-face-orbit, html[data-reduce-motion="true
  * greeting + sub + controls right — the TEMPLATES.md hero pattern
  * (visual beside headline). The hero gradient itself is unchanged. */
 .genie-hero-row { display: flex; flex-direction: column; align-items: center; }
-.genie-hero-mascot { position: relative; width: 160px; height: 160px; flex-shrink: 0; margin: 0.25rem auto 0.75rem; }
+.genie-hero-mascot { position: relative; width: 160px; height: 160px; flex-shrink: 0; margin: 0.25rem auto 0.75rem; transition: width .3s ease, height .3s ease; }
 .genie-hero-mascot canvas { display: block; }
+/* Minimized floating assistant (Phase 3 redesign, Phase 2): while the
+ * user browses with the Genie panel closed, the mascot is a 76px
+ * circular assistant fixed bottom-right, above the Ask Genie fab
+ * (fab: bottom 16px; panel, when open, sits at bottom 76px). Same
+ * canvas instance as the hero figure — only the wrapper moves. The
+ * ready-dot keeps its absolute position inside the wrapper. */
+.genie-hero-mascot-mini {
+  position: fixed;
+  right: 16px;
+  bottom: 92px;
+  z-index: 1030;
+  width: 76px;
+  height: 76px;
+  margin: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 35%, rgba(255, 250, 235, 0.96), rgba(233, 220, 190, 0.92));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+}
+@media (max-width: 767px) {
+  .genie-hero-mascot-mini { right: 12px; bottom: 84px; }
+}
 .genie-hero-copy { width: 100%; }
 /* The hero drop shadow is the PANEL's shadow — it frames the panel
  * below the gradient; it does not shadow the figure's own silhouette.

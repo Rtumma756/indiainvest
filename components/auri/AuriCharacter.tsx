@@ -1,4 +1,5 @@
-// components/auri/AuriCharacter.tsx — R3F Canvas host (Phase 2).
+// components/auri/AuriCharacter.tsx — R3F Canvas host (Phase 3 redesign,
+// Phase 2: v3 rig).
 // Replaces Auri.tsx as the hero host. Owns: tier switching, first-frame
 // SVG cover, DPR caps, pause offscreen/hidden, context-lost fallback.
 //
@@ -12,9 +13,15 @@
 //      first 3D frame is ready.
 //
 // Lazy loading: this component is loaded from GenieFace with
-// next/dynamic({ ssr: false }), and `three`, `@react-three/fiber` and
-// `@react-three/drei` are imported only inside this chunk — nothing 3D
-// in the initial bundle. The GLB fetches only when the chunk mounts.
+// next/dynamic({ ssr: false }), and `three` and `@react-three/fiber`
+// are imported only inside this chunk — nothing 3D in the initial
+// bundle. The GLB fetches only when the chunk mounts. (drei was
+// dropped in Phase 2 — the v3 loader uses plain GLTFLoader.)
+//
+// NO visible diagnostics: the hero/production path renders no
+// renderer diagnostics or debug information (Phase 2 brief §6). Tier
+// and startup failures are logged to the console only; the
+// diagnostic readout lives ONLY on /auri-v3-preview.
 
 "use client";
 
@@ -25,15 +32,11 @@ import { AuriScene } from "./AuriScene";
 import type { AuriAnimationController } from "./AuriAnimationController";
 import { AuriSvg } from "../AuriFallback";
 import type { AuriState } from "../../lib/auri";
-import { setAuriDiagLine } from "../../lib/auri-diag";
-
-/** Truncate an error message to fit the visible readout line. */
-function truncErr(msg: string): string {
-  return msg.length > 80 ? `${msg.slice(0, 77)}...` : msg;
-}
 
 /** Hero stage size (px). Desktop AURI column is ~160px; mobile keeps
- *  the centred stack with AURI above the greeting at the same size. */
+ *  the centred stack with AURI above the greeting at the same size.
+ *  The minimized floating assistant renders at 76px and the
+ *  diagnostic page at 480px — both pass `size` explicitly. */
 export const AURI_HERO_SIZE = 160;
 
 /** The app's single source of truth for reduced motion is the
@@ -86,36 +89,30 @@ class AuriErrorBoundary extends Component<{
 
 export default function AuriCharacter({
   state,
-  size = "hero",
+  size = AURI_HERO_SIZE,
   onController,
 }: {
   state: AuriState;
-  size?: "hero";
+  /** Stage size in px (hero 160, minimized floating assistant 76,
+   *  diagnostic page 480). The canvas resizes with its wrapper. */
+  size?: number;
   /** Lookdev probe only — GenieFace never passes this. */
   onController?: (c: AuriAnimationController | null) => void;
 }) {
-  const stageSize = { hero: AURI_HERO_SIZE }[size];
+  const stageSize = size;
   // Reduced motion is decided once, before any WebGL work: the SVG
   // tier takes over and the canvas never mounts.
   const [reducedMotion] = useState(readReducedMotion);
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
   const [visible, setVisible] = useState(true);
-  // Preview diagnostic (Dec 9, 2026): the phone shows the flat SVG
-  // after 80 s while raw WebGL passes 8/8 on that device, so the
-  // readout must show WHERE the app's own startup stalls — renderer
-  // created? GLB loaded? last error? These flags feed the visible
-  // readout in GenieFace via lib/auri-diag (no behaviour change).
-  const [rendererCreated, setRendererCreated] = useState(false);
-  const [glb, setGlb] = useState<"loading" | "ready">("loading");
-  const [lastError, setLastError] = useState<string | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
 
-  // Tier diagnostics (Phase 2 fix round): the rendered tier + reason is
-  // logged once per change and exposed as data-auri-tier, so a UAT can
-  // tell "SVG because reduced-motion" apart from "SVG because the canvas
-  // failed" from the DOM alone. Before this fix the low-end gate could
-  // silently swap in the SVG tier with no signal anywhere.
+  // Tier diagnostics: the rendered tier + reason is logged once per
+  // change (console only — no visible readout on the hero path) and
+  // exposed as data-auri-tier, so a UAT can tell "SVG because
+  // reduced-motion" apart from "SVG because the canvas failed" from
+  // the DOM alone.
   const tier = reducedMotion ? "svg-reduced-motion" : failed ? "svg-failed" : "canvas";
   const tierRef = useRef<string | null>(null);
   useEffect(() => {
@@ -123,19 +120,6 @@ export default function AuriCharacter({
     tierRef.current = tier;
     console.info(`[AURI] tier=${tier}`);
   }, [tier]);
-
-  // Visible readout (Preview diagnostic): mirror the tier + startup
-  // flags into lib/auri-diag, which GenieFace renders as a text line
-  // under the figure. The bus dedupes identical lines.
-  useEffect(() => {
-    const glbDisp = tier === "canvas" ? glb : "n/a";
-    const diag =
-      `AURI tier=${tier} ready=${ready ? 1 : 0} glb=${glbDisp} ` +
-      `vis=${visible ? 1 : 0} renderer=${rendererCreated ? 1 : 0} ` +
-      `chunk=loaded err=${lastError ? truncErr(lastError) : "—"}`;
-    setAuriDiagLine(diag);
-    console.info(`[AURI] diag ${diag}`);
-  }, [tier, ready, glb, visible, rendererCreated, lastError]);
 
   // Pause rendering offscreen (IntersectionObserver) and when the tab
   // is hidden (visibilitychange) — the Phase 1 GPU discipline, as
@@ -163,7 +147,7 @@ export default function AuriCharacter({
       role="img"
       aria-label="AURI"
     >
-      <AuriSvg size={132} animated={!reducedMotion} />
+      <AuriSvg size={Math.max(48, stageSize - 28)} animated={!reducedMotion} />
     </div>
   );
 
@@ -188,8 +172,8 @@ export default function AuriCharacter({
       <AuriErrorBoundary
         fallback={svgTier}
         onError={(e) => {
+          console.error("[AURI] canvas failed, falling back to SVG tier:", e);
           setFailed(true);
-          setLastError(e instanceof Error ? e.message : String(e));
         }}
       >
         <Canvas
@@ -198,14 +182,12 @@ export default function AuriCharacter({
           gl={{ antialias: true, alpha: true, powerPreference: "low-power" }}
           camera={{ fov: 34, position: [0, 0.2, 9.7] }}
           onCreated={({ gl }) => {
-            setRendererCreated(true);
             gl.toneMapping = THREE.NeutralToneMapping; // preserves amber saturation better than ACES
             gl.toneMappingExposure = 1.0; // fix8 F2: 1.25 washed the pearl to uniform cream
             // A lost context falls back to the SVG tier — never a black box.
             gl.domElement.addEventListener("webglcontextlost", (e) => {
               e.preventDefault();
               setFailed(true);
-              setLastError("webglcontextlost");
             });
           }}
           style={{ width: stageSize, height: stageSize, display: "block", position: "relative", zIndex: 1 }}
@@ -214,7 +196,6 @@ export default function AuriCharacter({
             propState={state}
             onFirstFrame={() => setReady(true)}
             onController={onController}
-            onGlbReady={() => setGlb("ready")}
           />
         </Canvas>
       </AuriErrorBoundary>
@@ -225,7 +206,7 @@ export default function AuriCharacter({
           the cover never animates against a motion preference. */}
       {!ready && (
         <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }} aria-hidden="true">
-          <AuriSvg size={132} animated={true} />
+          <AuriSvg size={Math.max(48, stageSize - 28)} animated={true} />
         </div>
       )}
     </div>

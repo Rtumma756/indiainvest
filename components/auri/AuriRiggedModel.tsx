@@ -1,51 +1,54 @@
-// components/auri/AuriRiggedModel.tsx — thin GLB loader for the Phase 2 rig.
+// components/auri/AuriRiggedModel.tsx — thin GLB loader for the v3 rig.
 //
-// Loads public/auri/auri.glb with GLTFLoader + DRACOLoader (NOT the
-// Phase 0 minimal reader — this GLB is Draco-compressed). The Draco
-// decoder WASM lives same-origin at public/draco/ and loads only with
-// this lazy chunk. Granular drei import: only `useGLTF`.
+// Loads public/auri/auri-v3.glb (Draco, 240,840 B) with three's
+// GLTFLoader via fiber's useLoader — NO drei (Phase 3 redesign,
+// Phase 2 bundle lever: drei is no longer imported anywhere; the
+// useGLTF convenience was its only use). The Draco decoder WASM lives
+// same-origin at public/draco/ and is fetched lazily, only when this
+// chunk mounts and the GLB loads — never in the initial bundle.
 //
 // After load it hands the controller (AuriAnimationController) the
-// handles: mixer, clips by name, the AuriHead morph mesh, one cloned
-// gold material per circuit mesh (the GLB shares one AuriGold material,
-// so THINKING's staggered illumination needs per-circuit clones), and
-// the unlit eye material (toneMapped = false, Phase 1 D1).
+// handles: mixer, clips by name, the three morph meshes (eyes L/R,
+// mouth), the unlit eye material (toneMapped = false, Phase 1 D1),
+// one cloned emerald material per chest bar + disc (THINKING's
+// staggered illumination needs per-mesh clones — the GLB shares one
+// AuriEmerald material), the cloned antenna-tip material (thinking
+// pulse), and every unique scene material with its base opacity (the
+// goodbye dissolve fades them all).
 //
-// Procedural dot-nodes (RIG-NOTES: not in the GLB) are sampled from the
-// circuit tube geometry and parented to the bones, so they follow the
-// skeleton exactly.
+// The v3 rig has no circuit tubes and no dot-nodes (the Phase 2
+// AuriCircuit_* meshes do not exist in auri-v3.glb); the chest bars +
+// disc are their equivalent. The holo panel (AuriHoloPanel) is
+// clip-driven — every clip keys its scale — so the controller does
+// not own it. Framing is baked into the GLB build transform
+// (Phase 1 BUILD-REPORT), so the model sits at the origin with no
+// host offset.
 
 import { useEffect, useMemo } from "react";
-import { useGLTF } from "@react-three/drei";
+import { useLoader } from "@react-three/fiber";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import * as THREE from "three";
 import type { AuriRigHandles } from "./AuriAnimationController";
 
-const GLB_URL = "/auri/auri.glb";
+const GLB_URL = "/auri/auri-v3.glb";
 const DRACO_PATH = "/draco/";
 
-const CIRCUIT_PREFIXES = ["AuriCircuit_", "AuriHeadCircuit_"];
-const isCircuitMesh = (name: string): boolean =>
-  CIRCUIT_PREFIXES.some((p) => name.startsWith(p));
-
-/** Dot-node placement: which circuit meshes get a node, and which bone
- *  carries it (head circuits ride the Head bone, body circuits the
- *  SpineBase bone). The node sits on a sampled tube vertex. */
-const DOT_NODES: { mesh: string; bone: string }[] = [
-  { mesh: "AuriHeadCircuit_02", bone: "Head" },
-  { mesh: "AuriHeadCircuit_05", bone: "Head" },
-  { mesh: "AuriHeadCircuit_07", bone: "Head" },
-  { mesh: "AuriCircuit_02", bone: "SpineBase" },
-  { mesh: "AuriCircuit_04", bone: "SpineBase" },
-  { mesh: "AuriCircuit_06", bone: "SpineBase" },
-  { mesh: "AuriCircuit_07", bone: "SpineBase" },
-];
+const CHEST_BAR_NAMES = ["AuriChestBar_1", "AuriChestBar_2", "AuriChestBar_3", "AuriChestDisc"];
 
 export function AuriRiggedModel({
   onReady,
 }: {
   onReady: (handles: AuriRigHandles) => void;
 }) {
-  const { scene, animations } = useGLTF(GLB_URL, DRACO_PATH);
+  // The extension callback configures the Draco decoder on the loader
+  // R3F creates for this URL. The decoder JS is inside this lazy
+  // chunk; the WASM itself is fetched from /draco/ at load time.
+  const { scene, animations } = useLoader(GLTFLoader, GLB_URL, (loader) => {
+    const draco = new DRACOLoader();
+    draco.setDecoderPath(DRACO_PATH);
+    loader.setDRACOLoader(draco);
+  });
 
   const handles = useMemo(() => {
     const disposables: { dispose(): void }[] = [];
@@ -54,79 +57,70 @@ export function AuriRiggedModel({
 
     const mixer = new THREE.AnimationMixer(scene);
 
-    let morphMesh: THREE.Mesh | null = null;
+    let eyeL: THREE.Mesh | null = null;
+    let eyeR: THREE.Mesh | null = null;
+    let mouth: THREE.Mesh | null = null;
     let eyeMaterial: THREE.MeshBasicMaterial | null = null;
-    const circuitMaterials: THREE.MeshStandardMaterial[] = [];
-    const circuitMeshes: THREE.Mesh[] = [];
+    const chestBarMaterials: THREE.MeshStandardMaterial[] = [];
+    let antennaTipMaterial: THREE.MeshStandardMaterial | null = null;
+    const fadeSeen = new Set<THREE.Material>();
+    const fadeMaterials: { material: THREE.Material; baseOpacity: number }[] = [];
 
     scene.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
-      if (obj.name === "AuriHead") morphMesh = obj;
+      if (obj.name === "AuriEye_L") eyeL = obj;
+      if (obj.name === "AuriEye_R") eyeR = obj;
+      if (obj.name === "AuriMouth") mouth = obj;
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
+        if (!fadeSeen.has(m)) {
+          fadeSeen.add(m);
+          fadeMaterials.push({
+            material: m,
+            baseOpacity: (m as THREE.Material & { opacity?: number }).opacity ?? 1,
+          });
+        }
         // Eye material: unlit amber (KHR_materials_unlit) — toneMapped
-        // false or Neutral tone mapping dulls it (Phase 1 D1).
-        if (obj.name.startsWith("AuriEye_") && m instanceof THREE.MeshBasicMaterial) {
+        // false or Neutral tone mapping dulls it (Phase 1 D1). Both
+        // eyes share the one material; brightness applies to both.
+        if ((obj.name === "AuriEye_L" || obj.name === "AuriEye_R") && m instanceof THREE.MeshBasicMaterial) {
           m.toneMapped = false;
           eyeMaterial = m;
         }
-        // One cloned gold material per circuit mesh, so the controller
-        // can light them staggered in THINKING.
-        if (isCircuitMesh(obj.name) && m instanceof THREE.MeshStandardMaterial) {
+        // One cloned emerald material per chest bar / disc, so the
+        // controller can light them staggered in THINKING.
+        if (CHEST_BAR_NAMES.includes(obj.name) && m instanceof THREE.MeshStandardMaterial) {
           const clone = m.clone();
           disposables.push(clone);
           obj.material = clone;
-          circuitMaterials.push(clone);
-          if (!circuitMeshes.includes(obj)) circuitMeshes.push(obj);
+          chestBarMaterials.push(clone);
+        }
+        // Antenna tip: cloned bright-gold material for the thinking
+        // pulse (the GLB shares AuriGoldBright with nothing else, but
+        // cloning keeps the pulse local either way).
+        if (obj.name === "AuriAntennaTip" && m instanceof THREE.MeshStandardMaterial) {
+          const clone = m.clone();
+          disposables.push(clone);
+          obj.material = clone;
+          antennaTipMaterial = clone;
         }
       }
     });
-    // Stagger order is the traversal order — the GLB node order is
-    // AuriHeadCircuit_01..08 then AuriCircuit_01..07, which matches
-    // the Phase 1 head-then-body stagger.
-    if (!morphMesh) throw new Error("AURI rig: AuriHead mesh not found in auri.glb");
-
-    // Procedural dot-nodes on sampled circuit vertices, parented to
-    // the bones so they follow the skeleton.
-    const goldMat = new THREE.MeshStandardMaterial({
-      color: 0xc49a3f,
-      metalness: 0.85,
-      roughness: 0.3,
-      emissive: 0xc49a3f,
-      emissiveIntensity: 0.55,
-    });
-    disposables.push(goldMat);
-    scene.updateMatrixWorld(true);
-    const dotGeo = new THREE.SphereGeometry(0.032, 16, 12);
-    disposables.push(dotGeo);
-    const dots: THREE.Mesh[] = [];
-    for (const { mesh: meshName, bone: boneName } of DOT_NODES) {
-      const mesh = scene.getObjectByName(meshName);
-      const bone = scene.getObjectByName(boneName);
-      if (!(mesh instanceof THREE.Mesh) || !bone) continue;
-      const pos = mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
-      if (!pos || pos.count === 0) continue;
-      const mid = Math.floor(pos.count / 2);
-      const p = new THREE.Vector3().fromBufferAttribute(pos, mid);
-      // Geometry is in skin (armature) space; convert to bone-local.
-      mesh.localToWorld(p);
-      bone.worldToLocal(p);
-      const dot = new THREE.Mesh(dotGeo, goldMat);
-      dot.position.copy(p);
-      bone.add(dot);
-      dots.push(dot);
+    if (!eyeL || !eyeR || !mouth) {
+      throw new Error("AURI rig: morph meshes AuriEye_L/AuriEye_R/AuriMouth not found in auri-v3.glb");
     }
 
     const h: AuriRigHandles = {
       mixer,
       clips,
-      morphMesh,
-      circuitMaterials,
+      morphMeshes: { eyeL, eyeR, mouth },
       eyeMaterial,
+      chestBarMaterials,
+      antennaTipMaterial,
+      fadeMaterials,
     };
     return { handles: h, dispose: () => {
       for (const d of disposables) d.dispose();
-      for (const dot of dots) dot.removeFromParent();
       mixer.stopAllAction();
     } };
     // Rebuild only when the GLB (re)loads.
@@ -139,7 +133,5 @@ export function AuriRiggedModel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handles]);
 
-  // Host framing: the group.position.x = −0.5 offset is NOT baked into
-  // the GLB (RIG-NOTES) — the app applies it, as in Phase 1.
-  return <primitive object={scene} position={[-0.5, 0, 0]} />;
+  return <primitive object={scene} />;
 }

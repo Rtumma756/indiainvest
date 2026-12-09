@@ -1,19 +1,60 @@
 // components/auri/AuriAnimationController.ts — pure controller class (no JSX).
 //
-// Owns the AnimationMixer + morphs, subscribes to the Genie event bus
-// (lib/auri-events.ts), and reads the voice analysers (lib/auri-events.ts
-// registry). No Genie imports, no AI logic — AURI is a visual mirror
-// only. The R3F scene calls `update(dt)` once per frame.
+// Owns the AnimationMixer + morphs for the v3 rig
+// (public/auri/auri-v3.glb: 11 clips, 22 morphs across 3 meshes),
+// subscribes to the Genie event bus (lib/auri-events.ts), and reads the
+// voice analysers (lib/auri-events.ts registry). No Genie imports, no AI
+// logic — AURI is a visual mirror only. The R3F scene calls `update(dt)`
+// once per frame.
 //
 // Precedence (design doc §2): event-derived state wins while a session
 // is live; the `state` prop (via setPropState) is the floor — initial
 // frame, SVG tier, and fallback if the feed is ever silent. If the two
 // disagree, the event feed wins.
 //
-// The only timer-like behaviour is the 2.5 s success-flash decay (a
+// State machine (Phase 3 redesign, Phase 2) — 11 clip states + sleeping:
+//   Loops: idle, listening, thinking, researching, speaking, explaining.
+//   One-shots (play once, crossfade back to the persistent state):
+//     greeting, positive, negative, error, goodbye.
+//   Sleeping has no clip: idle clip + eyes held closed + dimmed.
+//
+// Event → state (real Genie events only; see lib/auri-events.ts):
+//   session.opened        → idle (+ greeting one-shot on mount / wake)
+//   listening.started     → listening
+//   thinking.started      → thinking (never over researching)
+//   tool-call.started     → researching (300 ms minimum-hold delay)
+//   tool-call.finished    → thinking (flags this turn as tool-backed)
+//   model-speech.started  → explaining if the turn was tool-backed,
+//                           else speaking
+//   model-speech.ended    → listening (session open) or idle
+//   research-ready        → positive one-shot (+ 2.5 s particle burst)
+//   market-signal         → positive / negative one-shot
+//   warning               → error one-shot
+//   session.ended user    → goodbye one-shot + golden-particle dissolve
+//   session.ended idle    → sleeping
+//   session.ended failed  → idle (the warning one-shot already fired)
+//   wake                  → clear sleeping (+ greeting one-shot)
+//
+// Morph layers (applied AFTER mixer.update, so the additive layer wins
+// over clip morph channels — the v3 clips author eye expressions and
+// viseme shapes; the controller never rewrites them, it only ADDS):
+//   - mouth_open: RMS / word-envelope / time-envelope value, added on
+//     top of the clip value (no clip keys mouth_open, so this is the
+//     amplitude control). Visemes are added only on the
+//     speech-synthesis path, where word boundaries give real timing;
+//     on analyser paths the clip's own viseme cycle provides the lip
+//     shape and RMS provides the amplitude.
+//   - blink: CLIP-OWNED in v3 (idle bakes two irregular blinks per
+//     6 s loop, speaking one per 2 s loop). The controller writes blink
+//     morphs ONLY for sleeping (held at 1.0, eyes closed) — every other
+//     state leaves the eyes to the clip.
+//   - Holo panel: clip-owned — every clip keys AuriHoloPanel.scale
+//     (0.001 except researching = 1.0); crossfades blend it.
+//
+// The only timer-like behaviour is the 2.5 s positive-flash decay (a
 // decay of a real `research-ready` event, carried over from Phase 1) —
 // implemented as a deadline checked in update(), never a setTimeout,
-// and never a simulated trigger. EXPLAINING has a 300 ms minimum-hold
+// and never a simulated trigger. RESEARCHING has a 300 ms minimum-hold
 // implemented as delayed entry, not a timer: a tool call that finishes
 // faster skips straight to THINKING with no flicker.
 
@@ -25,65 +66,88 @@ import {
   type AuriAssistantEvent,
   type AuriVoicePath,
 } from "../../lib/auri-events";
-import type { AuriState } from "../../lib/auri";
+import {
+  auriClipForState,
+  isAuriOneShot,
+  type AuriState,
+} from "../../lib/auri";
+import {
+  primeAuriSfx,
+  sfxError,
+  sfxGoodbye,
+  sfxGreeting,
+  sfxNegative,
+  sfxPositive,
+  sfxResearching,
+  sfxThinking,
+} from "../../lib/auri-sfx";
 
 /** What AuriRiggedModel hands the controller after the GLB loads. */
 export interface AuriRigHandles {
   mixer: THREE.AnimationMixer;
   clips: Map<string, THREE.AnimationClip>;
-  /** The AuriHead mesh carrying the 14 morph targets. */
-  morphMesh: THREE.Mesh;
-  /** One cloned gold material per circuit mesh, so THINKING can light
-   *  them staggered (the GLB shares one AuriGold material). */
-  circuitMaterials: THREE.MeshStandardMaterial[];
+  /** The three morph meshes of the v3 rig. */
+  morphMeshes: { eyeL: THREE.Mesh; eyeR: THREE.Mesh; mouth: THREE.Mesh };
   /** Unlit amber eye material (MeshBasicMaterial, toneMapped false). */
   eyeMaterial: THREE.MeshBasicMaterial | null;
+  /** One cloned emerald material per chest bar + chest disc, so
+   *  THINKING can light them staggered (the GLB shares materials). */
+  chestBarMaterials: THREE.MeshStandardMaterial[];
+  /** Cloned bright-gold material of the antenna tip (thinking pulse). */
+  antennaTipMaterial: THREE.MeshStandardMaterial | null;
+  /** Every unique scene material + its authored base opacity, for the
+   *  goodbye dissolve (golden-particle dissolve, §goodbye). */
+  fadeMaterials: { material: THREE.Material; baseOpacity: number }[];
 }
 
 const CROSSFADE_MS = 300;
 const SUCCESS_FLASH_MS = 2500;
-const EXPLAIN_MIN_HOLD_MS = 300;
-const BLINK_MS = 120;
+const RESEARCH_MIN_HOLD_MS = 300;
 const MOUTH_RELEASE_MS = 120;
 const ANALYSER_SILENCE_MS = 500;
 const CHARS_PER_SECOND = 12; // same estimator as Genie speak() safety timer
 const TIME_ENVELOPE_HZ = 2.2; // Phase 1 headBobHz — the honest fallback rate
 const EYE_AMBER = 0xeab254;
 
-/** Base circuit emissive intensity per persistent state (Phase 1 values). */
-const CIRCUIT_INTENSITY: Record<AuriState, number> = {
+/** Base chest-bar emissive intensity per persistent state. */
+const CHEST_INTENSITY: Record<AuriState, number> = {
   idle: 0.5,
+  greeting: 1.0,
   listening: 1.0,
   thinking: 1.6,
+  researching: 1.4,
   speaking: 1.2,
+  positive: 2.0,
+  negative: 0.8,
   explaining: 1.2,
-  success: 2.0,
+  error: 0.8,
+  goodbye: 1.0,
   sleeping: 0.3,
 };
 
-/** Base eye brightness per persistent state (Phase 1 values). */
+/** Base eye brightness per persistent state. */
 const EYE_BRIGHTNESS: Record<AuriState, number> = {
   idle: 2.4,
+  greeting: 2.8,
   listening: 2.6,
   thinking: 2.2,
+  researching: 2.6,
   speaking: 2.6,
+  positive: 3.0,
+  negative: 2.0,
   explaining: 2.6,
-  success: 3.0,
-  sleeping: 1.6,
+  error: 2.0,
+  goodbye: 2.6,
+  sleeping: 1.2,
 };
-
-/** States in which the controller drives blinks (design doc §5).
- *  Sleeping owns its blink via the clip (blink_L/R = 1.0); explaining
- *  and success hold their authored poses. */
-const BLINK_STATES: AuriState[] = ["idle", "listening", "speaking", "thinking"];
 
 const VISEMES = ["AA", "EE", "IH", "OO", "UU", "MBP", "FV"] as const;
 type Viseme = (typeof VISEMES)[number];
 
 /**
  * Dominant grapheme → viseme (§4 Path 1 rule table). The design doc
- * names a `CH` viseme for s/z/ch/sh, but the rig (§5) carries IH, not
- * CH — IH is the nearest sibilant spread, so CH maps to IH here.
+ * names a `CH` viseme for s/z/ch/sh, but the rig carries IH, not CH —
+ * IH is the nearest sibilant spread, so CH maps to IH here.
  * Returns null when no viseme dominates (mouth_open only).
  */
 export function visemeForWord(word: string): Viseme | null {
@@ -120,18 +184,33 @@ export class AuriAnimationController {
   private sessionLive = false;
 
   private elapsed = 0;
-  private blinkAt = 3.2;
-  private blinkRemaining = 0;
-  private circuitProgress = 1;
+  private chestProgress = 1;
   private particleBurst = 0;
   private successUntil = 0; // performance.now() deadline, 0 = inactive
-  private explainingPendingAt = 0; // performance.now() when tool-call started
-  private explainingActive = false;
+  private researchingPendingAt = 0; // performance.now() when tool-call started
+  private researchingActive = false;
+  /** True once a tool call finished in the current turn — the reply
+   *  that follows is a research-backed explanation, so SPEAKING plays
+   *  the explaining clip instead of the speaking clip. Cleared on
+   *  turn.complete / session end. */
+  private toolCalledThisTurn = false;
+  private greetingPlayed = false;
+  /** Pre-finish blend-back: set when the crossfade from the active
+   *  one-shot back to the persistent clip has started (see update()).
+   *  The finished handler is only a safety net when this never ran. */
+  private blendBackStarted = false;
+  /** Follow-through: decaying settle wobble added to the Root float on
+   *  every persistent-state change (see update()). */
+  private settle = 0;
 
   // Voice layer
   private activePath: AuriVoicePath | null = null;
   private mouth = 0;
   private mouthTarget = 0;
+  /** Last RMS read from the active analyser (null = no analyser).
+   *  Exposed in debugInfo so the diagnostic page / probe can prove
+   *  the mouth is RMS-driven rather than time-envelope fallback. */
+  private lastRms: number | null = null;
   private viseme: Viseme | null = null;
   private visemeValue = 0;
   private wordEndAt = 0; // performance.now() deadline for the current word
@@ -147,8 +226,12 @@ export class AuriAnimationController {
 
   /** Read by AuriScene each frame for the procedural particles. */
   particleOpacity = 0;
-  /** Read by AuriScene each frame (HAPPY burst brightens + speeds them). */
+  /** Read by AuriScene each frame (burst brightens + speeds them). */
   particleBurstPublic = 0;
+  /** Goodbye dissolve amount, 0 = fully visible, 1 = dissolved into
+   *  gold particles. Read by AuriScene (particle fade) and applied to
+   *  fadeMaterials here. */
+  dissolve = 0;
   /** Procedural idle motion (fix8 F3 + F5): bones the float/yaw ride
    *  on, resolved from the mixer root. Null-safe — if the rig ever
    *  renames a bone, the motion is skipped instead of crashing. */
@@ -176,27 +259,44 @@ export class AuriAnimationController {
     this.handles = handles;
     this.finishedHandler = (e: { action: THREE.AnimationAction }) => {
       if (this.oneShotAction && e.action === this.oneShotAction) {
+        const started = this.blendBackStarted;
         this.oneShotAction = null;
         this.oneShotName = null;
-        this.blendToPersistent();
+        this.blendBackStarted = false;
+        if (!started) {
+          // Safety net only: the pre-finish blend-back (update()) is
+          // the smooth path. If it never ran (dt spike, tab stall),
+          // restore the persistent clip now — reset() re-enables the
+          // faded-out action and setEffectiveWeight(1) resumes it at
+          // full weight (verified against three r187 in a node harness).
+          this.blendToPersistent();
+        } else {
+          // The manual blend-back may have been cut short by a dt
+          // spike: pin the persistent clip at full weight (a no-op
+          // when the fade already completed).
+          this.persistentAction?.setEffectiveWeight(1);
+        }
       }
     };
     handles.mixer.addEventListener("finished", this.finishedHandler as (e: unknown) => void);
     // Procedural idle motion rides these bones (fix8 F3/F5); the
     // turntable rides the mixer root itself (no clip track targets it).
-    // The mixer is built on the GLB scene (AuriRiggedModel), so the
-    // root is an Object3D — getRoot() types it wider.
     this.modelRoot = handles.mixer.getRoot() as THREE.Object3D;
     this.rootBone = this.modelRoot.getObjectByName("Root") ?? null;
     this.headBone = this.modelRoot.getObjectByName("Head") ?? null;
   }
 
-  /** Start the initial persistent clip. The prop floor alone never
-   *  starts a clip (setPropState is a no-op when the state is
-   *  unchanged), so the host calls this once after attach — otherwise
-   *  the figure sits at its bind pose until the first state change. */
+  /** Start the initial persistent clip + the mount greeting one-shot.
+   *  The prop floor alone never starts a clip (setPropState is a no-op
+   *  when the state is unchanged), so the host calls this once after
+   *  attach — otherwise the figure sits at its bind pose until the
+   *  first state change. */
   start(): void {
     this.blendToPersistent();
+    if (!this.greetingPlayed) {
+      this.greetingPlayed = true;
+      this.playOneShot("greeting");
+    }
   }
 
   attach(): void {
@@ -213,13 +313,17 @@ export class AuriAnimationController {
 
   /** Probe/QA introspection (lookdev page only — GenieFace never reads
    *  it). Current state, active one-shot/voice path, mouth level, clip
-   *  durations, and live morph values. */
+   *  durations, live morph values, dissolve. */
   get debugInfo(): {
     state: AuriState;
     sessionLive: boolean;
     oneShot: string | null;
     activePath: AuriVoicePath | null;
     mouth: number;
+    /** Last analyser RMS (null = no analyser / not speaking). */
+    rms: number | null;
+    dissolve: number;
+    toolCalledThisTurn: boolean;
     clips: { name: string; duration: number }[];
     morphs: Record<string, number>;
     /** Active mixer actions (clip, time, effective weight, running). */
@@ -227,11 +331,18 @@ export class AuriAnimationController {
     /** Last clip switches (mixer-time stamped). */
     actionLog: string[];
   } {
-    const dict = this.handles.morphMesh.morphTargetDictionary ?? {};
-    const infl = this.handles.morphMesh.morphTargetInfluences ?? [];
     const morphs: Record<string, number> = {};
-    for (const [name, idx] of Object.entries(dict)) {
-      morphs[name] = +(infl[idx] ?? 0).toFixed(3);
+    const meshes: [string, THREE.Mesh][] = [
+      ["AuriEye_L", this.handles.morphMeshes.eyeL],
+      ["AuriEye_R", this.handles.morphMeshes.eyeR],
+      ["AuriMouth", this.handles.morphMeshes.mouth],
+    ];
+    for (const [meshName, mesh] of meshes) {
+      const dict = mesh.morphTargetDictionary ?? {};
+      const infl = mesh.morphTargetInfluences ?? [];
+      for (const [name, idx] of Object.entries(dict)) {
+        morphs[`${meshName}.${name}`] = +(infl[idx] ?? 0).toFixed(3);
+      }
     }
     const mixerActions = (
       (this.handles.mixer as unknown as { _actions?: THREE.AnimationAction[] })._actions ?? []
@@ -247,6 +358,9 @@ export class AuriAnimationController {
       oneShot: this.oneShotName,
       activePath: this.activePath,
       mouth: +this.mouth.toFixed(3),
+      rms: this.lastRms === null ? null : +this.lastRms.toFixed(4),
+      dissolve: +this.dissolve.toFixed(3),
+      toolCalledThisTurn: this.toolCalledThisTurn,
       clips: [...this.handles.clips.values()].map((c) => ({
         name: c.name,
         duration: +c.duration.toFixed(2),
@@ -264,12 +378,27 @@ export class AuriAnimationController {
     return this.eventState ?? this.propState;
   }
 
-  /** The `state` prop floor. A `success` prop is edge-triggered: it
-   *  plays the success one-shot once (the ready-dot, not the mascot,
-   *  is the persistent signal) and the floor underneath is idle. */
+  /** Drive any state from the diagnostic page: loops set the prop
+   *  floor, one-shots play once over the persistent state underneath.
+   *  (The hero never calls this — Genie drives via events + the
+   *  `state` prop.) */
+  driveState(s: AuriState): void {
+    if (isAuriOneShot(s)) {
+      this.playOneShot(s as "greeting" | "positive" | "negative" | "error" | "goodbye");
+      return;
+    }
+    this.setPropState(s);
+  }
+
+  /** The `state` prop floor. A one-shot prop is edge-triggered: it
+   *  plays the one-shot once (the ready-dot, not the mascot, is the
+   *  persistent signal for `positive`) and the floor underneath is
+   *  idle. */
   setPropState(s: AuriState): void {
-    if (s === "success") {
-      if (this.propState !== "success") this.triggerSuccess();
+    if (isAuriOneShot(s)) {
+      if (this.propState !== s) {
+        this.playOneShot(s as "greeting" | "positive" | "negative" | "error" | "goodbye");
+      }
       this.propState = "idle";
       return;
     }
@@ -300,10 +429,11 @@ export class AuriAnimationController {
     return a;
   }
 
-  private playPersistentClip(name: AuriState): void {
-    const a = this.actionFor(name);
+  private playPersistentClip(state: AuriState): void {
+    const clipName = auriClipForState(state);
+    const a = this.actionFor(clipName);
     if (!a) return;
-    this.logAction(`playPersistent:${name}`);
+    this.logAction(`playPersistent:${clipName}`);
     a.setLoop(LoopRepeat, Infinity);
     a.clampWhenFinished = false;
     a.reset();
@@ -321,26 +451,31 @@ export class AuriAnimationController {
       a.fadeIn(CROSSFADE_MS / 1000);
     }
     this.persistentAction = a;
+    // Follow-through: a small decaying settle wobble on the Root float
+    // so the figure lands in the new pose instead of snapping to it.
+    this.settle = 1;
   }
 
   private blendToPersistent(): void {
     // A one-shot owns the visible pose until it finishes; the
     // persistent clip underneath still switches so the blend-back
     // lands correctly.
-    if (this.oneShotAction) {
-      this.playPersistentClip(this.state);
-      return;
-    }
     this.playPersistentClip(this.state);
-    // Entering THINKING replays the staggered circuit illumination.
-    if (this.state === "thinking") this.circuitProgress = 0;
+    // Entering THINKING replays the staggered chest-bar illumination.
+    if (this.state === "thinking") this.chestProgress = 0;
   }
 
-  private playOneShot(name: "success" | "warning"): void {
+  private playOneShot(name: "greeting" | "positive" | "negative" | "error" | "goodbye"): void {
     if (this.oneShotName === name) return; // already playing — no restart
     const a = this.actionFor(name);
     if (!a) return;
     this.logAction(`playOneShot:${name}`);
+    // Interrupt the previous one-shot (if any): fade it out so two
+    // one-shots never hold the pose at weight 1 together.
+    if (this.oneShotAction && this.oneShotAction !== a) {
+      this.oneShotAction.fadeOut(0.15);
+    }
+    this.blendBackStarted = false;
     a.setLoop(LoopOnce, 1);
     a.clampWhenFinished = true;
     a.reset();
@@ -354,12 +489,22 @@ export class AuriAnimationController {
     }
     this.oneShotAction = a;
     this.oneShotName = name;
+    // SFX + particles per one-shot. Goodbye also arms the dissolve
+    // (update() ramps it while the one-shot owns the pose).
+    if (name === "greeting") sfxGreeting();
+    else if (name === "positive") sfxPositive();
+    else if (name === "negative") sfxNegative();
+    else if (name === "error") sfxError();
+    else if (name === "goodbye") {
+      sfxGoodbye();
+      this.particleBurst = 1;
+    }
   }
 
-  private triggerSuccess(): void {
+  private triggerPositive(): void {
     this.successUntil = performance.now() + SUCCESS_FLASH_MS;
     this.particleBurst = 1;
-    this.playOneShot("success");
+    this.playOneShot("positive");
   }
 
   // -- events ----------------------------------------------------------------
@@ -368,13 +513,20 @@ export class AuriAnimationController {
     switch (e.type) {
       case "session.opened":
         this.sessionLive = true;
+        this.toolCalledThisTurn = false;
+        primeAuriSfx();
         this.setEventState("idle");
         break;
       case "session.ended":
         this.sessionLive = false;
         this.endSpeech();
+        this.toolCalledThisTurn = false;
         if (e.reason === "idle") this.setEventState("sleeping");
-        else this.setEventState(null);
+        else if (e.reason === "user") {
+          // Goodbye wave + golden-particle dissolve over idle.
+          this.setEventState(null);
+          this.playOneShot("goodbye");
+        } else this.setEventState(null);
         break;
       case "listening.started":
         this.setEventState("listening");
@@ -384,32 +536,38 @@ export class AuriAnimationController {
         // paths; nothing to do here on its own.
         break;
       case "thinking.started":
-        // A tool-call thinking beat must not override EXPLAINING.
-        if (!this.explainingActive && this.explainingPendingAt === 0) {
+        // A tool-call researching beat must not override RESEARCHING.
+        if (!this.researchingActive && this.researchingPendingAt === 0) {
           this.setEventState("thinking");
+          sfxThinking();
         }
         break;
       case "tool-call.started": {
-        // Delayed entry: hold EXPLAINING for the 300 ms minimum-hold
+        // Delayed entry: hold RESEARCHING for the 300 ms minimum-hold
         // so a fast tool call skips straight to THINKING, no flicker.
-        this.explainingPendingAt = performance.now();
+        this.researchingPendingAt = performance.now();
         break;
       }
       case "tool-call.finished": {
-        const wasPending = this.explainingPendingAt !== 0;
-        this.explainingPendingAt = 0;
-        if (this.explainingActive) {
-          this.explainingActive = false;
+        const wasPending = this.researchingPendingAt !== 0;
+        this.researchingPendingAt = 0;
+        // The reply that follows explains tool-backed results.
+        this.toolCalledThisTurn = true;
+        if (this.researchingActive) {
+          this.researchingActive = false;
           this.setEventState("thinking");
         } else if (wasPending) {
-          // Finished before the hold elapsed — never showed explaining.
+          // Finished before the hold elapsed — never showed researching.
           this.setEventState("thinking");
         }
         break;
       }
       case "model-speech.started":
         this.beginSpeech(e.path);
-        this.setEventState("speaking");
+        // A research-backed reply explains (points at charts); a
+        // plain reply speaks. The mouth layer (§voice) applies to
+        // both — the clip is the pose, the morphs are the voice.
+        this.setEventState(this.toolCalledThisTurn ? "explaining" : "speaking");
         break;
       case "model-speech.ended":
         this.endSpeech();
@@ -419,17 +577,27 @@ export class AuriAnimationController {
         this.onWordBoundary(e.charIndex, e.text);
         break;
       case "turn.complete":
+        this.toolCalledThisTurn = false;
         // Groundedness is surfaced by the panel, not the mascot.
         break;
       case "research-ready":
-        this.triggerSuccess();
+        this.triggerPositive();
+        break;
+      case "market-signal":
+        if (e.sentiment === "positive") this.triggerPositive();
+        else this.playOneShot("negative");
         break;
       case "warning":
-        this.playOneShot("warning");
+        this.playOneShot("error");
         break;
       case "wake":
         // Mic tap / text submit: clear SLEEPING; session.opened follows.
-        if (this.eventState === "sleeping") this.setEventState(null);
+        primeAuriSfx();
+        if (this.eventState === "sleeping") {
+          this.setEventState(null);
+          // First interaction after sleep gets the greeting wave.
+          this.playOneShot("greeting");
+        }
         break;
     }
   }
@@ -455,6 +623,7 @@ export class AuriAnimationController {
 
   private endSpeech(): void {
     this.activePath = null;
+    this.lastRms = null;
     this.mouthTarget = 0;
     this.viseme = null;
     this.visemeValue = 0;
@@ -476,13 +645,17 @@ export class AuriAnimationController {
   /** RMS of the registered analyser for the active audio path. */
   private analyserRms(path: "live" | "cloud-tts"): number | null {
     const node = getAuriAnalyser(path);
-    if (!node) return null;
+    if (!node) {
+      this.lastRms = null;
+      return null;
+    }
     if (!this.timeData || this.timeData.length !== node.fftSize) {
       this.timeData = new Uint8Array(node.fftSize);
     }
     try {
       node.getByteTimeDomainData(this.timeData);
     } catch {
+      this.lastRms = null;
       return null;
     }
     let sum = 0;
@@ -490,7 +663,9 @@ export class AuriAnimationController {
       const v = (this.timeData[i] - 128) / 128;
       sum += v * v;
     }
-    return Math.sqrt(sum / this.timeData.length);
+    const rms = Math.sqrt(sum / this.timeData.length);
+    this.lastRms = rms;
+    return rms;
   }
 
   /** TIME_ENVELOPE_FALLBACK — honest label: time-based, not audio-based.
@@ -571,14 +746,53 @@ export class AuriAnimationController {
     this.elapsed += dt;
     const state = this.state;
 
-    // EXPLAINING delayed entry (300 ms minimum hold).
-    if (this.explainingPendingAt !== 0 && now - this.explainingPendingAt >= EXPLAIN_MIN_HOLD_MS) {
-      this.explainingPendingAt = 0;
-      this.explainingActive = true;
-      this.setEventState("explaining");
+    // RESEARCHING delayed entry (300 ms minimum hold).
+    if (this.researchingPendingAt !== 0 && now - this.researchingPendingAt >= RESEARCH_MIN_HOLD_MS) {
+      this.researchingPendingAt = 0;
+      this.researchingActive = true;
+      this.setEventState("researching");
+      sfxResearching();
     }
 
     this.handles.mixer.update(dt);
+
+    // Pre-finish blend-back (the smooth return from a one-shot): a
+    // finished LoopOnce action is deactivated by the mixer the moment
+    // it ends, so crossfading AFTER it finishes is impossible — the
+    // return would snap. It must start while the one-shot still runs.
+    //
+    // A plain crossFadeTo back does NOT work here: fadeOut disables
+    // the one-shot the moment its fade completes (three r187
+    // _updateWeight), which freezes its time ~0.05 s before its end
+    // — it never fires "finished", oneShotName sticks forever, and
+    // every later persistent clip plays at weight 0. So the blend-back
+    // drives the two weights MANUALLY (no fade interpolants on the
+    // one-shot): the persistent fades 0→1 while the one-shot fades
+    // 1→0 over the last 0.3 s, completing just before the one-shot
+    // ends and fires "finished" on its own. The finished handler is
+    // only a safety net (dt spike) that pins the persistent at 1.
+    if (this.oneShotAction && !this.blendBackStarted) {
+      const remaining = this.oneShotAction.getClip().duration - this.oneShotAction.time;
+      if (remaining <= CROSSFADE_MS / 1000 + 0.05) {
+        this.blendBackStarted = true;
+        const p = this.persistentAction;
+        if (p) {
+          p.setLoop(LoopRepeat, Infinity);
+          p.clampWhenFinished = false;
+          p.reset();
+          p.play();
+          p.setEffectiveWeight(0);
+          this.logAction(`blendBack:${p.getClip().name}`);
+        }
+      }
+    }
+    if (this.blendBackStarted && this.oneShotAction && this.persistentAction) {
+      const remaining = this.oneShotAction.getClip().duration - this.oneShotAction.time;
+      // Progress 0→1 as remaining runs 0.35 s → 0.05 s.
+      const progress = clamp01(1 - (remaining - 0.05) / (CROSSFADE_MS / 1000));
+      this.oneShotAction.setEffectiveWeight(1 - progress);
+      this.persistentAction.setEffectiveWeight(progress);
+    }
 
     // Success flash decay (2.5 s from the real research-ready event).
     if (this.successUntil !== 0) {
@@ -592,6 +806,30 @@ export class AuriAnimationController {
     this.particleBurst = Math.max(0, this.particleBurst - dt * 0.8);
     this.particleBurstPublic = this.particleBurst;
 
+    // Goodbye dissolve: while the goodbye one-shot owns the pose the
+    // figure fades out into gold particles (burst = 1); afterwards it
+    // re-materializes into idle. Materials fade via fadeMaterials
+    // below; the procedural particles fade via AuriScene (dissolve).
+    const dissolveTarget = this.oneShotName === "goodbye" ? 1 : 0;
+    const dissolveTau = dissolveTarget === 1 ? 0.7 : 0.35;
+    this.dissolve += (dissolveTarget - this.dissolve) * (1 - Math.exp(-dt / dissolveTau));
+    if (this.dissolve < 0.002 && dissolveTarget === 0) this.dissolve = 0;
+    if (this.dissolve > 0.998 && dissolveTarget === 1) this.dissolve = 1;
+    for (const { material, baseOpacity } of this.handles.fadeMaterials) {
+      const m = material as THREE.Material & { opacity: number; transparent: boolean };
+      const targetOpacity = baseOpacity * (1 - this.dissolve);
+      if (this.dissolve > 0 && !m.transparent) {
+        m.transparent = true;
+        m.needsUpdate = true;
+      } else if (this.dissolve === 0 && m.transparent && baseOpacity >= 1) {
+        // Restore fully-opaque materials to opaque rendering; the
+        // authored BLEND materials (tail, holo) stay transparent.
+        m.transparent = false;
+        m.needsUpdate = true;
+      }
+      m.opacity = targetOpacity;
+    }
+
     // Particle opacity (fix8 F1): idle baseline 0.5 so the orbital
     // particles — the only depth cue that reads at 160 px — are
     // visible on the landing view, not only while thinking (0.7) or
@@ -600,6 +838,9 @@ export class AuriAnimationController {
       state === "thinking" ? 0.7 : state === "idle" ? 0.5 : 0,
       this.particleBurst * 0.9,
     );
+
+    // Follow-through settle decay (set on every persistent change).
+    this.settle = Math.max(0, this.settle - dt / 0.5);
 
     // Procedural idle motion (fix8 F3 + F5): the authored idle clip's
     // bob (±0.07 u ≈ ±1.8 px) is below the notice threshold, and the
@@ -625,24 +866,34 @@ export class AuriAnimationController {
         this.headBone.rotation.y += idle * 0.07 * Math.sin((t * Math.PI * 2) / 7);
       }
     }
+    // Settle wobble (follow-through): a small decaying sine on the
+    // Root float after every persistent-state change.
+    if (this.settle > 0.001 && this.rootBone) {
+      this.rootBone.position.y += 0.04 * this.settle * Math.sin(t * Math.PI * 2 * 2.5);
+    }
     // Turntable (F5, user-approved Dec 9, 2026 — overrides the
     // "front view only" note in AuriScene): slow ±12° sway on Y so
     // the comma body's depth is visible. Idle only, gentle by design.
     this.modelRoot.rotation.y = idle * 0.21 * Math.sin((t * Math.PI * 2) / 12);
 
-    // THINKING: circuits illuminate progressively, staggered, 0→1 over
-    // ~1.6 s (controller-driven — the exporter cannot animate emissive).
+    // THINKING: chest bars illuminate progressively, staggered, 0→1
+    // over ~1.6 s (controller-driven — the exporter cannot animate
+    // emissive). Antenna tip pulses in thinking.
     if (state === "thinking") {
-      this.circuitProgress = Math.min(1, this.circuitProgress + dt / 1.6);
+      this.chestProgress = Math.min(1, this.chestProgress + dt / 1.6);
     } else {
-      this.circuitProgress = 1;
+      this.chestProgress = 1;
     }
-    const base = CIRCUIT_INTENSITY[state];
-    const n = this.handles.circuitMaterials.length;
-    this.handles.circuitMaterials.forEach((m, i) => {
-      const lit = Math.max(0, Math.min(1, this.circuitProgress * n - i));
+    const base = CHEST_INTENSITY[state];
+    const n = this.handles.chestBarMaterials.length;
+    this.handles.chestBarMaterials.forEach((m, i) => {
+      const lit = Math.max(0, Math.min(1, this.chestProgress * n - i));
       m.emissiveIntensity = base * (0.25 + 0.75 * lit);
     });
+    if (this.handles.antennaTipMaterial) {
+      const pulse = state === "thinking" ? 1 + 0.8 * (0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 1.5)) : 1;
+      this.handles.antennaTipMaterial.emissiveIntensity = pulse;
+    }
 
     // Eye brightness (capped at the authored #EAB254 — never brighter).
     if (this.handles.eyeMaterial) {
@@ -652,38 +903,42 @@ export class AuriAnimationController {
       this.handles.eyeMaterial.color.setHex(EYE_AMBER).multiplyScalar(f);
     }
 
-    // Blink (controller-driven, never baked into clips): every ~4–6 s,
-    // 120 ms, idle/listening/speaking/thinking only. Sleeping owns its
-    // blink via the clip — the controller must not fight it.
-    let blink = 0;
-    if (BLINK_STATES.includes(state)) {
-      if (this.elapsed > this.blinkAt && this.blinkRemaining <= 0) {
-        this.blinkRemaining = BLINK_MS / 1000;
-        this.blinkAt = this.elapsed + 4.5 + Math.random() * 1.5;
-      }
-      if (this.blinkRemaining > 0) {
-        this.blinkRemaining -= dt;
-        const f = 1 - this.blinkRemaining / (BLINK_MS / 1000);
-        blink = Math.sin(Math.min(1, Math.max(0, f)) * Math.PI);
-      }
-    }
-
     // Voice layer (mouth + visemes), applied AFTER mixer.update so the
     // additive layer wins over any clip morph channels.
     this.updateVoice(dt, now);
-    const dict = this.handles.morphMesh.morphTargetDictionary ?? {};
-    const infl = this.handles.morphMesh.morphTargetInfluences ?? [];
-    const setMorph = (name: string, v: number) => {
-      const idx = dict[name];
-      if (idx !== undefined && infl[idx] !== undefined) infl[idx] = v;
+    const mouthMesh = this.handles.morphMeshes.mouth;
+    const mouthDict = mouthMesh.morphTargetDictionary ?? {};
+    const mouthInfl = mouthMesh.morphTargetInfluences ?? [];
+    const addMouthMorph = (name: string, v: number) => {
+      const idx = mouthDict[name];
+      if (idx === undefined || mouthInfl[idx] === undefined) return;
+      mouthInfl[idx] = clamp01(mouthInfl[idx] + v);
     };
-    if (state !== "sleeping") {
-      setMorph("blink_L", blink);
-      setMorph("blink_R", blink);
+    // mouth_open is the amplitude control (no clip keys it); the
+    // speaking clip's viseme cycle provides lip shape on analyser
+    // paths, and the word-boundary viseme is ADDED on the
+    // speech-synthesis path only.
+    addMouthMorph("mouth_open", this.mouth);
+    if (this.activePath === "speech-synthesis" && this.viseme && this.visemeValue > 0) {
+      addMouthMorph(this.viseme, this.visemeValue);
     }
-    setMorph("mouth_open", this.mouth);
-    for (const v of VISEMES) {
-      setMorph(v, this.viseme && v === this.viseme ? this.visemeValue : 0);
+    // Speech-energy head nod (additive after mixer.update, so it
+    // composes with the clip's head pose): the head follows the voice.
+    if (this.headBone && this.activePath && this.mouth > 0.05) {
+      this.headBone.rotation.x += this.mouth * 0.04 * Math.sin(t * Math.PI * 2 * TIME_ENVELOPE_HZ);
+    }
+
+    // Sleeping: eyes held closed (blink = 1.0 on both eye meshes).
+    // Every other state's blinks are clip-authored (idle bakes two
+    // irregular blinks per 6 s loop, speaking one per 2 s loop) and
+    // the controller must not fight them.
+    if (state === "sleeping") {
+      for (const eye of [this.handles.morphMeshes.eyeL, this.handles.morphMeshes.eyeR]) {
+        const dict = eye.morphTargetDictionary ?? {};
+        const infl = eye.morphTargetInfluences ?? [];
+        const idx = dict["blink"];
+        if (idx !== undefined && infl[idx] !== undefined) infl[idx] = 1;
+      }
     }
   }
 }

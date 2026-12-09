@@ -30,7 +30,20 @@ export type AuriAssistantEvent =
       kind: "mic-denied" | "live-failure" | "no-voice" | "rate-limited";
       detail?: string;
     }
-  | { type: "wake" };
+  | { type: "wake" }
+  | {
+      /** Real market-performance signal (Phase 3 redesign, Phase 2).
+       *  Emitted ONLY by the app's own regime computation
+       *  (app/app/page.tsx) when the market regime flips between
+       *  Risk-on and Risk-off — never from answer text, never
+       *  simulated. The controller plays the positive / negative
+       *  one-shot once. `source` names the emitter so a future
+       *  dashboard-context source can be added without changing the
+       *  contract. */
+      type: "market-signal";
+      sentiment: "positive" | "negative";
+      source: "regime";
+    };
 
 export type AuriEventListener = (e: AuriAssistantEvent) => void;
 
