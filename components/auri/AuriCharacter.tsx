@@ -176,9 +176,14 @@ export default function AuriCharacter({
           <AuriScene propState={state} onFirstFrame={() => setReady(true)} onController={onController} />
         </Canvas>
       </AuriErrorBoundary>
+      {/* Loading cover: animates (bob + blink + glow) so the 19–33 s
+          cold-load window reads as "loading/alive", not "flat/broken".
+          This path only renders when reducedMotion is false (the
+          early return above takes the static SVG tier otherwise), so
+          the cover never animates against a motion preference. */}
       {!ready && (
         <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }} aria-hidden="true">
-          <AuriSvg size={132} animated={false} />
+          <AuriSvg size={132} animated={true} />
         </div>
       )}
     </div>
