@@ -191,13 +191,14 @@ export function AuriScene({
       {/* Lighting (stage-owned, Phase 1 values, rebalanced fix8 F2:
           ambient 1.9 → 0.40 and front fills cut so the ceramic shades
           instead of washing to uniform cream; rim strengthened
-          0.6 → 1.0; warm key kept at 1.4). */}
+          0.6 → 1.0; warm key 1.4 → 1.7 for a stronger directional
+          gradient across the front face). */}
       <ambientLight intensity={0.4} />
-      <directionalLight color={0xfff2dd} intensity={1.4} position={[3, 4, 5]} />
+      <directionalLight color={0xfff2dd} intensity={1.7} position={[3, 4, 5]} />
       <directionalLight color={0xa9d6b5} intensity={1.0} position={[-4, 2, -3]} />
       <directionalLight color={0xffffff} intensity={0.35} position={[-2, -1, 4]} />
       <directionalLight color={0xfff6e8} intensity={0.5} position={[4, -0.5, -2]} />
-      <directionalLight color={0xfff6e8} intensity={0.35} position={[0, -3, 4]} />
+      <directionalLight color={0xfff6e8} intensity={0.2} position={[0, -3, 4]} />
       <Suspense fallback={null}>
         <AuriRiggedModel onReady={handleReady} />
         <AuriParticles controller={controller} />
