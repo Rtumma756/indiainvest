@@ -2,7 +2,7 @@
 
 - **Scope:** repo `~/workspace/indiainvest`, branch `auri-phase3-redesign`,
   closing every condition in `QA-REPORT-phase1.md` (verdict CONDITIONAL
-  SHIP, Dec 9, 2026). Fix commit: `<fix-commit>` (base `c5ba5fd` + build
+  SHIP, Dec 9, 2026). Fix commit: `3134867` (base `c5ba5fd` + build
   record `03b4b60`).
 - **Date:** Dec 9, 2026. All probe outputs under
   `docs/auri-lookdev/qa-phase3/fix-probe/` (this report's evidence folder).
@@ -128,10 +128,10 @@ green, not as an environmental acceptance.
 
 ## Preview deployment (fix round)
 
-- Deployment: `<fix-deployment-id>` — **READY**
-- Preview URL: `<fix-preview-url>`
+- Deployment: `dpl_9ycXUhXZeNfTVChvTbzS3TqCxfPe` — **READY**
+- Preview URL: https://indiainvest-651e2bagx-rtumma756.vercel.app
 - Branch alias: https://indiainvest-git-auri-phase3-redesign-rtumma756.vercel.app
-- Commit: `<fix-commit>`
+- Commit: `3134867`
 - Verified after deploy: page 200, GLB 200 and exactly **240,840 B**
   (curl), Draco wasm 200.
 

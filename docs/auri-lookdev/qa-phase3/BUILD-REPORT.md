@@ -56,8 +56,9 @@ Closes every condition in `docs/auri-lookdev/qa-phase3/QA-REPORT-phase1.md`
   under the 250 KB validator bar (9,160 B headroom). Raw GLB 584,592 B.
   `.blend` 2,699,465 B. Validator **153/153 green** (was 151 — the +2
   are the new idle blink-wiring checks the validator now asserts).
-- **Fix-round Preview deployment:** `dpl_FIX` — **READY** (fill in after
-  deploy; branch alias unchanged)
+- **Fix-round Preview deployment:** `dpl_9ycXUhXZeNfTVChvTbzS3TqCxfPe` —
+  **READY** — https://indiainvest-651e2bagx-rtumma756.vercel.app
+  (commit `3134867`; branch alias unchanged)
 - Fix-round regression: **114 passed, 0 failed** (local prod build,
   `BASE_URL=http://localhost:3101`).
 
