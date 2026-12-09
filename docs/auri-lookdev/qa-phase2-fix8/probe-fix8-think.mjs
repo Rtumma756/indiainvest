@@ -54,8 +54,12 @@ const stageLoc = page.locator("[data-auri-tier]").first();
 // Element screenshots time out on scroll-into-view under SwiftShader:
 // capture by clip instead (stage is in the viewport at scrollY 0).
 async function shotStage(path) {
-  const rect = await page.evaluate(() => {
-    window.scrollTo(0, 0);
+  const rect = await page.evaluate(async () => {
+    // Instant scroll: the page uses smooth scroll-behavior, so a plain
+    // scrollTo(0,0) is still animating when the rect is measured and
+    // the clip lands on the wrong region (seen in the think probe).
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    await new Promise((r) => setTimeout(r, 500));
     const el = document.querySelector("[data-auri-tier]");
     if (!el) return null;
     const r = el.getBoundingClientRect();

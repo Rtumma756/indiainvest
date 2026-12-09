@@ -1,0 +1,98 @@
+{
+  "shots": [
+    {
+      "file": "probe5-think-stage-idle.png",
+      "cream_px": 50226,
+      "bbox_css": [
+        39.7,
+        4.3,
+        123.0,
+        147.3
+      ],
+      "size_css": [
+        83.7,
+        143.3
+      ],
+      "fill_pct": 89.6,
+      "lum_mean": 169.4,
+      "lum_stddev": 21.77,
+      "clipped_frac": 0.0,
+      "gold_outside": 41,
+      "teal_outside": 0,
+      "centroid_css": [
+        75.9,
+        85.6
+      ]
+    },
+    {
+      "file": "probe5-think-stage-thinking.png",
+      "cream_px": 179216,
+      "bbox_css": [
+        0.0,
+        0.0,
+        159.7,
+        159.7
+      ],
+      "size_css": [
+        160.0,
+        160.0
+      ],
+      "fill_pct": 100.0,
+      "lum_mean": 249.0,
+      "lum_stddev": 12.91,
+      "clipped_frac": 0.6959,
+      "gold_outside": 0,
+      "teal_outside": 0,
+      "centroid_css": [
+        86.9,
+        79.7
+      ]
+    },
+    {
+      "file": "probe5-think-stage-thinking2.png",
+      "cream_px": 179216,
+      "bbox_css": [
+        0.0,
+        0.0,
+        159.7,
+        159.7
+      ],
+      "size_css": [
+        160.0,
+        160.0
+      ],
+      "fill_pct": 100.0,
+      "lum_mean": 249.0,
+      "lum_stddev": 12.91,
+      "clipped_frac": 0.6959,
+      "gold_outside": 0,
+      "teal_outside": 0,
+      "centroid_css": [
+        86.9,
+        79.7
+      ]
+    }
+  ],
+  "diffs": [
+    {
+      "pair": "s0-s1",
+      "changed_pct": 99.01,
+      "mean_absmax": 161.09
+    },
+    {
+      "pair": "s0-s2",
+      "changed_pct": 99.01,
+      "mean_absmax": 161.09
+    },
+    {
+      "pair": "s1-s2",
+      "changed_pct": 0.0,
+      "mean_absmax": 0.0
+    }
+  ],
+  "centroid_travel_css": {
+    "dx_range": 11.0,
+    "dy_range": 5.9,
+    "max_pair_dist": 12.48
+  }
+}

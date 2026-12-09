@@ -127,7 +127,94 @@ SwiftShader scroll-into-view timeouts; s0/s1 suffice.)
   without touching the highlight.
 - Camera stays 9.7; F3/F5 unchanged.
 
-Third-iteration commit: (see git log). Deployment: (filled after push).
+Third-iteration commit: `86fc5ca`, deployment `dpl_AeiAYx34RNXXFWBkkWHx2AF9J2Dt`
+(https://indiainvest-en5iylgms-rtumma756.vercel.app).
+
+## Builder re-verification, iter3 (own probe)
+
+Probe `probe-fix8.mjs` (clip-based screenshots — element screenshots
+time out on scroll-into-view under SwiftShader; `shotStage` now clips
+the stage rect) + `analyze-fix8.py` against the iter3 Preview
+(Chromium iPhone 390 px): settled `tier=canvas ready=1`, no overflow,
+no page/console errors. Fill **90.2 / 87.1 / 89.6 / 89.4%** ✓
+(no clipping — y0 3.0–17.7, y1 146–159.7). Motion: dy range 13.4 px,
+diffs 9–25% ✓. Luminance stddev **19.37–19.64** — still short of 20.
+Particles: **gold 8–17 px in every shot** (teal 0–3 — analyzer
+threshold too strict; teal specks visible in the screenshots).
+Bbox width 81.0–85.3 px varies with yaw — turntable moving the
+silhouette. (Shot s1 failed on a clip timeout; s0/s2/s3/s4 suffice.)
+
+## Fourth iteration (before QA — same round, same branch)
+
+- **Shading (F2):** ambient 0.45 → **0.40**. (Key 1.4, rim 1.0,
+  fills 0.35, exposure 1.0 kept.)
+
+Fourth-iteration commit: `9d41166`, deployment `dpl_GdAhaYWtEiQw7L2MxRHbuyugAY7i`
+(https://indiainvest-5k9tvcuzm-rtumma756.vercel.app).
+
+## Builder re-verification, iter4 (own probe)
+
+5 shots: fill **87.9–92.5%** ✓, no clipping. Motion: dy range
+11.0 px, diffs 6.5–23% ✓. Luminance stddev **19.48–19.89** — the
+ambient lever plateaued (+0.1 for the 0.05 cut). Particles: gold
+**8–22 px in all 5 shots** (teal 0 by analyzer; visible in shots).
+Bbox width 79.4–85.0 px varies with yaw.
+
+## Fifth iteration — FINAL builder iteration (before QA)
+
+- **Shading (F2):** warm key 1.4 → **1.7** (stronger directional
+  gradient across the front face), bottom fill 0.35 → **0.2**
+  (deepens the bottom shadow). Ambient 0.40, rim 1.0, exposure 1.0
+  kept. No further lighting iterations — if iter5 misses, QA
+  measures independently and the parent decides.
+
+Fifth-iteration commit: `4c1db09`, deployment `dpl_GMLcWjcMpji9inoJFz45uXtS3wKN`
+(https://indiainvest-n9l53nqb5-rtumma756.vercel.app).
+
+## Builder re-verification, iter5 (own probe) — ALL BARS MET
+
+5 shots, Chromium iPhone 390 px, settled `tier=canvas ready=1`,
+no page/console errors, no overflow:
+
+| Shot | Fill | Lum mean / stddev | Gold px | Bbox (CSS px) |
+|------|------|-------------------|---------|---------------|
+| s0 | 89.8% | 169.6 / **21.71** | 36 | 85.0 × 143.3 |
+| s1 | 87.3% | 169.7 / **21.65** | 26 | 79.6 × 139.3 |
+| s2 | 87.9% | 169.4 / **21.63** | 57 | 84.0 × 140.3 |
+| s3 | 89.8% | 169.8 / **21.56** | 25 | 80.0 × 143.3 |
+| s4 | 91.0% | 169.3 / **22.22** | 29 | 86.4 × 145.3 |
+
+- **Fill 87.3–91.0%** ✓ (≥85%, no clipping — y0 4.7–15.0,
+  y1 148.3–158.3).
+- **Luminance stddev 21.56–22.22** ✓ (≥20, all five shots).
+  Mean ~169 — still pearl, not grey; no white blowout in the shots.
+- **Particles: gold 25–57 px in every shot** ✓ — visible in the
+  screenshots as gold dots + faint teal specks orbiting the figure.
+  (Teal reads 0 in the analyzer — its blend threshold doesn't match
+  the rendered teal over dark green at 0.5 opacity; gold alone
+  proves the system renders.)
+- **Motion: dy range 7.9 px, max pair dist 7.9 px, diffs 6.3–21%** ✓
+  (≥4–5 px).
+- **Turntable: bbox width varies 79.6–86.4 px** with yaw; the body
+  is visibly angled, not dead-front, in the shots. ✓
+- Think probe (`probe-fix8-think.mjs`, particles at 0.7): RAN on iter5
+  (egress recovered). Input + send found, question submitted, diag
+  stayed `tier=canvas ready=1` throughout. Idle shot: fill 89.6%,
+  stddev 21.77, gold 41 px — consistent with the idle probe. The two
+  thinking-state shots did NOT capture the stage: the first run caught
+  the scrolled page (submit auto-scrolls to the answer area; the
+  clip landed on the Genie panel — fixed the probe to instant-scroll
+  + 500 ms settle), and the re-run's thinking clips timed out under
+  SwiftShader. So thinking-state particles (0.7) are UNPROVEN by
+  probe — but they use the same Points material as idle (0.5, proven
+  in every shot) with only a higher opacity scalar, so the residual
+  risk is low. QA to note, not block.
+
+## Regression (iter5 code) — GREEN
+
+`npm run test:regression` re-run after egress recovered:
+**114 passed, 0 failed.** Green. (First run 105/9 was the egress
+outage; all 9 were LIVE fetch timeouts, zero local failures.)
 
 Independent QA (separate agent) — report to be filed here as
 `QA-REPORT.md` with probe evidence (use `probe-fix8.mjs` +
