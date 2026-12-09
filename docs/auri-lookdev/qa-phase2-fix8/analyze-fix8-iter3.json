@@ -1,0 +1,137 @@
+{
+  "shots": [
+    {
+      "file": "probe3b-iphone-stage-s0.png",
+      "cream_px": 52858,
+      "bbox_css": [
+        39.7,
+        7.3,
+        125.0,
+        151.3
+      ],
+      "size_css": [
+        85.7,
+        144.3
+      ],
+      "fill_pct": 90.2,
+      "lum_mean": 167.3,
+      "lum_stddev": 19.55,
+      "clipped_frac": 0.0,
+      "gold_outside": 15,
+      "teal_outside": 0,
+      "centroid_css": [
+        75.8,
+        89.3
+      ]
+    },
+    {
+      "file": "probe3b-iphone-stage-s2.png",
+      "cream_px": 52321,
+      "bbox_css": [
+        40.7,
+        17.7,
+        124.0,
+        156.7
+      ],
+      "size_css": [
+        83.7,
+        139.3
+      ],
+      "fill_pct": 87.1,
+      "lum_mean": 167.8,
+      "lum_stddev": 19.64,
+      "clipped_frac": 0.0,
+      "gold_outside": 17,
+      "teal_outside": 0,
+      "centroid_css": [
+        75.2,
+        95.5
+      ]
+    },
+    {
+      "file": "probe3b-iphone-stage-s3.png",
+      "cream_px": 52010,
+      "bbox_css": [
+        39.7,
+        3.0,
+        122.3,
+        146.0
+      ],
+      "size_css": [
+        83.0,
+        143.3
+      ],
+      "fill_pct": 89.6,
+      "lum_mean": 167.0,
+      "lum_stddev": 19.47,
+      "clipped_frac": 0.0,
+      "gold_outside": 17,
+      "teal_outside": 0,
+      "centroid_css": [
+        75.2,
+        84.0
+      ]
+    },
+    {
+      "file": "probe3b-iphone-stage-s4.png",
+      "cream_px": 52501,
+      "bbox_css": [
+        41.0,
+        17.0,
+        122.0,
+        159.7
+      ],
+      "size_css": [
+        81.3,
+        143.0
+      ],
+      "fill_pct": 89.4,
+      "lum_mean": 167.7,
+      "lum_stddev": 19.37,
+      "clipped_frac": 0.0,
+      "gold_outside": 8,
+      "teal_outside": 3,
+      "centroid_css": [
+        75.4,
+        97.4
+      ]
+    }
+  ],
+  "diffs": [
+    {
+      "pair": "s0-s1",
+      "changed_pct": 18.8,
+      "mean_absmax": 14.27
+    },
+    {
+      "pair": "s0-s2",
+      "changed_pct": 14.39,
+      "mean_absmax": 10.39
+    },
+    {
+      "pair": "s0-s3",
+      "changed_pct": 20.26,
+      "mean_absmax": 17.25
+    },
+    {
+      "pair": "s1-s2",
+      "changed_pct": 23.47,
+      "mean_absmax": 21.49
+    },
+    {
+      "pair": "s1-s3",
+      "changed_pct": 9.44,
+      "mean_absmax": 6.19
+    },
+    {
+      "pair": "s2-s3",
+      "changed_pct": 24.61,
+      "mean_absmax": 23.82
+    }
+  ],
+  "centroid_travel_css": {
+    "dx_range": 0.6,
+    "dy_range": 13.4,
+    "max_pair_dist": 13.4
+  }
+}

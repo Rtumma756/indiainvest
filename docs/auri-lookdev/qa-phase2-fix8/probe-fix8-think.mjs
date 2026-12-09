@@ -51,7 +51,23 @@ for (let i = 0; i < 45; i++) {
 }
 console.log(`settled ${Math.round((Date.now() - t0) / 1000)}s diag=${d}`);
 const stageLoc = page.locator("[data-auri-tier]").first();
-await stageLoc.screenshot({ path: `${outPrefix}-stage-idle.png` }).catch((e) => console.log("idle shot failed", String(e).slice(0, 200)));
+// Element screenshots time out on scroll-into-view under SwiftShader:
+// capture by clip instead (stage is in the viewport at scrollY 0).
+async function shotStage(path) {
+  const rect = await page.evaluate(() => {
+    window.scrollTo(0, 0);
+    const el = document.querySelector("[data-auri-tier]");
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  });
+  if (!rect) {
+    console.log(`shot ${path} failed: no stage`);
+    return;
+  }
+  await page.screenshot({ path, clip: rect }).catch((e) => console.log(`shot ${path} failed`, String(e).slice(0, 200)));
+}
+await shotStage(`${outPrefix}-stage-idle.png`);
 
 const input = page.locator('input[placeholder*="question" i]').first();
 const think = { inputFound: (await input.count()) > 0 };
@@ -63,11 +79,11 @@ if (think.inputFound) {
     await sendBtn.click();
     await sleep(4000);
     think.diagThinking = await diag();
-    await stageLoc.screenshot({ path: `${outPrefix}-stage-thinking.png` }).catch(() => {});
+    await shotStage(`${outPrefix}-stage-thinking.png`);
     think.shot = true;
     await sleep(4000);
     think.diagThinking2 = await diag();
-    await stageLoc.screenshot({ path: `${outPrefix}-stage-thinking2.png` }).catch(() => {});
+    await shotStage(`${outPrefix}-stage-thinking2.png`);
   }
 }
 console.log(`think: ${JSON.stringify(think)}`);

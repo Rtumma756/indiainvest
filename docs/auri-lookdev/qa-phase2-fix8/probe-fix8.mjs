@@ -69,10 +69,27 @@ const settled = await domState();
 console.log(`[${variant}] SETTLED ${JSON.stringify(settled)}`);
 
 const stageLoc = page.locator("[data-auri-tier]").first();
+// Element screenshots time out on scroll-into-view under SwiftShader
+// (fix7 + this round): capture by clip instead — the stage is in the
+// viewport at scrollY 0, so clip == element shot without the scroll.
+async function shotStage(path) {
+  const rect = await page.evaluate(() => {
+    window.scrollTo(0, 0);
+    const el = document.querySelector("[data-auri-tier]");
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  });
+  if (!rect) {
+    console.log(`shot ${path} failed: no stage`);
+    return;
+  }
+  await page.screenshot({ path, clip: rect }).catch((e) => console.log(`shot ${path} failed`, String(e).slice(0, 200)));
+}
 const shots = [];
 for (let i = 0; i < 5; i++) {
   const p = `${outPrefix}-stage-s${i}.png`;
-  await stageLoc.screenshot({ path: p }).catch((e) => console.log(`shot s${i} failed`, String(e).slice(0, 200)));
+  await shotStage(p);
   shots.push(p);
   console.log(`[${variant}] shot s${i} at ${Math.round((Date.now() - t0) / 1000)}s`);
   if (i < 4) await sleep(3000);

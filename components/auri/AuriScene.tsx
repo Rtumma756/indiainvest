@@ -189,10 +189,10 @@ export function AuriScene({
     <>
       <CameraSetup />
       {/* Lighting (stage-owned, Phase 1 values, rebalanced fix8 F2:
-          ambient 1.9 → 0.45 and front fills cut so the ceramic shades
+          ambient 1.9 → 0.40 and front fills cut so the ceramic shades
           instead of washing to uniform cream; rim strengthened
           0.6 → 1.0; warm key kept at 1.4). */}
-      <ambientLight intensity={0.45} />
+      <ambientLight intensity={0.4} />
       <directionalLight color={0xfff2dd} intensity={1.4} position={[3, 4, 5]} />
       <directionalLight color={0xa9d6b5} intensity={1.0} position={[-4, 2, -3]} />
       <directionalLight color={0xffffff} intensity={0.35} position={[-2, -1, 4]} />
