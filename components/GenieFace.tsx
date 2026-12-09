@@ -33,10 +33,10 @@ import { mapGenieFaceStateToAuri } from "../lib/auri";
 
 /** AURI loads lazily (ssr: false) so Three.js never touches the
  *  initial bundle; the host component imports three itself, inside
- *  its effect. While the chunk loads, the mascot slot stays empty
- *  (fixed 160px, no layout shift) — the SVG tier inside Auri.tsx
- *  covers the loading and fallback states. */
-const Auri = dynamic(() => import("./Auri"), {
+ *  its chunk. While the chunk loads, the mascot slot stays empty
+ *  (fixed 160px, no layout shift) — the SVG tier inside
+ *  AuriCharacter.tsx covers the loading and fallback states. */
+const Auri = dynamic(() => import("./auri/AuriCharacter"), {
   ssr: false,
   loading: () => <span aria-hidden="true" />,
 });

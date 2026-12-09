@@ -81,6 +81,7 @@ import type { MarketNewsResult } from "../lib/market-news";
 import { hasVoiceFor, pickVoice, speechLang } from "../lib/voice";
 import { toSpeakableChunks } from "../lib/speakable";
 import { playPcmAudio } from "../lib/audio-playback";
+import { emitAuriEvent } from "../lib/auri-events";
 import {
   GenieLiveSession,
   liveTools,
@@ -342,6 +343,17 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
   const langRef = useRef(lang);
   langRef.current = lang;
   const liveSessionRef = useRef<GenieLiveSession | null>(null);
+  /** AURI event feed (Phase 2, design doc §2): two refs only, no
+   *  business logic. `auriSessionOpenedRef` marks that this session
+   *  already emitted `session.opened` (startLiveTalk emits for Live;
+   *  the first browser startListening() emits for the browser path).
+   *  `auriLiveSpeakingRef` tracks the Live speaking edge so
+   *  `model-speech.started/ended` fire exactly on transitions.
+   *  `auriEndReasonRef` lets onIdleEnd report the real end reason
+   *  through endTalk() without changing its signature. */
+  const auriSessionOpenedRef = useRef(false);
+  const auriLiveSpeakingRef = useRef(false);
+  const auriEndReasonRef = useRef<"user" | "idle" | null>(null);
   /** Which Talk engine is in use: "live" while a Live session is being
    * attempted or is running, "browser" after a Live fallback. The
    * mic-circle retry follows it — Live retries the Live session,
@@ -717,6 +729,12 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       links.some((l) => l.symbol);
     setAnswerSource(appData ? "app" : "general");
     if (researchModeRef.current) onResearchReady?.();
+    // AURI (Phase 2): the turn really finished — the mascot's success
+    // flash and any groundedness-driven presentation follow this, not
+    // a timer. research-ready is the same real event that fires the
+    // panel callback above.
+    emitAuriEvent({ type: "turn.complete", grounded: appData });
+    if (researchModeRef.current) emitAuriEvent({ type: "research-ready" });
   }
 
   /** Cancel speech AND abort recognition, clear every voice timer. One tap ends all voice.
@@ -747,6 +765,8 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     liveSessionRef.current?.end();
     liveSessionRef.current = null;
     talkEngineRef.current = null;
+    auriSessionOpenedRef.current = false;
+    auriLiveSpeakingRef.current = false;
     setVoicePath("live");
     setLiveFreeExpanded(false);
     cloudAudioStopRef.current?.();
@@ -826,6 +846,9 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
         if (typeof data?.audio !== "string" || !data.audio) throw new Error("tts-no-audio");
         setSpeaking(true);
         speakingRef.current = true;
+        // AURI (Phase 2): real cloud-TTS playback starts — the mouth
+        // follows the analyser tap in playPcmAudio from here.
+        emitAuriEvent({ type: "model-speech.started", path: "cloud-tts" });
         const stop = playPcmAudio(
           data.audio,
           typeof data.sampleRate === "number" ? data.sampleRate : 24000,
@@ -833,12 +856,14 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
             setSpeaking(false);
             speakingRef.current = false;
             cloudAudioStopRef.current = null;
+            emitAuriEvent({ type: "model-speech.ended", path: "cloud-tts" });
             onDone?.();
           },
         );
         if (!stop) {
           setSpeaking(false);
           speakingRef.current = false;
+          emitAuriEvent({ type: "model-speech.ended", path: "cloud-tts" });
           onDone?.();
           return;
         }
@@ -853,6 +878,9 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       .catch(() => {
         stickyNoteRef.current = true;
         setTalkNote({ key: "cloudVoiceUnavailable", lang: replyLang });
+        // AURI (Phase 2): the cloud voice really is unavailable — the
+        // warning one-shot plays over the current state.
+        emitAuriEvent({ type: "warning", kind: "no-voice" });
         onNoVoice?.();
         onDone?.();
       });
@@ -907,6 +935,10 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       let idx = 0;
       setSpeaking(true);
       speakingRef.current = true;
+      // AURI (Phase 2): real speech-synthesis speech starts — the
+      // mouth follows word-boundary envelopes from here (no audio
+      // signal exists on this path; the browser owns the output).
+      emitAuriEvent({ type: "model-speech.started", path: "speech-synthesis" });
     const finish = () => {
       if (speakTimerRef.current) {
         clearTimeout(speakTimerRef.current);
@@ -915,6 +947,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       setSpeaking(false);
       speakingRef.current = false;
       utteranceRef.current = null;
+      emitAuriEvent({ type: "model-speech.ended", path: "speech-synthesis" });
       onDone?.();
     };
     const speakNext = () => {
@@ -937,6 +970,13 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       }
       utter.rate = rate;
       utter.pitch = 1;
+      // AURI (Phase 2): word boundaries drive the mouth + visemes on
+      // the speech-synthesis path. Some browsers/devices never fire
+      // this — the controller then falls back to its labelled
+      // time-based envelope (TIME_ENVELOPE_FALLBACK).
+      utter.onboundary = (e) => {
+        emitAuriEvent({ type: "word-boundary", charIndex: e.charIndex, text: chunk });
+      };
       utteranceRef.current = utter;
       const startedAt = Date.now();
       let done = false;
@@ -979,6 +1019,9 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
   function cancelSpeech() {
     speakTokenRef.current++; // invalidate any in-flight chunk chain
     utteranceRef.current = null;
+    // Capture which path was speaking before clearing the stop ref:
+    // cloud-TTS sets it, the speech-synthesis chain does not.
+    const wasCloudTts = cloudAudioStopRef.current !== null;
     cloudAudioStopRef.current?.();
     cloudAudioStopRef.current = null;
     if (typeof window !== "undefined" && window.speechSynthesis) {
@@ -987,6 +1030,15 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       } catch {
         /* ignore */
       }
+    }
+    // AURI (Phase 2): speech was really cut off — close the mouth.
+    // Guarded: cancelSpeech also runs on session entry, when nothing
+    // is speaking, and must not emit a spurious ended event then.
+    if (speakingRef.current) {
+      emitAuriEvent({
+        type: "model-speech.ended",
+        path: wasCloudTts ? "cloud-tts" : "speech-synthesis",
+      });
     }
     setSpeaking(false);
     speakingRef.current = false;
@@ -1003,6 +1055,9 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
   function answer(text: string, speakReply: boolean) {
     const currentCtx = ctxRef.current;
     setThinking(true);
+    // AURI (Phase 2): the browser path really is answering — this is
+    // the existing setThinking(true) site, nothing else changes.
+    emitAuriEvent({ type: "thinking.started", reason: "answering" });
     timerRef.current = setTimeout(() => {
       const { text: reply, lang: outLang } = answerQuestion(text, currentCtx, langRef.current);
       setThinking(false);
@@ -1038,6 +1093,14 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     rec.maxAlternatives = 1;
     recognitionRef.current = rec;
     setListening(true);
+    // AURI (Phase 2): the browser path really is listening. The first
+    // startListening() of a browser session also opens the session
+    // (the Live attempt opens its own in startLiveTalk).
+    emitAuriEvent({ type: "listening.started", engine: "browser" });
+    if (!auriSessionOpenedRef.current && talkEngineRef.current === "browser") {
+      auriSessionOpenedRef.current = true;
+      emitAuriEvent({ type: "session.opened", engine: "browser" });
+    }
     // A sticky note (no voice for this language) survives the resume;
     // a transient note (e.g. the retry note) clears once listening is
     // live again.
@@ -1074,6 +1137,8 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       if (e.error === "not-allowed" || e.error === "service-not-allowed") {
         micDeniedRef.current = true;
         setMicDenied(true);
+        // AURI (Phase 2): the mic really was denied — warning one-shot.
+        emitAuriEvent({ type: "warning", kind: "mic-denied" });
         // A sticky fallback notice (Live failed, Talk is on the browser
         // voice) must survive: the status line already says the mic is
         // denied, and wiping the note would hide why Talk fell back.
@@ -1175,6 +1240,9 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     }
     setListening(false);
     pushTalkMsg("user", q, detectLang(q, langRef.current));
+    // AURI (Phase 2): the user's turn really finished — thinking
+    // follows in answer() (thinking.started, reason "answering").
+    emitAuriEvent({ type: "user-turn.final", text: q });
     answer(q, true);
   }
 
@@ -1210,6 +1278,19 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     // unreachable, so the question vanished after 10 s).
     liveFailedRef.current = true;
     liveSessionRef.current = null;
+    // AURI (Phase 2): the Live session really failed. The warning
+    // one-shot plays over the current state; the session ends as
+    // failed (the browser fallback below opens a new session).
+    emitAuriEvent({ type: "session.ended", reason: "failed" });
+    emitAuriEvent({
+      type: "warning",
+      kind:
+        kind === "mic-denied"
+          ? "mic-denied"
+          : kind === "rate-limited"
+            ? "rate-limited"
+            : "live-failure",
+    });
     if (kind === "mic-denied") {
       micDeniedRef.current = true;
       setMicDenied(true);
@@ -1257,6 +1338,13 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     liveFailedRef.current = false;
     talkEngineRef.current = "live";
     setVoicePath("live");
+    // AURI (Phase 2): the Live session really opens. (The design doc
+    // names enterTalk() as the emit site, but the engine is not known
+    // there — talkEngineRef is still null — so the emit lives at the
+    // two real entries: here for Live, first browser startListening()
+    // for the browser path.)
+    auriSessionOpenedRef.current = true;
+    emitAuriEvent({ type: "session.opened", engine: "live" });
     const lang = langRef.current;
     const snapshot = buildLiveSnapshot(ctxRef.current, lang, newsRef.current.data, newsRef.current.state, researchModeRef.current);
     lastSnapshotRef.current = snapshot;
@@ -1267,6 +1355,12 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       tools: liveTools(),
       onToolCall: async (name, args) => {
         const currentCtx = ctxRef.current;
+        // AURI (Phase 2): the model really called a tool — EXPLAINING
+        // holds while the result is awaited (Live only; the browser
+        // path has no tool calls). `finished` fires on both paths via
+        // finally, so a failed tool never leaves AURI explaining.
+        emitAuriEvent({ type: "thinking.started", reason: "tool-call" });
+        emitAuriEvent({ type: "tool-call.started", name });
         try {
           switch (name) {
             case "getMarketSnapshot":
@@ -1329,6 +1423,9 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
           }
         } catch {
           return { error: "tool failed" };
+        } finally {
+          // AURI (Phase 2): see the emits above the try.
+          emitAuriEvent({ type: "tool-call.finished", name });
         }
       },
       callbacks: {
@@ -1343,10 +1440,31 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
             setListening(false);
             setSpeaking(false);
           }
+          // AURI (Phase 2): real Live state edges. Listening starts a
+          // turn; speaking starts/stops the Live voice path (the mouth
+          // follows the Live analyser tap from here).
+          if (s === "listening") {
+            emitAuriEvent({ type: "listening.started", engine: "live" });
+          }
+          if (s === "speaking" && !auriLiveSpeakingRef.current) {
+            auriLiveSpeakingRef.current = true;
+            emitAuriEvent({ type: "model-speech.started", path: "live" });
+          } else if (s !== "speaking" && auriLiveSpeakingRef.current) {
+            auriLiveSpeakingRef.current = false;
+            emitAuriEvent({ type: "model-speech.ended", path: "live" });
+          }
         },
-        onUserTranscript: (text) => {
+        onUserTranscript: (text, isFinal) => {
           liveUserTextRef.current = text;
           setLiveTranscript(text);
+          // AURI (Phase 2): the final user transcript is a real event
+          // — Live THINKING is derived from it (design doc §3): it
+          // ends on the first model audio chunk (model-speech.started
+          // above). Interim transcripts emit nothing.
+          if (isFinal) {
+            emitAuriEvent({ type: "user-turn.final", text });
+            emitAuriEvent({ type: "thinking.started", reason: "answering" });
+          }
         },
         onModelTranscript: (text) => {
           liveModelTextRef.current = text;
@@ -1366,6 +1484,9 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
         onIdleEnd: () => {
           // ~60 s of silence: the session ended itself. Hang up — an
           // open mic bills input, so staying in Talk is not an option.
+          // AURI (Phase 2): the session really ended for silence —
+          // the mascot sleeps on the hero (SLEEPING, Live only).
+          auriEndReasonRef.current = "idle";
           endTalk();
         },
       },
@@ -1568,6 +1689,10 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
   /** End the call: hang up and close the panel. The session's
    * in-memory turns are wiped by stopAll — nothing survives. */
   function endTalk() {
+    // AURI (Phase 2): the session really ends. The reason is "user"
+    // for a deliberate hang-up; onIdleEnd sets "idle" (sleep) first.
+    emitAuriEvent({ type: "session.ended", reason: auriEndReasonRef.current ?? "user" });
+    auriEndReasonRef.current = null;
     stopAll({ dropPending: true });
     openRef.current = false;
     setOpen(false);
@@ -1580,6 +1705,9 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     // false would double-enter Talk (second greeting + news fetch).
     openRef.current = true;
     setOpen(true);
+    // AURI (Phase 2): opening the panel wakes the mascot (clears
+    // SLEEPING); the session itself opens in enterTalk/startLiveTalk.
+    emitAuriEvent({ type: "wake" });
     // The compare tray hides while the Genie panel is open, so the
     // two fixed layers can never sit dimmed under another layer or
     // cover the Genie panel.

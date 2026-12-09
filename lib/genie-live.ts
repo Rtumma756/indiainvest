@@ -43,6 +43,7 @@ import {
   type Tool,
 } from "@google/genai";
 import type { Lang } from "./i18n";
+import { registerAuriAnalyser } from "./auri-events";
 
 export const LIVE_MODEL = "gemini-3.8-live";
 /** Mic in: 16 kHz 16-bit PCM mono. Model out: 24 kHz 16-bit PCM mono. */
@@ -221,6 +222,13 @@ export class GenieLiveSession {
   private opts: GenieLiveOptions;
   private session: LiveSessionLike | null = null;
   private audioCtx: AudioContext | null = null;
+  /** Phase 2 voice sync (§4 Path 3): one AnalyserNode on the Live
+   *  AudioContext, created with the session's audio setup. Each
+   *  scheduled model-audio source routes src → analyser → destination,
+   *  so the analyser sees the gapless scheduled stream exactly as the
+   *  user hears it. `playCursor` scheduling is untouched. Registered
+   *  with the AURI analyser registry; unregistered on end(). */
+  private outputAnalyser: AnalyserNode | null = null;
   private micStream: MediaStream | null = null;
   private captureNode: AudioWorkletNode | ScriptProcessorNode | null = null;
   private playSources = new Set<AudioBufferSourceNode>();
@@ -774,6 +782,18 @@ export class GenieLiveSession {
         /* resume on next gesture */
       }
     }
+    // Phase 2 voice sync (§4 Path 3): one AnalyserNode on this
+    // context, connected to the destination once. Model-audio sources
+    // route through it in playAudio(); the capture node is untouched.
+    try {
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      analyser.connect(ctx.destination);
+      this.outputAnalyser = analyser;
+      registerAuriAnalyser("live", analyser);
+    } catch {
+      this.outputAnalyser = null;
+    }
     const source = ctx.createMediaStreamSource(stream);
     let node: AudioWorkletNode | ScriptProcessorNode | null = null;
     try {
@@ -869,7 +889,12 @@ export class GenieLiveSession {
     for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 32768;
     const src = ctx.createBufferSource();
     src.buffer = buffer;
-    src.connect(ctx.destination);
+    // Phase 2 voice sync (§4 Path 3): route through the session's
+    // analyser when present, so AURI's mouth follows the real model
+    // audio level. Falls back to a direct connection if the analyser
+    // was never created.
+    if (this.outputAnalyser) src.connect(this.outputAnalyser);
+    else src.connect(ctx.destination);
     const startAt = Math.max(this.playCursor, ctx.currentTime + 0.02);
     try {
       src.start(startAt);
@@ -932,6 +957,13 @@ export class GenieLiveSession {
     this.opts.callbacks.onFailure(kind);
   }
 
+  /** Phase 2 (§4 Path 3): the session's output AnalyserNode, if one
+   *  was created. The AURI controller reads it through the analyser
+   *  registry instead; this getter exists for diagnostics/tests. */
+  getAnalyser(): AnalyserNode | null {
+    return this.outputAnalyser;
+  }
+
   /** End everything: session, mic, audio, timers. One tap ends all voice. */
   end(_reason: "user" | "idle" | "failed" = "user") {
     if (this.ended) {
@@ -956,6 +988,17 @@ export class GenieLiveSession {
     this.pendingSnapshot = null;
     this.stopPlayback();
     this.closeSessionOnly();
+    // Phase 2 voice sync: unregister the output analyser so the
+    // controller stops reading a dead session's node.
+    if (this.outputAnalyser) {
+      try {
+        this.outputAnalyser.disconnect();
+      } catch {
+        /* ignore */
+      }
+      this.outputAnalyser = null;
+      registerAuriAnalyser("live", null);
+    }
     if (this.captureNode) {
       try {
         this.captureNode.disconnect();

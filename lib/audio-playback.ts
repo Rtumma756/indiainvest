@@ -1,3 +1,5 @@
+import { registerAuriAnalyser } from "./auri-events";
+
 /**
  * Play base64 16-bit PCM audio (e.g. Gemini TTS output, audio/l16) through
  * a shared AudioContext. Single-shot player for Hear reply / Talk replies
@@ -9,6 +11,14 @@
  * gesture (Hear reply tap) or from the Talk loop.
  */
 let sharedCtx: AudioContext | null = null;
+/** One module-level AnalyserNode on the shared context (Phase 2, §4
+ *  Path 2). Created lazily on first playback, registered with the AURI
+ *  analyser registry so the controller can read the cloud-TTS voice
+ *  level once per frame. Rewired: src → analyser → destination.
+ *  The analyser stays registered for the life of the shared context;
+ *  each playback's source is disconnected on finish/stop (below). */
+let sharedAnalyser: AnalyserNode | null = null;
+let analyserConnected = false;
 
 function getCtx(): AudioContext | null {
   if (typeof window === "undefined") return null;
@@ -54,7 +64,38 @@ export function playPcmAudio(
   for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 32768;
   const src = ctx.createBufferSource();
   src.buffer = buffer;
-  src.connect(ctx.destination);
+  // Phase 2 voice sync (§4 Path 2): route through the shared analyser
+  // so AURI's mouth follows the real cloud-TTS level. The analyser is
+  // connected to the destination exactly once; each source connects to
+  // it and is disconnected on finish/stop, as before.
+  if (!sharedAnalyser) {
+    try {
+      sharedAnalyser = ctx.createAnalyser();
+      sharedAnalyser.fftSize = 2048;
+      registerAuriAnalyser("cloud-tts", sharedAnalyser);
+    } catch {
+      sharedAnalyser = null;
+    }
+  }
+  if (sharedAnalyser) {
+    src.connect(sharedAnalyser);
+    if (!analyserConnected) {
+      try {
+        sharedAnalyser.connect(ctx.destination);
+        analyserConnected = true;
+      } catch {
+        /* analyser unusable — fall back to a direct connection */
+        try {
+          src.disconnect();
+        } catch {
+          /* ignore */
+        }
+        src.connect(ctx.destination);
+      }
+    }
+  } else {
+    src.connect(ctx.destination);
+  }
   let done = false;
   const finish = () => {
     if (done) return;

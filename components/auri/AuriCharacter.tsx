@@ -1,0 +1,152 @@
+// components/auri/AuriCharacter.tsx — R3F Canvas host (Phase 2).
+// Replaces Auri.tsx as the hero host. Owns: tier switching, first-frame
+// SVG cover, DPR caps, pause offscreen/hidden, context-lost fallback.
+//
+// Tiers (same as Phase 1):
+//   1. 3D canvas — WebGL available + not reduced-motion.
+//   2. Animated SVG AURI (components/AuriFallback.tsx) — WebGL
+//      unavailable, or reduced-motion, or a lost WebGL context. A lost
+//      context NEVER shows a black box.
+//   3. While the lazy chunk / GLB is still loading, the SVG tier shows
+//      under the (transparent) canvas and is swapped out the moment the
+//      first 3D frame is ready.
+//
+// Lazy loading: this component is loaded from GenieFace with
+// next/dynamic({ ssr: false }), and `three`, `@react-three/fiber` and
+// `@react-three/drei` are imported only inside this chunk — nothing 3D
+// in the initial bundle. The GLB fetches only when the chunk mounts.
+
+"use client";
+
+import { Component, useEffect, useRef, useState, type ReactNode } from "react";
+import { Canvas } from "@react-three/fiber";
+import * as THREE from "three";
+import { AuriScene } from "./AuriScene";
+import type { AuriAnimationController } from "./AuriAnimationController";
+import { AuriSvg } from "../AuriFallback";
+import type { AuriState } from "../../lib/auri";
+
+/** Hero stage size (px). Desktop AURI column is ~160px; mobile keeps
+ *  the centred stack with AURI above the greeting at the same size. */
+export const AURI_HERO_SIZE = 160;
+
+function readReducedMotion(): boolean {
+  if (typeof window === "undefined" || typeof document === "undefined") return false;
+  return (
+    document.documentElement.getAttribute("data-reduce-motion") === "true" ||
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+/** A renderer-creation failure (no WebGL, context loss at startup)
+ *  throws out of <Canvas> — the boundary swaps in the SVG tier. */
+class AuriErrorBoundary extends Component<{
+  fallback: ReactNode;
+  onError: () => void;
+  children: ReactNode;
+}> {
+  state = { failed: false };
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+  componentDidCatch(): void {
+    this.props.onError();
+  }
+  render(): ReactNode {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
+export default function AuriCharacter({
+  state,
+  size = "hero",
+  onController,
+}: {
+  state: AuriState;
+  size?: "hero";
+  /** Lookdev probe only — GenieFace never passes this. */
+  onController?: (c: AuriAnimationController | null) => void;
+}) {
+  const stageSize = { hero: AURI_HERO_SIZE }[size];
+  // Reduced motion is decided once, before any WebGL work: the SVG
+  // tier takes over and the canvas never mounts.
+  const [reducedMotion] = useState(readReducedMotion);
+  const [failed, setFailed] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [visible, setVisible] = useState(true);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  // Pause rendering offscreen (IntersectionObserver) and when the tab
+  // is hidden (visibilitychange) — the Phase 1 GPU discipline, as
+  // <Canvas frameloop="never">.
+  useEffect(() => {
+    if (reducedMotion) return;
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const onVis = () => setVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onVis);
+    const observer = new IntersectionObserver((entries) => {
+      setVisible(entries[0]?.isIntersecting !== false && !document.hidden);
+    });
+    observer.observe(wrap);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      observer.disconnect();
+    };
+  }, [reducedMotion]);
+
+  const svgTier = (
+    <div
+      style={{ width: stageSize, height: stageSize, display: "grid", placeItems: "center" }}
+      role="img"
+      aria-label="AURI"
+    >
+      <AuriSvg size={132} animated={!reducedMotion} />
+    </div>
+  );
+
+  // SVG tier: reduced-motion, WebGL failure, or a lost context.
+  // Same figure, same proportions, same palette.
+  if (reducedMotion || failed) return svgTier;
+
+  const isSmall = typeof window !== "undefined" && window.innerWidth < 768;
+  const dpr = Math.min(
+    typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
+    isSmall ? 1.5 : 2,
+  );
+
+  return (
+    <div
+      ref={wrapRef}
+      style={{ width: stageSize, height: stageSize, position: "relative" }}
+      role="img"
+      aria-label="AURI"
+    >
+      <AuriErrorBoundary fallback={svgTier} onError={() => setFailed(true)}>
+        <Canvas
+          dpr={dpr}
+          frameloop={visible ? "always" : "never"}
+          gl={{ antialias: true, alpha: true, powerPreference: "low-power" }}
+          camera={{ fov: 34, position: [0, 0.2, 10.0] }}
+          onCreated={({ gl }) => {
+            gl.toneMapping = THREE.NeutralToneMapping; // preserves amber saturation better than ACES
+            gl.toneMappingExposure = 1.25; // brighter ceramic — pearl, not grey
+            // A lost context falls back to the SVG tier — never a black box.
+            gl.domElement.addEventListener("webglcontextlost", (e) => {
+              e.preventDefault();
+              setFailed(true);
+            });
+          }}
+          style={{ width: stageSize, height: stageSize, display: "block", position: "relative", zIndex: 1 }}
+        >
+          <AuriScene propState={state} onFirstFrame={() => setReady(true)} onController={onController} />
+        </Canvas>
+      </AuriErrorBoundary>
+      {!ready && (
+        <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center" }} aria-hidden="true">
+          <AuriSvg size={132} animated={false} />
+        </div>
+      )}
+    </div>
+  );
+}

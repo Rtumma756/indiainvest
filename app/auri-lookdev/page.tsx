@@ -23,6 +23,7 @@
 
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import {
   AURI_STATES,
@@ -37,6 +38,20 @@ import {
   type AuriStateParams,
 } from "@/components/AuriModel";
 import { AuriSvg, AuriMark } from "@/components/AuriFallback";
+import {
+  AURI_STATES as AURI_STATES_V2,
+  AURI_STATE_LABELS as AURI_STATE_LABELS_V2,
+  type AuriState as AuriStateV2,
+} from "@/lib/auri";
+import { emitAuriEvent, type AuriAssistantEvent } from "@/lib/auri-events";
+import type { AuriAnimationController } from "@/components/auri/AuriAnimationController";
+
+/** Phase 2 rig probe (design doc §8): the production AuriCharacter
+ *  with state + event controls. Lazy, like the hero. */
+const AuriCharacterProbe = dynamic(() => import("@/components/auri/AuriCharacter"), {
+  ssr: false,
+  loading: () => <span aria-hidden="true" />,
+});
 
 type View = "front" | "side" | "three-quarter";
 const VIEWS: { id: View; label: string }[] = [
@@ -47,7 +62,7 @@ const VIEWS: { id: View; label: string }[] = [
 
 function readParams() {
   if (typeof window === "undefined")
-    return { state: "idle" as AuriState, view: "front" as View, bg: "dark", mode: "stage", size: 480, motionFull: false, theme: "light" };
+    return { state: "idle" as AuriState, view: "front" as View, bg: "dark", mode: "stage", size: 480, motionFull: false, theme: "light", rig: "1" };
   const q = new URLSearchParams(window.location.search);
   const state = q.get("state");
   const view = q.get("view");
@@ -64,6 +79,9 @@ function readParams() {
     mode: mode === "sizes" ? "sizes" : "stage",
     size: Number.isFinite(size) && size >= 96 && size <= 800 ? size : 480,
     theme: theme === "dark" ? "dark" : "light",
+    // ?rig=2 renders the Phase 2 production character (rigged GLB +
+    // event-driven controller) instead of the Phase 1 procedural model.
+    rig: q.get("rig") === "2" ? "2" : "1",
     // Lookdev-only override (QA verification gap, Dec 8): headless
     // Chromium reports hardwareConcurrency 4, so the app's low-end rule
     // sets data-reduce-motion=true and float/bob never animate live.
@@ -378,14 +396,201 @@ function AuriStage({
 }
 
 // ---------------------------------------------------------------------------
+// Phase 2 rig probe (?rig=2) — the production AuriCharacter with state +
+// event controls. The buttons below emit the SAME real events Genie
+// emits (lib/auri-events.ts); the only probe-only timing is the
+// word-boundary sequence in the speak probe, which stands in for a
+// speechSynthesis utterance so the mouth/viseme layer can be inspected
+// without a microphone. Nothing here ships in the product.
+// ---------------------------------------------------------------------------
+const SPEAK_PROBE_TEXT = "Reliance is showing a strong uptrend today";
+
+function Rig2Probe() {
+  const [propState, setPropState] = useState<AuriStateV2>("idle");
+  const [log, setLog] = useState<string[]>([]);
+  const [debug, setDebug] = useState<string>("—");
+  const controllerRef = useRef<AuriAnimationController | null>(null);
+  const speakTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  // Headless Chromium reports hardwareConcurrency 4, so the app's
+  // layout script sets data-reduce-motion=true and the character
+  // would (correctly) take the SVG tier. The probe forces full motion
+  // for THIS page only — same precedent as the Phase 1 page's
+  // ?motion=full — and only mounts the character after the flag is
+  // cleared, so its first render reads the override.
+  const [motionOk, setMotionOk] = useState(false);
+  useEffect(() => {
+    document.documentElement.setAttribute("data-reduce-motion", "false");
+    setMotionOk(true);
+  }, []);
+
+  const emit = (e: AuriAssistantEvent) => {
+    emitAuriEvent(e);
+    setLog((prev) => [`${new Date().toLocaleTimeString()} ${e.type}`, ...prev].slice(0, 12));
+  };
+
+  // Headless probe hook (this page only, never the product): lets a
+  // script drive events and read clip/morph state.
+  useEffect(() => {
+    (window as unknown as { __AURI_PROBE__?: unknown }).__AURI_PROBE__ = {
+      emit: (e: AuriAssistantEvent) => emit(e),
+      get debug() {
+        return controllerRef.current?.debugInfo ?? null;
+      },
+    };
+    return () => {
+      delete (window as unknown as { __AURI_PROBE__?: unknown }).__AURI_PROBE__;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const t = setInterval(() => {
+      const d = controllerRef.current?.debugInfo;
+      setDebug(d ? JSON.stringify(d, null, 2) : "controller not ready");
+    }, 500);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      for (const t of speakTimers.current) clearTimeout(t);
+    };
+  }, []);
+
+  const speakProbe = () => {
+    for (const t of speakTimers.current) clearTimeout(t);
+    speakTimers.current = [];
+    emit({ type: "model-speech.started", path: "speech-synthesis" });
+    // Word boundaries, one per word, at the controller's own
+    // chars-per-second estimate — the probe stands in for the
+    // utterance.onboundary handler in Genie speak().
+    let at = 0;
+    let idx = 0;
+    for (const word of SPEAK_PROBE_TEXT.split(" ")) {
+      const charIndex = idx;
+      const durMs = Math.max(150, (word.length / 12) * 1000);
+      speakTimers.current.push(
+        setTimeout(() => emit({ type: "word-boundary", charIndex, text: SPEAK_PROBE_TEXT }), at),
+      );
+      at += durMs + 60;
+      idx += word.length + 1;
+    }
+    speakTimers.current.push(
+      setTimeout(() => emit({ type: "model-speech.ended", path: "speech-synthesis" }), at + 300),
+    );
+  };
+
+  const btn: React.CSSProperties = {
+    padding: "6px 12px",
+    borderRadius: 999,
+    border: "1px solid rgba(245,244,240,0.3)",
+    background: "transparent",
+    color: "#F5F4F0",
+    fontSize: 13,
+    cursor: "pointer",
+  };
+  const group = (label: string, children: React.ReactNode) => (
+    <div style={{ marginBottom: 12 }}>
+      <div style={{ fontSize: 12, letterSpacing: "0.1em", textTransform: "uppercase", color: "#D8AD62", marginBottom: 6 }}>
+        {label}
+      </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>{children}</div>
+    </div>
+  );
+
+  return (
+    <main style={{ background: "#111B2C", color: "#F5F4F0", minHeight: "100vh", padding: "24px 16px 48px", fontFamily: "system-ui, sans-serif" }}>
+      <div style={{ maxWidth: 960, margin: "0 auto" }}>
+        <p style={{ fontSize: 12, letterSpacing: "0.14em", textTransform: "uppercase", color: "#D8AD62", margin: 0 }}>
+          Phase 2 · Production rig · Sandbox only
+        </p>
+        <h1 style={{ fontSize: 26, margin: "6px 0 4px" }}>AURI rig probe</h1>
+        <p style={{ color: "rgba(245,244,240,0.65)", fontSize: 14, margin: "0 0 20px", maxWidth: 640 }}>
+          The production character (<code>components/auri/</code>) on the rigged GLB. State buttons drive the
+          prop floor; event buttons emit the same events Genie emits. Judge the clips against the
+          design doc §3. Not part of the app — reachable only by direct URL (?rig=2).
+        </p>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 40, alignItems: "flex-start" }}>
+          <figure style={{ margin: 0 }}>
+            {motionOk ? (
+              <AuriCharacterProbe state={propState} onController={(c) => { controllerRef.current = c; }} />
+            ) : (
+              <span aria-hidden="true" />
+            )}
+            <figcaption style={{ color: "rgba(245,244,240,0.65)", fontSize: 12, marginTop: 8, textAlign: "center" }}>
+              160px hero stage · prop state: <strong style={{ color: "#F5F4F0" }}>{propState}</strong>
+            </figcaption>
+          </figure>
+          <div style={{ flex: 1, minWidth: 320 }}>
+            {group("Prop state (floor)", AURI_STATES_V2.map((s) => (
+              <button key={s} type="button" onClick={() => setPropState(s)} style={{ ...btn, background: propState === s ? "#D8AD62" : "transparent", color: propState === s ? "#111B2C" : "#F5F4F0" }}>
+                {AURI_STATE_LABELS_V2[s]}
+              </button>
+            )))}
+            {group("Session", (<>
+              <button type="button" onClick={() => emit({ type: "session.opened", engine: "live" })} style={btn}>session.opened (live)</button>
+              <button type="button" onClick={() => emit({ type: "session.opened", engine: "browser" })} style={btn}>session.opened (browser)</button>
+              <button type="button" onClick={() => emit({ type: "session.ended", reason: "user" })} style={btn}>session.ended (user)</button>
+              <button type="button" onClick={() => emit({ type: "session.ended", reason: "idle" })} style={btn}>session.ended (idle → sleep)</button>
+              <button type="button" onClick={() => emit({ type: "session.ended", reason: "failed" })} style={btn}>session.ended (failed)</button>
+              <button type="button" onClick={() => emit({ type: "wake" })} style={btn}>wake</button>
+            </>))}
+            {group("Turn flow (Live)", (<>
+              <button type="button" onClick={() => emit({ type: "listening.started", engine: "live" })} style={btn}>listening.started</button>
+              <button type="button" onClick={() => { emit({ type: "user-turn.final", text: "How is Reliance doing?" }); emit({ type: "thinking.started", reason: "answering" }); }} style={btn}>user-turn.final → thinking</button>
+              <button type="button" onClick={() => { emit({ type: "thinking.started", reason: "tool-call" }); emit({ type: "tool-call.started", name: "getFundamentals" }); }} style={btn}>tool-call.started</button>
+              <button type="button" onClick={() => emit({ type: "tool-call.finished", name: "getFundamentals" })} style={btn}>tool-call.finished</button>
+              <button type="button" onClick={() => emit({ type: "turn.complete", grounded: true })} style={btn}>turn.complete</button>
+              <button type="button" onClick={() => emit({ type: "research-ready" })} style={btn}>research-ready (success flash)</button>
+            </>))}
+            {group("Speech", (<>
+              <button type="button" onClick={() => emit({ type: "model-speech.started", path: "live" })} style={btn}>speech started (live)</button>
+              <button type="button" onClick={() => emit({ type: "model-speech.ended", path: "live" })} style={btn}>speech ended (live)</button>
+              <button type="button" onClick={() => emit({ type: "model-speech.started", path: "cloud-tts" })} style={btn}>speech started (cloud-tts)</button>
+              <button type="button" onClick={() => emit({ type: "model-speech.ended", path: "cloud-tts" })} style={btn}>speech ended (cloud-tts)</button>
+              <button type="button" onClick={speakProbe} style={btn}>speak probe (speech-synthesis + word boundaries)</button>
+            </>))}
+            {group("Warning one-shot", (<>
+              <button type="button" onClick={() => emit({ type: "warning", kind: "mic-denied" })} style={btn}>mic-denied</button>
+              <button type="button" onClick={() => emit({ type: "warning", kind: "live-failure" })} style={btn}>live-failure</button>
+              <button type="button" onClick={() => emit({ type: "warning", kind: "rate-limited" })} style={btn}>rate-limited</button>
+              <button type="button" onClick={() => emit({ type: "warning", kind: "no-voice" })} style={btn}>no-voice</button>
+            </>))}
+            <h2 style={{ fontSize: 15, margin: "18px 0 8px" }}>Controller (live)</h2>
+            <pre style={{ fontSize: 12, lineHeight: 1.55, background: "rgba(245,244,240,0.07)", padding: 12, borderRadius: 8, margin: "0 0 12px", overflow: "auto", maxHeight: 320 }}>
+              {debug}
+            </pre>
+            <h2 style={{ fontSize: 15, margin: "0 0 8px" }}>Event log</h2>
+            <pre style={{ fontSize: 12, lineHeight: 1.55, background: "rgba(245,244,240,0.07)", padding: 12, borderRadius: 8, margin: 0, overflow: "auto", maxHeight: 200 }}>
+              {log.length ? log.join("\n") : "—"}
+            </pre>
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
 export default function AuriLookdevPage() {
   const [params] = useState(readParams);
+  // The rig=2 branch must wait for mount: the server prerenders the
+  // Phase 1 UI (rig defaults to "1"), so rendering the probe on the
+  // first client pass would be a hydration mismatch (React error
+  // #418). After mount the query param is safe to honour.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+  // All hooks MUST run before the early return below (Rules of Hooks:
+  // an early return before useState calls renders fewer hooks).
   const [state, setState] = useState<AuriState>(params.state);
   const [view, setView] = useState<View>(params.view);
   const [bg, setBg] = useState<"dark" | "light" | "hero">(params.bg as "dark" | "light" | "hero");
   const [theme, setTheme] = useState<"light" | "dark">(params.theme as "light" | "dark");
+  if (mounted && params.rig === "2") return <Rig2Probe />;
   const dark = bg === "dark";
   const hero = bg === "hero";
   // Hero mode: the page chrome is the app theme's page colour
