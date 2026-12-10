@@ -1,7 +1,9 @@
-// components/auri/AuriCharacter.tsx — R3F Canvas host (Phase 3 redesign,
-// Phase 2: v3 rig).
-// Replaces Auri.tsx as the hero host. Owns: tier switching, first-frame
-// SVG cover, DPR caps, pause offscreen/hidden, context-lost fallback.
+// components/auri/AuriCharacter.tsx — plain-three.js Canvas host
+// (Phase 3 redesign, Phase 3 bundle trim: @react-three/fiber is gone;
+// the host creates a WebGLRenderer + AuriStage directly and drives
+// the requestAnimationFrame loop itself).
+// Owns: tier switching, first-frame SVG cover, DPR caps, pause
+// offscreen/hidden, context-lost fallback.
 //
 // Tiers (same as Phase 1):
 //   1. 3D canvas — WebGL available + not reduced-motion.
@@ -13,10 +15,10 @@
 //      first 3D frame is ready.
 //
 // Lazy loading: this component is loaded from GenieFace with
-// next/dynamic({ ssr: false }), and `three` and `@react-three/fiber`
-// are imported only inside this chunk — nothing 3D in the initial
-// bundle. The GLB fetches only when the chunk mounts. (drei was
-// dropped in Phase 2 — the v3 loader uses plain GLTFLoader.)
+// next/dynamic({ ssr: false }), and `three` is imported only inside
+// this chunk — nothing 3D in the initial bundle. The GLB fetches only
+// when the chunk mounts. (drei was dropped in Phase 2, fiber in
+// Phase 3 — the v3 loader uses plain GLTFLoader.)
 //
 // NO visible diagnostics: the hero/production path renders no
 // renderer diagnostics or debug information (Phase 2 brief §6). Tier
@@ -25,10 +27,8 @@
 
 "use client";
 
-import { Component, useEffect, useRef, useState, type ReactNode } from "react";
-import { Canvas } from "@react-three/fiber";
-import * as THREE from "three";
-import { AuriScene } from "./AuriScene";
+import { useEffect, useRef, useState } from "react";
+import { AuriStage } from "./AuriScene";
 import type { AuriAnimationController } from "./AuriAnimationController";
 import { AuriSvg } from "../AuriFallback";
 import type { AuriState } from "../../lib/auri";
@@ -62,31 +62,6 @@ function readReducedMotion(): boolean {
   return document.documentElement.getAttribute("data-reduce-motion") === "true";
 }
 
-/** A renderer-creation failure (no WebGL, context loss at startup)
- *  throws out of <Canvas> — the boundary swaps in the SVG tier. */
-class AuriErrorBoundary extends Component<{
-  fallback: ReactNode;
-  onError: (error: Error) => void;
-  children: ReactNode;
-}> {
-  state = { failed: false };
-  static getDerivedStateFromError(): { failed: boolean } {
-    return { failed: true };
-  }
-  componentDidCatch(error: Error): void {
-    // Log the cause: without this, a canvas failure degrades to the SVG
-    // tier silently and a UAT cannot tell why (Phase 2 fix round, Dec 9,
-    // 2026 — the live Preview showed no canvas and no error anywhere).
-    // Preview diagnostic (Dec 9, 2026): also hand the message to the
-    // visible readout via onError, so a phone screenshot carries it.
-    console.error("[AURI] canvas failed, falling back to SVG tier:", error);
-    this.props.onError(error);
-  }
-  render(): ReactNode {
-    return this.state.failed ? this.props.fallback : this.props.children;
-  }
-}
-
 export default function AuriCharacter({
   state,
   size = AURI_HERO_SIZE,
@@ -107,6 +82,12 @@ export default function AuriCharacter({
   const [ready, setReady] = useState(false);
   const [visible, setVisible] = useState(true);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const mountRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<AuriStage | null>(null);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const onControllerRef = useRef(onController);
+  onControllerRef.current = onController;
 
   // Tier diagnostics: the rendered tier + reason is logged once per
   // change (console only — no visible readout on the hero path) and
@@ -140,6 +121,70 @@ export default function AuriCharacter({
     };
   }, [reducedMotion]);
 
+  // Create the plain-three stage once the mount node exists.
+  // Renderer-creation failure (no WebGL) throws here — the catch
+  // swaps in the SVG tier, same as the old R3F error boundary.
+  useEffect(() => {
+    if (reducedMotion || failed) return;
+    const mount = mountRef.current;
+    if (!mount) return;
+    const isSmall = typeof window !== "undefined" && window.innerWidth < 768;
+    const dpr = Math.min(
+      typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
+      isSmall ? 1.5 : 2,
+    );
+    let stage: AuriStage | null = null;
+    try {
+      stage = new AuriStage({
+        container: mount,
+        size: stageSize,
+        dpr,
+        propState: stateRef.current,
+        onFirstFrame: () => setReady(true),
+        onController: (c) => onControllerRef.current?.(c),
+        onStageFailed: () => {
+          console.error("[AURI] canvas failed, falling back to SVG tier");
+          setFailed(true);
+        },
+      });
+    } catch (e) {
+      console.error("[AURI] canvas failed, falling back to SVG tier:", e);
+      setFailed(true);
+      return;
+    }
+    stageRef.current = stage;
+    return () => {
+      stageRef.current = null;
+      stage?.dispose();
+    };
+    // Stage is created once per mount; size/state/visibility flow
+    // through the effects below. Re-creating on every size change
+    // would reload the GLB (the old Canvas never did either).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reducedMotion, failed]);
+
+  // Hero expand / minimize resizes the same canvas — no reload.
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const isSmall = typeof window !== "undefined" && window.innerWidth < 768;
+    const dpr = Math.min(
+      typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
+      isSmall ? 1.5 : 2,
+    );
+    stage.setSize(stageSize, dpr);
+  }, [stageSize]);
+
+  // Prop state is the floor the controller falls back to.
+  useEffect(() => {
+    stageRef.current?.setPropState(state);
+  }, [state]);
+
+  // Pause the loop offscreen / hidden.
+  useEffect(() => {
+    stageRef.current?.setRunning(visible);
+  }, [visible]);
+
   const svgTier = (
     <div
       data-auri-tier={tier}
@@ -155,12 +200,6 @@ export default function AuriCharacter({
   // Same figure, same proportions, same palette.
   if (reducedMotion || failed) return svgTier;
 
-  const isSmall = typeof window !== "undefined" && window.innerWidth < 768;
-  const dpr = Math.min(
-    typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
-    isSmall ? 1.5 : 2,
-  );
-
   return (
     <div
       ref={wrapRef}
@@ -169,36 +208,7 @@ export default function AuriCharacter({
       role="img"
       aria-label="AURI"
     >
-      <AuriErrorBoundary
-        fallback={svgTier}
-        onError={(e) => {
-          console.error("[AURI] canvas failed, falling back to SVG tier:", e);
-          setFailed(true);
-        }}
-      >
-        <Canvas
-          dpr={dpr}
-          frameloop={visible ? "always" : "never"}
-          gl={{ antialias: true, alpha: true, powerPreference: "low-power" }}
-          camera={{ fov: 34, position: [0, 0.2, 9.7] }}
-          onCreated={({ gl }) => {
-            gl.toneMapping = THREE.NeutralToneMapping; // preserves amber saturation better than ACES
-            gl.toneMappingExposure = 1.0; // fix8 F2: 1.25 washed the pearl to uniform cream
-            // A lost context falls back to the SVG tier — never a black box.
-            gl.domElement.addEventListener("webglcontextlost", (e) => {
-              e.preventDefault();
-              setFailed(true);
-            });
-          }}
-          style={{ width: stageSize, height: stageSize, display: "block", position: "relative", zIndex: 1 }}
-        >
-          <AuriScene
-            propState={state}
-            onFirstFrame={() => setReady(true)}
-            onController={onController}
-          />
-        </Canvas>
-      </AuriErrorBoundary>
+      <div ref={mountRef} style={{ width: stageSize, height: stageSize }} />
       {/* Loading cover: animates (bob + blink + glow) so the 19–33 s
           cold-load window reads as "loading/alive", not "flat/broken".
           This path only renders when reducedMotion is false (the

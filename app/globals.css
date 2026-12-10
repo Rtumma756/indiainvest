@@ -138,14 +138,20 @@ html[data-reduce-motion="true"] .wizard-step-bg-3 {
   z-index: 1020;
 }
 
+/* Phase 3 (Dec 9, 2026): the five group buttons WRAP instead of
+ * scrolling sideways. At 390px the row is 492px wide, so the old
+ * overflow-x:auto cut "Learn & Tools" off at the right edge (only
+ * "Learn" visible); at ~540px it only just fit in English and broke
+ * in wider fonts/languages. Wrapped, every button is fully visible
+ * at every width — the second row carries the overflow. */
 .mobile-nav {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.4rem;
-  overflow-x: auto;
+  overflow-x: visible;
   padding: 0.6rem 1rem;
   border-bottom: 1px solid var(--bs-border-color);
   background: var(--bs-body-bg);
-  scrollbar-width: thin;
 }
 
 .app-content {
@@ -633,8 +639,17 @@ html[data-reduce-motion="true"] .genie-face-orbit, html[data-reduce-motion="true
 /* The hero drop shadow is the PANEL's shadow — it frames the panel
  * below the gradient; it does not shadow the figure's own silhouette.
  * The figure's amber-end separation comes from the ceramic itself
- * (QA correction, color-scheme report §1). */
-.genie-home.hero { filter: drop-shadow(0 20px 30px rgba(10, 45, 25, 0.55)); }
+ * (QA correction, color-scheme report §1).
+ * Phase 3 (Dec 9, 2026): box-shadow, NOT filter: drop-shadow — a
+ * filter on this section makes it the containing block for fixed
+ * descendants, so the minimized floating mascot
+ * (.genie-hero-mascot-mini, position: fixed; bottom: 84px) was
+ * trapped inside the hero box and floated OVER the hero's chips and
+ * the "No account. No broker. No live orders, ever." note instead of
+ * sitting viewport-fixed above the Ask Genie fab. box-shadow draws
+ * the same shadow (the hero is a 1rem-rounded rectangle, which
+ * box-shadow follows) without trapping fixed descendants. */
+.genie-home.hero { box-shadow: 0 20px 30px rgba(10, 45, 25, 0.55); }
 @media (min-width: 768px) {
   .genie-home { text-align: left; }
   .genie-hero-row { flex-direction: row; align-items: center; justify-content: center; gap: 1.5rem; }
