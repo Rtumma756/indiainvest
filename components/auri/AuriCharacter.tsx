@@ -33,9 +33,10 @@ import type { AuriAnimationController } from "./AuriAnimationController";
 import { AuriSvg } from "../AuriFallback";
 import type { AuriState } from "../../lib/auri";
 
-/** Hero stage size (px). Desktop AURI column is ~160px; mobile keeps
- *  the centred stack with AURI above the greeting at the same size.
- *  The minimized floating assistant renders at 76px and the
+/** Hero stage size (px). The hero figure is viewport-scaled by
+ *  GenieFace (Dec 9, 2026 sizing fix: ~304px at 390px wide, up to
+ *  460px on desktop); 160 is only the SSR/fallback default. The
+ *  minimized floating assistant renders at 76px and the
  *  diagnostic page at 480px — both pass `size` explicitly. */
 export const AURI_HERO_SIZE = 160;
 
@@ -68,8 +69,9 @@ export default function AuriCharacter({
   onController,
 }: {
   state: AuriState;
-  /** Stage size in px (hero 160, minimized floating assistant 76,
-   *  diagnostic page 480). The canvas resizes with its wrapper. */
+  /** Stage size in px (hero viewport-scaled, SSR fallback 160;
+   *  minimized floating assistant 76, diagnostic page 480). The
+   *  canvas resizes with its wrapper. */
   size?: number;
   /** Lookdev probe only — GenieFace never passes this. */
   onController?: (c: AuriAnimationController | null) => void;

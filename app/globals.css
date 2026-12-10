@@ -611,7 +611,10 @@ html[data-reduce-motion="true"] .genie-face-orbit, html[data-reduce-motion="true
  * greeting + sub + controls right — the TEMPLATES.md hero pattern
  * (visual beside headline). The hero gradient itself is unchanged. */
 .genie-hero-row { display: flex; flex-direction: column; align-items: center; }
-.genie-hero-mascot { position: relative; width: 160px; height: 160px; flex-shrink: 0; margin: 0.25rem auto 0.75rem; transition: width .3s ease, height .3s ease; }
+/* Size comes from GenieFace inline style (viewport-scaled, Dec 9,
+ * 2026 sizing fix) — the class keeps position, transition and
+ * margin only. The minimized 76px assistant is .genie-hero-mascot-mini. */
+.genie-hero-mascot { position: relative; flex-shrink: 0; margin: 0.25rem auto 0.75rem; transition: width .3s ease, height .3s ease; }
 .genie-hero-mascot canvas { display: block; }
 /* Minimized floating assistant (Phase 3 redesign, Phase 2): while the
  * user browses with the Genie panel closed, the mascot is a 76px
@@ -650,6 +653,25 @@ html[data-reduce-motion="true"] .genie-face-orbit, html[data-reduce-motion="true
  * the same shadow (the hero is a 1rem-rounded rectangle, which
  * box-shadow follows) without trapping fixed descendants. */
 .genie-home.hero { box-shadow: 0 20px 30px rgba(10, 45, 25, 0.55); }
+/* AURI hero sizing fix (Dec 9, 2026 — user: "AURI preview is
+ * small, make it occupy the space"): the hero is a full-viewport,
+ * full-bleed section — min-height 100dvh (100vh fallback), edge to
+ * edge across the container-fluid gutters, content vertically
+ * centred, square corners. The bleed uses negative margins, NOT
+ * 100vw: 100vw includes the scrollbar width and would overflow
+ * horizontally on desktop. The mascot inside scales with the
+ * viewport (GenieFace useHeroMascotSize). The minimized floating
+ * assistant (76px, viewport-fixed) is untouched. */
+.genie-home.hero {
+  margin-left: calc(var(--bs-gutter-x, 1.5rem) * -0.5);
+  margin-right: calc(var(--bs-gutter-x, 1.5rem) * -0.5);
+  border-radius: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
 @media (min-width: 768px) {
   .genie-home { text-align: left; }
   .genie-hero-row { flex-direction: row; align-items: center; justify-content: center; gap: 1.5rem; }

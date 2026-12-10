@@ -20,13 +20,25 @@
  * prefers-reduced-motion and the app's reduce-motion toggle use the
  * SVG tier (see AuriCharacter.tsx and globals.css).
  *
- * Expand / minimize (Phase 3 redesign, Phase 2): while a conversation
- * is open (`panelOpen`) the mascot sits expanded in the hero at
- * 160px; while browsing (panel closed) it minimizes into a floating
- * assistant (76px, fixed bottom-right, above the Ask Genie fab) —
- * same canvas instance, same GLB, only the wrapper's size/position
- * changes, so there is no reload and no greeting replay. Tapping the
- * minimized assistant opens Genie (same as the mic button).
+ * Expand / minimize (Phase 3 redesign, Phase 2, trigger widened
+ * Dec 9, 2026 sizing fix): the mascot sits expanded in the hero
+ * whenever the hero is on screen — browsing the home top, or in
+ * conversation while at the top — and minimizes into a floating
+ * assistant (76px, fixed bottom-right, above the Ask Genie fab)
+ * only once the hero is scrolled out of view. Same canvas
+ * instance, same GLB, only the wrapper's size/position changes,
+ * so there is no reload and no greeting replay. The old trigger
+ * (expanded only while a conversation was open) left the home
+ * screen showing no AURI figure at all — just the 76px mini —
+ * which is what the user saw as "small". In conversation on a
+ * phone the figure compacts to 160px; measured Dec 10, the
+ * bottom-sheet panel top sits at ~248px while the hero starts
+ * ~197px down, so only the crown/antenna (~19px) peeks above
+ * the sheet and the face sits just behind its top edge — the
+ * compact keeps the figure from being fully hidden, it does
+ * not put the face above the panel. On desktop it stays big
+ * (the panel is a side sheet there). Tapping the minimized
+ * assistant opens Genie and scrolls back to the top.
  *
  * No visible diagnostics on this path: the hero renders no renderer
  * readout or debug line (Phase 2 brief §6). The diagnostic readout
@@ -39,7 +51,7 @@
  * and Talk turns stay ephemeral (in-memory only, never persisted).
  */
 import dynamic from "next/dynamic";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLang } from "./LanguageProvider";
 import { mapGenieFaceStateToAuri } from "../lib/auri";
 
@@ -74,6 +86,53 @@ export type GenieFaceState =
 
 export type GenieChipAction = "research" | "ask" | "app";
 
+/** Hero mascot size (Dec 9, 2026 — user: "AURI preview is small,
+ *  make it occupy the space"): the expanded hero figure is no
+ *  longer a fixed 160px — it scales with the viewport so the
+ *  canvas occupies the hero instead of sitting small inside it.
+ *  Mobile (<768px, centred stack): 78% of the viewport width,
+ *  capped by 42% of the viewport height and 480px, floor 200px —
+ *  at 390×844 that is 304px, with the greeting + controls still
+ *  fitting in the full-viewport hero. Desktop (row layout):
+ *  30% of the viewport width, 260–460px, capped by 60% of the
+ *  viewport height. The minimized floating assistant stays 76px.
+ *  The state starts at the old 160px so server and first client
+ *  render agree; the effect corrects it on mount (the canvas
+ *  mounts client-side only, ssr: false, and AuriCharacter resizes
+ *  the same stage on size change — no reload, no GLB reload). */
+function computeHeroMascotSize(panelOpen: boolean): number {
+  if (typeof window === "undefined") return 160;
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  // In conversation on a phone the Genie panel is a bottom sheet
+  // (max-height 78vh) covering the hero: a big figure would sit
+  // almost entirely behind it, only the antenna showing.
+  // Compact 160px keeps the crown/antenna peeking above the
+  // sheet (measured Dec 10: figure top ~229px, panel top ~248px
+  // — only ~19px clears it, the face sits just behind the panel
+  // edge). Putting the face fully above the sheet would need a
+  // shorter panel, which is a UX call, not a sizing fix.
+  // On desktop the panel is a side sheet that never covers the
+  // hero, so the figure stays big there too.
+  if (panelOpen && w < 768) return 160;
+  if (w < 768) {
+    return Math.round(Math.max(200, Math.min(w * 0.78, h * 0.42, 480)));
+  }
+  return Math.round(Math.max(260, Math.min(w * 0.3, h * 0.6, 460)));
+}
+
+function useHeroMascotSize(minimized: boolean, panelOpen: boolean): number {
+  const [size, setSize] = useState<number>(160);
+  useEffect(() => {
+    if (minimized) return;
+    const onResize = () => setSize(computeHeroMascotSize(panelOpen));
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [minimized, panelOpen]);
+  return minimized ? 76 : size;
+}
+
 export default function GenieFace(props: {
   state: GenieFaceState;
   /** True while a research turn has finished in-session and is
@@ -82,8 +141,9 @@ export default function GenieFace(props: {
    *  session only. */
   ready: boolean;
   /** True while the Genie panel is open (in conversation). The
-   *  mascot expands in the hero while true and minimizes into a
-   *  floating assistant while false (browsing). */
+   *  mascot is expanded in the hero while true, or while the hero
+   *  is on screen; it minimizes into a floating assistant only
+   *  once the hero is scrolled out of view. */
   panelOpen: boolean;
   dataAsOf: string;
   onMic: () => void;
@@ -93,11 +153,37 @@ export default function GenieFace(props: {
   const { lang, setLang, t } = useLang();
   const [text, setText] = useState("");
   const { state, ready, panelOpen } = props;
-  // Expand / minimize (Phase 3 redesign, Phase 2): browsing
-  // (panel closed) → the mascot is a 76px floating assistant,
-  // bottom-right above the Ask Genie fab; in conversation (panel
-  // open) → the 160px hero figure. One canvas instance either way.
-  const minimized = !panelOpen;
+  // Expand / minimize (see the header comment): expanded while
+  // a conversation is open OR the hero is on screen; minimized
+  // only once the hero is scrolled out of view. One canvas
+  // instance either way.
+  const heroRef = useRef<HTMLElement | null>(null);
+  const [heroVisible, setHeroVisible] = useState(true);
+  useEffect(() => {
+    const el = heroRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const obs = new IntersectionObserver(
+      ([entry]) => setHeroVisible(entry?.isIntersecting ?? true),
+      { threshold: 0.3 },
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+  const minimized = !panelOpen && !heroVisible;
+  const mascotSize = useHeroMascotSize(minimized, panelOpen);
+  // Tapping the minimized assistant opens Genie and scrolls back
+  // to the top, so the expanded figure is visible above the panel
+  // instead of sitting in the scrolled-away hero.
+  const openFromMini = () => {
+    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+    props.onMic();
+  };
+  // Hero alignment (Dec 9, 2026 sizing fix): browsing → the
+  // content is centred in the full-viewport hero. In conversation
+  // → top-aligned, so the expanded mascot sits near the top of
+  // the viewport and stays visible above the fixed bottom-sheet
+  // Genie panel (mobile: bottom 12px, max-height 78vh) instead of
+  // being centred behind it.
 
   const submitText = () => {
     const q = text.trim();
@@ -108,7 +194,9 @@ export default function GenieFace(props: {
 
   return (
     <section
+      ref={heroRef}
       className="genie-home hero p-4 mb-3 text-center"
+      style={{ justifyContent: panelOpen ? "flex-start" : "center" }}
       data-testid="genie-home"
       aria-label={t("genieTitle")}
     >
@@ -149,13 +237,14 @@ export default function GenieFace(props: {
         >
           <div
             className={minimized ? "genie-hero-mascot genie-hero-mascot-mini" : "genie-hero-mascot"}
-            onClick={minimized ? props.onMic : undefined}
+            style={{ width: mascotSize, height: mascotSize }}
+            onClick={minimized ? openFromMini : undefined}
             onKeyDown={
               minimized
                 ? (e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      props.onMic();
+                      openFromMini();
                     }
                   }
                 : undefined
@@ -168,7 +257,7 @@ export default function GenieFace(props: {
             {ready && (
               <span className="genie-face-dot" data-testid="genie-ready-dot" title={t("genieResearchReady")} />
             )}
-            <Auri state={mapGenieFaceStateToAuri(state)} size={minimized ? 76 : 160} />
+            <Auri state={mapGenieFaceStateToAuri(state)} size={mascotSize} />
           </div>
         </div>
 
