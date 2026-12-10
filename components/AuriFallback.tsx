@@ -3,7 +3,8 @@
 // Same proportions as the 3D model (components/AuriModel.ts):
 // head dome rx:ry ≈ 0.98:0.78, eyes at ±0.42 of the head half-width,
 // antenna sweeping up-right from the head's top-right, comma/teardrop
-// body below with a tail curling up-right. Same palette: pearl #F3EDDF,
+// body below (no tail — removed Dec 10, 2026, user direction: keep
+// the upper body). Same palette: pearl #F3EDDF,
 // champagne gold #C49A3F, warm amber #FFBF69.
 //
 // COLOR-SCHEME ROUND (Dec 8, 2026 — matches AuriModel.ts): pearl
@@ -121,9 +122,8 @@ export function AuriSvg({
           {/* Body group tilted −14° about the body centre (iter 3, D2):
               the 3D body is a tilted comma leaf, not an upright oval. */}
           <g transform="rotate(-14 100 175)">
-          {/* Body: broad rounded top, long taper; tail is a separate
-              stroked sweep down-right with a small hook at the tip
-              (mirrors the 3D re-profile, D2). */}
+          {/* Body: broad rounded top, long taper (tail removed
+              Dec 10, 2026 — user direction: keep the upper body). */}
           <path
             d="M 100 122
                C 64 122, 44 146, 48 176
@@ -134,20 +134,6 @@ export function AuriSvg({
             stroke={OUTLINE}
             strokeWidth="1.6"
             strokeOpacity="0.9"
-          />
-          {/* Tail: pearl stroke over a gold underlay (same trick as the antenna). */}
-          <path
-            d="M 136 192 C 152 202, 168 206, 180 200 C 188 195, 187 185, 179 186 C 173 187, 174 194, 180 194"
-            stroke={GOLD}
-            strokeWidth="15"
-            strokeLinecap="round"
-            opacity="0.5"
-          />
-          <path
-            d="M 136 192 C 152 202, 168 206, 180 200 C 188 195, 187 185, 179 186 C 173 187, 174 194, 180 194"
-            stroke="url(#auri-pearl)"
-            strokeWidth="13"
-            strokeLinecap="round"
           />
           {/* Body circuits. */}
           <path d="M 54 158 C 72 148, 98 150, 112 166 C 124 178, 130 190, 128 202" stroke={GOLD} strokeWidth="1.6" strokeLinecap="round" />

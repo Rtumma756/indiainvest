@@ -62,6 +62,21 @@ export async function loadAuriRig(): Promise<AuriRigLoad> {
   loader.setDRACOLoader(draco);
   const { scene, animations } = await loader.loadAsync(GLB_URL);
 
+  // USER DIRECTION (Dec 10, 2026): remove the genie tail — keep the
+  // upper body. AuriTail is a separable skinned mesh (mesh 41, node
+  // "AuriTail", bones TailA/TailB/TailC), so it is removed here at
+  // load time, BEFORE the traverse below — its material never enters
+  // fadeMaterials and no controller handle ever sees it. The clips
+  // still key the tail bones, which is harmless with no mesh skinned
+  // to them.
+  const tailMesh = scene.getObjectByName("AuriTail");
+  if (tailMesh instanceof Mesh) {
+    tailMesh.removeFromParent();
+    tailMesh.geometry.dispose();
+    const tailMats = Array.isArray(tailMesh.material) ? tailMesh.material : [tailMesh.material];
+    for (const m of tailMats) m.dispose();
+  }
+
   const disposables: { dispose(): void }[] = [];
   const clips = new Map<string, AnimationClip>();
   for (const clip of animations) clips.set(clip.name, clip);

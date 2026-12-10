@@ -184,7 +184,7 @@ export class AuriStage {
     this.scene = new Scene();
     this.camera = new PerspectiveCamera(34, 1, 0.1, 100);
     // Hero framing (fix8 F4): z 10 → 9.7 so the figure fills the stage.
-    // (z=8 clipped the antenna/tail — the full figure is ~5.35 u tall
+    // (z=8 clipped the antenna — the full figure is ~5.35 u tall
     // with antenna, not the 4.1 u body the fix7 diagnosis used, so
     // 9.7 lands ~90% fill with float headroom. Verified by pixels.)
     // The idle turntable (F5, user-approved Dec 9, 2026) overrides

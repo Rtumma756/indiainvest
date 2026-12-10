@@ -823,7 +823,7 @@ export class AuriAnimationController {
         m.needsUpdate = true;
       } else if (this.dissolve === 0 && m.transparent && baseOpacity >= 1) {
         // Restore fully-opaque materials to opaque rendering; the
-        // authored BLEND materials (tail, holo) stay transparent.
+        // authored BLEND materials (holo) stay transparent.
         m.transparent = false;
         m.needsUpdate = true;
       }
