@@ -71,9 +71,12 @@ antenna-tip clone, fade-material collection, `dispose()`.
 
 ## Deployment
 
-- Commit: (see report header in the handoff — filled in after push)
-- Pushed to `origin/auri-phase3-redesign` only. Vercel Preview: (filled in after
-  the deployment reaches READY).
+- Commit: `8887d53` — "AURI: remove the genie tail, keep the upper body"
+  (full SHA `8887d5379e94f27adadc306fda9b36b9d48bb6c2`), pushed to
+  `origin/auri-phase3-redesign` only. No merge to main, production untouched.
+- Vercel Preview: **https://indiainvest-pjnsdnw0a-rtumma756.vercel.app**
+- Vercel deployment ID: `dpl_DcdZ9koB4KxnvPQSNHcpuXtAdspF` — state **READY**.
+- Inspector: https://vercel.com/rtumma756/indiainvest/DcdZ9koB4KxnvPQSNHcpuXtAdspF
 
 ## Notes / open questions
 
