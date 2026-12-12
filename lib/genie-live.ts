@@ -8,9 +8,14 @@
  * listens AND speaks in English, Telugu and Gujarati, with barge-in
  * (interrupt Genie mid-sentence) and sub-second turn-taking.
  *
- * Free tier: model gemini-3.8-live on the Gemini free tier ($0 at the
- * user's usage; input/output audio free up to the published caps, hard
- * stop on 429 — no charge). The browser never sees the API key: the
+ * Free tier: model gemini-4-live (primary, thinking_level MINIMAL for
+ * near-instant replies) on the Gemini free tier ($0 at the user's
+ * usage; input/output audio free up to the published caps, hard stop
+ * on 429 — no charge). If the primary model cannot start (token or
+ * connect failure, or the socket closes before setup completes), the
+ * session seamlessly retries once on gemini-3.8-live with a fresh
+ * token locked to that model; only if that also fails does Talk fall
+ * back to the browser voice / TTS path. The browser never sees the API key: the
  * session connects with a short-lived ephemeral token minted by
  * /api/genie-live-token (single use, 1 minute to start, 30 min expiry).
  *
@@ -37,6 +42,7 @@
 import {
   GoogleGenAI,
   Modality,
+  ThinkingLevel,
   type FunctionDeclaration,
   type LiveServerMessage,
   type Session,
@@ -45,7 +51,13 @@ import {
 import type { Lang } from "./i18n";
 import { registerAuriAnalyser } from "./auri-events";
 
-export const LIVE_MODEL = "gemini-3.8-live";
+/** Primary Live model (Dec 12, 2026 upgrade). */
+export const LIVE_MODEL = "gemini-4-live";
+/** Seamless fallback if the primary cannot start a session. */
+export const LIVE_FALLBACK_MODEL = "gemini-3.8-live";
+/** The only models the token route will lock a token to. */
+export const LIVE_MODELS = [LIVE_MODEL, LIVE_FALLBACK_MODEL] as const;
+export type LiveModel = (typeof LIVE_MODELS)[number];
 /** Mic in: 16 kHz 16-bit PCM mono. Model out: 24 kHz 16-bit PCM mono. */
 export const LIVE_INPUT_RATE = 16000;
 export const LIVE_OUTPUT_RATE = 24000;
@@ -200,7 +212,8 @@ function isRateLimitError(e: unknown): boolean {
 }
 
 export interface GenieLiveOptions {
-  fetchToken: () => Promise<LiveFetchTokenResult>;
+  /** Mint a token locked to `model` (primary or fallback). */
+  fetchToken: (model: LiveModel) => Promise<LiveFetchTokenResult>;
   lang: Lang;
   systemInstruction: string;
   tools: Tool[];
@@ -237,6 +250,16 @@ export class GenieLiveSession {
   private state: LiveVoiceState = "connecting";
   private ended = false;
   private reconnectAttempts = 0;
+  /** Model the current (or last) connection uses — reconnects and
+   * resumption stay on it; a pre-setup failure on the primary
+   * switches this to the fallback model once. */
+  private activeModel: LiveModel = LIVE_MODEL;
+  private fallbackTried = false;
+  /** True once the server confirmed setup for the current socket.
+   * A close/error before this on the primary means the model never
+   * started, so the fallback model gets its chance. */
+  private setupComplete = false;
+  private fallbackConnecting = false;
   private lastActivityAt = 0;
   private idleTimer: ReturnType<typeof setInterval> | null = null;
   private maxSessionTimer: ReturnType<typeof setTimeout> | null = null;
@@ -289,6 +312,8 @@ export class GenieLiveSession {
     if (typeof window === "undefined" || !getTestHook()) return;
     (window as unknown as { __GENIE_LIVE_DEBUG__?: unknown }).__GENIE_LIVE_DEBUG__ = {
       state: this.state,
+      model: this.activeModel,
+      fallbackTried: this.fallbackTried,
       playing: this.playSources.size > 0,
       hasResumptionHandle: this.resumptionHandle !== null,
       gated: !this.micSendAllowed(),
@@ -368,8 +393,18 @@ export class GenieLiveSession {
       this.fail("unsupported");
       return;
     }
-    const tokenResult = await this.opts.fetchToken();
+    let tokenResult = await this.opts.fetchToken(LIVE_MODEL);
     if (this.ended) return;
+    if (!tokenResult.token && tokenResult.error !== "no-key") {
+      // Primary token could not be minted (rate limit / upstream):
+      // the fallback model gets a token of its own before Talk gives
+      // up on Live. A missing key would fail both, so skip straight
+      // to the browser fallback in that case.
+      this.fallbackTried = true;
+      this.activeModel = LIVE_FALLBACK_MODEL;
+      tokenResult = await this.opts.fetchToken(LIVE_FALLBACK_MODEL);
+      if (this.ended) return;
+    }
     if (!tokenResult.token) {
       this.fail(
         tokenResult.error === "rate-limited"
@@ -393,8 +428,16 @@ export class GenieLiveSession {
       await this.connectLive(tokenResult.token, null);
     } catch (e) {
       if (this.ended) return;
-      this.fail(isRateLimitError(e) ? "rate-limited" : "unavailable");
-      return;
+      // Primary model refused the connection: one seamless retry on
+      // the fallback model (fresh token locked to it, mic already up).
+      if (this.activeModel === LIVE_MODEL && !this.fallbackTried) {
+        const ok = await this.connectFallback();
+        if (this.ended) return;
+        if (!ok) return; // connectFallback already surfaced the failure
+      } else {
+        this.fail(isRateLimitError(e) ? "rate-limited" : "unavailable");
+        return;
+      }
     }
     // Test-only: expose the session so Playwright can drive engine
     // methods directly (pushSnapshot / interruptByUser) without going
@@ -405,7 +448,43 @@ export class GenieLiveSession {
     this.startTimers();
   }
 
+  /** One seamless retry on the fallback model: fresh token locked to
+   * it, no resumption handle (that belongs to the primary session).
+   * Returns true when connected; on failure surfaces the failure
+   * (Talk then falls back to the browser voice) and returns false. */
+  private async connectFallback(): Promise<boolean> {
+    if (this.fallbackConnecting) return false;
+    this.fallbackConnecting = true;
+    this.fallbackTried = true;
+    this.activeModel = LIVE_FALLBACK_MODEL;
+    this.closeSessionOnly();
+    try {
+      const tokenResult = await this.opts.fetchToken(LIVE_FALLBACK_MODEL);
+      if (this.ended) return false;
+      if (!tokenResult.token) {
+        this.fail(
+          tokenResult.error === "rate-limited"
+            ? "rate-limited"
+            : tokenResult.error === "no-key"
+              ? "no-key"
+              : "unavailable",
+        );
+        return false;
+      }
+      await this.connectLive(tokenResult.token, null);
+      this.touchActivity();
+      this.debug();
+      return true;
+    } catch (e) {
+      if (!this.ended) this.fail(isRateLimitError(e) ? "rate-limited" : "unavailable");
+      return false;
+    } finally {
+      this.fallbackConnecting = false;
+    }
+  }
+
   private async connectLive(token: string, resumptionHandle: string | null): Promise<void> {
+    this.setupComplete = false;
     const config: Record<string, unknown> = {
       responseModalities: [Modality.AUDIO],
       systemInstruction: this.opts.systemInstruction,
@@ -413,6 +492,14 @@ export class GenieLiveSession {
       sessionResumption: resumptionHandle ? { handle: resumptionHandle } : {},
       inputAudioTranscription: {},
       outputAudioTranscription: {},
+      // Primary only: MINIMAL thinking for near-instant replies
+      // (LiveConnectConfig.thinkingConfig.thinkingLevel in the
+      // @google/genai SDK types). The fallback model connects
+      // without it, so a thinking-config rejection on the primary
+      // can never take the fallback down with it.
+      ...(this.activeModel === LIVE_MODEL
+        ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } }
+        : {}),
     };
     const callbacks = {
       onopen: () => {
@@ -422,10 +509,12 @@ export class GenieLiveSession {
       onmessage: (msg: LiveServerMessage) => this.handleMessage(msg),
       onerror: (e: unknown) => {
         if (this.ended) return;
-        if (isRateLimitError(e)) {
+        if (isRateLimitError(e) && this.setupComplete) {
           this.fail("rate-limited");
           return;
         }
+        // Pre-setup error (incl. a primary rate limit): the fallback
+        // model may still start — handleUnexpectedClose decides.
         this.handleUnexpectedClose();
       },
       onclose: () => {
@@ -435,26 +524,29 @@ export class GenieLiveSession {
     };
     const hook = getTestHook();
     if (hook?.connect) {
-      this.session = await hook.connect({ model: LIVE_MODEL, config, callbacks });
+      this.session = await hook.connect({ model: this.activeModel, config, callbacks });
     } else {
       const ai = new GoogleGenAI({
         apiKey: token,
         httpOptions: { apiVersion: "v1beta" },
       });
       this.session = (await ai.live.connect({
-        model: LIVE_MODEL,
+        model: this.activeModel,
         config: config as never,
         callbacks: callbacks as never,
       })) as unknown as LiveSessionLike;
     }
+    this.debug();
   }
 
   private handleMessage(msg: LiveServerMessage) {
     if (this.ended) return;
     const content = msg.serverContent;
     if (msg.setupComplete) {
+      this.setupComplete = true;
       this.touchActivity();
       this.setState("listening");
+      this.debug();
     }
     if (msg.sessionResumptionUpdate?.newHandle) {
       this.resumptionHandle = msg.sessionResumptionUpdate.newHandle;
@@ -692,7 +784,7 @@ export class GenieLiveSession {
     this.clearBargeIn();
     this.closeSessionOnly();
     this.stopPlayback();
-    const tokenResult = await this.opts.fetchToken();
+    const tokenResult = await this.opts.fetchToken(this.activeModel);
     if (this.ended) return;
     if (!tokenResult.token) {
       this.fail(
@@ -715,6 +807,15 @@ export class GenieLiveSession {
 
   private handleUnexpectedClose() {
     if (this.ended) return;
+    // The primary socket died before setup completed — the model
+    // never started (unknown model, thinking-config rejection, rate
+    // limit): one seamless retry on the fallback model instead of
+    // dropping to the browser voice.
+    if (!this.setupComplete && this.activeModel === LIVE_MODEL && !this.fallbackTried) {
+      void this.connectFallback();
+      return;
+    }
+    if (this.fallbackConnecting) return; // onerror+onclose pair
     if (this.reconnectAttempts < 1 && this.resumptionHandle) {
       this.reconnectAttempts++;
       void this.reconnect();

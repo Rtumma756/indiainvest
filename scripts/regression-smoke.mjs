@@ -129,7 +129,25 @@ check(
   "no text input may exist in Genie.tsx",
 );
 check("genie-ephemeral", genieTsx.toLowerCase().includes("ephemeral"));
-check("genie-live-model", genieLive.includes('LIVE_MODEL = "gemini-3.8-live"'));
+check("genie-live-model", genieLive.includes('LIVE_MODEL = "gemini-4-live"'));
+check(
+  "genie-live-fallback-model",
+  genieLive.includes('LIVE_FALLBACK_MODEL = "gemini-3.8-live"') &&
+    genieLive.includes("connectFallback") &&
+    genieLive.includes("ThinkingLevel.MINIMAL") &&
+    read("app/api/genie-live-token/route.ts").includes("ALLOWED_MODELS") &&
+    read("app/api/genie-live-token/route.ts").includes("model_not_allowed"),
+  "gemini-4-live primary (MINIMAL thinking), seamless gemini-3.8-live fallback, token locked per model",
+);
+check(
+  "genie-voice-sheet",
+  ["genie-sheet", "genie-drag-handle", "genie-orb-waves", "genie-sheet-chips",
+   "genie-chip-watch", "genie-chip-sectors", "genie-chip-gtt", "genie-chip-paper",
+   "genie-sheet-footer", "sendChipPrompt"].every((d) => genieTsx.includes(d)) &&
+    read("lib/i18n.ts").includes("Hello! I'm Genie, your IndiaInvest assistant. Ask me about signals, paper trading, sectors, or GTT orders. What would you like to explore today?") &&
+    read("app/globals.css").includes(".genie-sheet"),
+  "voice bottom sheet matches the Dec 12 reference; chips feed the existing prompt pipeline",
+);
 check("genie-session-cap", genieLive.includes("LIVE_MAX_SESSION_MS"));
 check(
   "genie-grounded",

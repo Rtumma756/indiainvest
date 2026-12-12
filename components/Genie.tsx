@@ -656,6 +656,17 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     startTextDeliveryLoop();
   }
 
+  /** Suggestion chip (voice sheet): sends its prompt into the SAME
+   * pipeline as a typed question — pending user message, delivery
+   * loop, Live sendText first, browser answer fallback. No new
+   * audio/mic behaviour: tapping a chip never starts the mic. */
+  function sendChipPrompt(prompt: string) {
+    const msgId = pushTalkMsg("user", prompt, detectLang(prompt, langRef.current), { pending: true });
+    pendingTextsRef.current.push({ text: prompt, msgId, enqueuedAt: Date.now() });
+    startTextDeliveryLoop();
+    deliverPendingText();
+  }
+
   useEffect(() => {
     if (!textRequest || textRequest.tick === prevTextTick.current) return;
     prevTextTick.current = textRequest.tick;
@@ -1309,9 +1320,13 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
   /** Mint a Live token from the server route. The engine maps the
    * machine-readable error to its failure kinds. The key never
    * reaches the browser — the route returns a token only. */
-  async function fetchLiveToken(): Promise<{ token?: string; error?: string }> {
+  async function fetchLiveToken(model: string): Promise<{ token?: string; error?: string }> {
     try {
-      const res = await fetch("/api/genie-live-token", { method: "POST" });
+      const res = await fetch("/api/genie-live-token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model }),
+      });
       if (!res.ok) {
         if (res.status === 503) return { error: "no-key" };
         if (res.status === 429) return { error: "rate-limited" };
@@ -1820,6 +1835,19 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
             : speaking
             ? `${t("genieTalkSpeaking")} · ${langNative}`
             : `${t("genieListening")} · ${langNative}`;
+  // Voice-sheet orb labels (reference): big state + small hint.
+  const orbTitle = talkUnsupported || micDenied || langUnsupported || thinking
+    ? talkStatus
+    : speaking
+      ? t("genieTalkSpeaking")
+      : listening
+        ? t("genieListening")
+        : t("genieTapToTalk");
+  const orbSub = speaking
+    ? t("genieTapToInterrupt")
+    : listening || textOnly
+      ? t("genieTapToTalk")
+      : langNative;
 
   return (
     <>
@@ -1839,20 +1867,18 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
 
       {open && (
         <section
-          className={`genie-panel no-print ${minimized ? "genie-minimized" : ""}`}
+          className={`genie-panel genie-sheet no-print ${minimized ? "genie-minimized" : ""}`}
           role="dialog"
           aria-label={t("genieTitle")}
           data-testid="genie-panel"
           data-text-only={textOnly ? "true" : "false"}
         >
-          <div className="genie-header">
-            <span className="genie-header-title">
-              <GenieLamp /> {t("genieTitle")}
-            </span>
-            <span className="d-flex align-items-center gap-1">
+          <div className="genie-sheet-top">
+            <span className="genie-drag-handle" aria-hidden="true" />
+            <span className="genie-sheet-top-actions">
               <button
                 type="button"
-                className="btn btn-sm btn-outline-secondary"
+                className="genie-sheet-icon-btn genie-sheet-icon-btn-ghost"
                 data-testid="genie-clear"
                 onClick={() => {
                   // Clear chat: remove the conversation — and stop any
@@ -1913,7 +1939,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
               </button>
               <button
                 type="button"
-                className="btn btn-sm btn-outline-secondary"
+                className="genie-sheet-icon-btn genie-sheet-icon-btn-ghost"
                 onClick={() => setMinimized((m) => !m)}
                 aria-label={minimized ? t("genieExpand") : t("genieMinimize")}
                 data-testid="genie-minimize"
@@ -1922,7 +1948,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
               </button>
               <button
                 type="button"
-                className="btn btn-sm btn-outline-secondary"
+                className="genie-sheet-icon-btn genie-sheet-close"
                 onClick={closePanel}
                 aria-label={t("genieClose")}
                 data-testid="genie-close"
@@ -1934,13 +1960,38 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
 
           {!minimized && (
             <>
+              <div className="genie-sheet-header">
+                <div className="genie-sheet-brand">
+                  <span className="genie-sheet-title">
+                    <svg className="genie-sparkle" width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l1.7 6.1L20 10l-6.3 1.9L12 18l-1.7-6.1L4 10l6.3-1.9L12 2z"/><path d="M19 15l.8 2.7L22.5 18.5l-2.7.8L19 22l-.8-2.7-2.7-.8 2.7-.8L19 15z"/></svg>
+                    {t("genieTitle")}
+                  </span>
+                  <span className="genie-voice-path" data-testid="genie-voice-path">
+                    <span className={`genie-live-dot ${voicePath === "live" && !textOnly ? "genie-live-dot-on" : ""}`} aria-hidden="true" />
+                    {textOnly ? t("genieVoicePathText") : voicePath === "live" ? t("genieLiveVoicePowered") : t("genieVoicePathBrowser")}
+                  </span>
+                </div>
+                <div className="genie-lang-pill" role="group" aria-label={t("genieLanguage")}>
+                  {LANGS.map((l) => (
+                    <button
+                      key={l.code}
+                      type="button"
+                      data-testid="genie-lang"
+                      className={`genie-lang-btn ${lang === l.code ? "genie-lang-btn-active" : ""}`}
+                      onClick={() => switchLanguage(l.code)}
+                      aria-pressed={lang === l.code}
+                    >
+                      {l.code === "en" ? (<><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true" style={{verticalAlign:"-3px",marginRight:4}}><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg>EN <span aria-hidden="true">▾</span></>) : l.native}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div className="genie-mode-row">
-                <span className="small text-secondary">{t("genieMode")}</span>
-                <div className="genie-mode-switch btn-group btn-group-sm" role="group" aria-label={t("genieMode")}>
+                <div className="genie-mode-switch" role="group" aria-label={t("genieMode")}>
                   <button
                     type="button"
                     data-testid="genie-mode-ask"
-                    className={`btn ${!researchMode ? "btn-success active" : "btn-outline-secondary"}`}
+                    className={`genie-mode-btn ${!researchMode ? "genie-mode-btn-active" : ""}`}
                     onClick={() => switchMode(false)}
                   >
                     {t("genieAskMode")}
@@ -1948,7 +1999,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
                   <button
                     type="button"
                     data-testid="genie-mode-research"
-                    className={`btn ${researchMode ? "btn-success active" : "btn-outline-secondary"}`}
+                    className={`genie-mode-btn ${researchMode ? "genie-mode-btn-active" : ""}`}
                     onClick={() => switchMode(true)}
                   >
                     {t("genieResearchMode")}
@@ -1960,46 +2011,16 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
                   {t("genieResearchNote")}
                 </div>
               )}
-              <div className="genie-lang-row">
-                <span className="small text-secondary">{t("genieLanguage")}</span>
-                <div className="btn-group btn-group-sm" role="group" aria-label={t("genieLanguage")}>
-                  {LANGS.map((l) => (
-                    <button
-                      key={l.code}
-                      type="button"
-                      data-testid="genie-lang"
-                      className={`btn ${lang === l.code ? "btn-success active" : "btn-outline-secondary"}`}
-                      onClick={() => switchLanguage(l.code)}
-                    >
-                      {l.native}
-                    </button>
-                  ))}
-                </div>
-              </div>
 
               <div className="genie-talk-status" data-testid="genie-talk-status">
-                <div className="genie-voice-path" data-testid="genie-voice-path">
-                  {textOnly ? t("genieVoicePathText") : voicePath === "live" ? t("genieVoicePathLive") : t("genieVoicePathBrowser")}
-                </div>
-                {!textOnly && liveConfigured && (
-                  <div className="genie-live-note" data-testid="genie-live-free-note">
-                    {t("genieLiveFreeNote")}{" "}
-                    <button
-                      type="button"
-                      className="genie-live-more"
-                      onClick={() => setLiveFreeExpanded((v) => !v)}
-                      aria-expanded={liveFreeExpanded}
-                      data-testid="genie-live-free-more"
-                    >
-                      {t("genieLiveFreeMore")}
-                    </button>
-                    {liveFreeExpanded && (
-                      <div className="genie-live-details" data-testid="genie-live-free-detail">
-                        {t("genieLiveFreeDetails")}
-                      </div>
-                    )}
-                  </div>
-                )}
+                <div className={`genie-orb-wrap ${listening ? "genie-orb-listening" : speaking ? "genie-orb-speaking" : thinking ? "genie-orb-thinking" : ""}`}>
+                  <svg className="genie-orb-waves" viewBox="0 0 560 200" preserveAspectRatio="none" aria-hidden="true">
+                    <path d="M0 100 C70 55 120 145 190 100 C250 62 310 138 370 100 C430 62 490 145 560 100" fill="none" stroke="rgba(20,184,166,.45)" strokeWidth="2"/>
+                    <path d="M0 100 C80 130 140 70 210 100 C270 126 330 74 400 100 C460 122 510 78 560 100" fill="none" stroke="rgba(16,185,129,.35)" strokeWidth="2"/>
+                    <path d="M0 100 C60 82 150 118 220 100 C290 82 360 118 430 100 C480 88 520 112 560 100" fill="rgba(45,212,191,.14)" stroke="rgba(45,212,191,.25)" strokeWidth="1.5"/>
+                  </svg>
+                  <span className="genie-orb-ring genie-orb-ring-1" aria-hidden="true" />
+                  <span className="genie-orb-ring genie-orb-ring-2" aria-hidden="true" />
                 <button
                   type="button"
                   className={`genie-listen-circle ${listening ? "genie-listening-on" : speaking ? "genie-speaking-on" : micDenied ? "genie-mic-denied" : ""}`}
@@ -2073,9 +2094,11 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
                   aria-label={talkStatus}
                   data-testid="genie-listen-circle"
                 >
-                  🎙️
+                  <svg className="genie-orb-mic" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>
+                  <span className="genie-talk-state">{orbTitle}</span>
+                  <span className="genie-orb-sub">{orbSub}</span>
                 </button>
-                <div className="genie-talk-state">{talkStatus}</div>
+                </div>
                 <div className="genie-transcript" data-testid="genie-transcript">
                   {liveTranscript ? `“${liveTranscript}”` : " "}
                 </div>
@@ -2136,6 +2159,13 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
                 </div>
               )}
 
+              <div className="genie-sheet-chips" data-testid="genie-sheet-chips">
+                <button type="button" className="genie-sheet-chip" data-testid="genie-chip-watch" onClick={() => sendChipPrompt(t("genieChipWatchPrompt"))}>✨ {t("genieChipWatch")}</button>
+                <button type="button" className="genie-sheet-chip" data-testid="genie-chip-sectors" onClick={() => sendChipPrompt(t("genieChipSectorsPrompt"))}>📈 {t("genieChipSectors")}</button>
+                <button type="button" className="genie-sheet-chip" data-testid="genie-chip-gtt" onClick={() => sendChipPrompt(t("genieChipGttPrompt"))}>📊 {t("genieChipGtt")}</button>
+                <button type="button" className="genie-sheet-chip" data-testid="genie-chip-paper" onClick={() => sendChipPrompt(t("genieChipPaperPrompt"))}>🔄 {t("genieChipPaper")}</button>
+              </div>
+
               {answerLinks.length > 0 && (
                 <div className="genie-answer-links" data-testid="genie-answer-links">
                   <div className="genie-answer-source">
@@ -2165,14 +2195,43 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
                 </div>
               )}
 
-              <button
-                type="button"
-                className="btn btn-danger w-100 genie-end"
-                onClick={endTalk}
-                data-testid="genie-end"
-              >
-                ■ {t("genieEndCall")}
-              </button>
+              <div className="genie-sheet-foot">
+                <button
+                  type="button"
+                  className="genie-end"
+                  onClick={endTalk}
+                  data-testid="genie-end"
+                >
+                  <span className="genie-end-square" aria-hidden="true" /> {t("genieEndCall")}
+                </button>
+                <div className="genie-sheet-footer" data-testid="genie-sheet-footer">
+                  {t("genieSheetFooter")}
+                  {!textOnly && liveConfigured && (
+                    <>
+                      {" "}
+                      <button
+                        type="button"
+                        className="genie-live-more"
+                        onClick={() => setLiveFreeExpanded((v) => !v)}
+                        aria-expanded={liveFreeExpanded}
+                        data-testid="genie-live-free-more"
+                      >
+                        {t("genieLiveFreeMore")}
+                      </button>
+                    </>
+                  )}
+                </div>
+                {!textOnly && liveConfigured && (
+                  <div className="genie-live-note" data-testid="genie-live-free-note">
+                    {t("genieLiveFreeNote")}
+                    {liveFreeExpanded && (
+                      <div className="genie-live-details" data-testid="genie-live-free-detail">
+                        {t("genieLiveFreeDetails")}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </>
           )}
         </section>
