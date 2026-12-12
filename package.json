@@ -11,7 +11,7 @@
     "tailwindcss": "^4.3.5",
     "three": "0.187.0"
   },
-  "description": "IndiaInvest — free Indian stock-analysis tool for NSE and BSE stocks. Signals, supply and demand, sector linkage, backtesting, paper trading. Facilitator tool, not advice. Paper-only.",
+  "description": "IndiaInvest \u2014 free Indian stock-analysis tool for NSE and BSE stocks. Signals, supply and demand, sector linkage, backtesting, paper trading. Facilitator tool, not advice. Paper-only.",
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
@@ -26,7 +26,12 @@
     "dev": "next dev",
     "lint": "next lint",
     "start": "next start",
-    "test:regression": "node scripts/regression-smoke.mjs"
+    "test:regression": "node scripts/regression-smoke.mjs",
+    "cap:sync": "npx cap sync",
+    "cap:ios": "npx cap open ios",
+    "cap:android": "npx cap open android",
+    "cap:doctor": "npx cap doctor",
+    "test:auri-intent": "node scripts/auri-intent.test.mjs"
   },
   "version": "1.0.0"
 }

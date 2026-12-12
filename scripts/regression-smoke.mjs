@@ -344,43 +344,91 @@ check(
 );
 check("quality-bar-exists", existsSync(join(ROOT, "QUALITY-BAR.md")));
 
-// Landing page (front door, W6 — Dec 6, 2026): the hero lives at
-// app/page.tsx, the app itself at app/app/page.tsx. The hero must
-// open the app in one click, carry the free note and the same
-// facilitator-only disclaimer, and animate only outside
-// prefers-reduced-motion.
-check("hero-links-app", hero.includes('href="/app"') && hero.includes("Launch app"), "hero must link to /app with a Launch app CTA");
-check(
-  "hero-three-steps",
-  hero.includes("See the signals") && hero.includes("Check the stock") && hero.includes("Practise paper-only"),
-  "hero must show how it works in 3 steps",
-);
-check(
-  "hero-features",
-  hero.includes("Top 20 buy signals") && hero.includes("Paper trading") && hero.includes("Genie"),
-  "hero must carry short feature cards",
-);
-check(
-  "hero-free-note",
-  hero.includes("Free now") && hero.includes("no paywall") && hero.includes("no billing"),
-  "hero must state the free note",
-);
-check(
-  "hero-disclaimer",
-  hero.includes("not investment advice") && hero.includes("Paper trading only") && hero.includes("no live order is ever placed"),
-  "hero must carry the facilitator-only disclaimer",
-);
-check(
-  "hero-computed-figures",
-  hero.includes("UNIVERSE.length") && hero.includes("PAPER_START_CASH"),
-  "hero proof figures must derive from the app's own constants, never hard-coded showcase numbers",
-);
-check(
-  "hero-reduced-motion",
-  read("app/globals.css").includes("@keyframes landing-in") && read("app/globals.css").includes("prefers-reduced-motion: no-preference"),
-  "hero entrance animation must be disabled for reduced motion",
-);
+// Single-page Auri shell (user, Dec 12, 2026 — supersedes the Dec 6
+// W6 hero): root IS the Auri page, everything hidden behind
+// conversation. No sidebar/nav/module menu anywhere; modules are
+// reachable only via intent routing (lib/auri-intent.ts).
+check("auri-root-is-app", hero.includes('export { default } from "./app/page"'),
+  "root route must be the same single Auri page as /app");
+check("auri-no-nav-chrome",
+  !page.includes("app-sidebar") && !page.includes("mobile-nav") && !page.includes("sub-nav") && !page.includes("All modules"),
+  "no sidebar/mobile-nav/sub-nav/modules menu may render");
+check("auri-landing-exact",
+  read("components/AuriShell.tsx").includes("Hi, I") &&
+  read("components/AuriShell.tsx").includes("Your personal investment intelligence companion.") &&
+  read("components/AuriShell.tsx").includes("Ask me anything about investing...") &&
+  read("lib/auri-intent.ts").includes('"Market intelligence"') &&
+  read("lib/auri-intent.ts").includes('"Financial insights"'),
+  "landing must carry the reference headline, ask bar and four pills");
+check("auri-photo-assets",
+  existsSync(join(ROOT, "public/assets/auri-owl.png")) &&
+  existsSync(join(ROOT, "public/assets/auri-portrait.png")),
+  "photorealistic owl + portrait crops from the mockup must exist");
+check("auri-confirmation-gate",
+  read("lib/auri-intent.ts").includes("requiresConfirmation") &&
+  page.includes("AuriConfirmCard") && page.includes("requiresConfirmation(intent.kind)"),
+  "paper-trade/watchlist mutations must stop at the confirmation card");
+check("auri-reduced-motion",
+  read("app/auri-shell.css").includes("prefers-reduced-motion: reduce"),
+  "owl micro-motion must disable under reduced motion");
+// Dec 12 addendum: phone dock (chat pinned bottom, chips sideways,
+// no floating badge on phone home; desktop reference badge kept),
+// WebP-first owl, asset manifest, Capacitor scaffold, iOS voice guard.
+const auriCss = read("app/auri-shell.css");
+check("auri-phone-dock",
+  auriCss.includes(".auri-landing-dock") &&
+  auriCss.includes("position: fixed") &&
+  auriCss.includes("overflow-x: auto") &&
+  auriCss.includes(".auri-badge-landing { display: none !important; }") &&
+  read("components/AuriShell.tsx").includes('data-testid="auri-landing-dock"'),
+  "phones: chat bar pinned bottom, chips single sideways row, no home badge");
+check("auri-webp-first",
+  existsSync(join(ROOT, "public/assets/auri-owl.webp")) &&
+  existsSync(join(ROOT, "public/assets/auri-portrait.webp")) &&
+  read("components/AuriShell.tsx").includes('srcSet="/assets/auri-owl.webp"'),
+  "transparent WebP owl/portrait with PNG fallback via <picture>");
+check("auri-asset-manifest",
+  existsSync(join(ROOT, "public/assets/auri-manifest.json")) &&
+  existsSync(join(ROOT, "docs/auri-assets-manifest.md")) &&
+  read("public/assets/auri-manifest.json").includes('"status":"not-built"'),
+  "Rive layered states documented as planned, never faked");
+check("capacitor-scaffold",
+  existsSync(join(ROOT, "capacitor.config.ts")) &&
+  existsSync(join(ROOT, "docs/capacitor.md")) &&
+  existsSync(join(ROOT, "lib/native-bridge.ts")) &&
+  read("capacitor.config.ts").includes("com.indiainvest.auri"),
+  "Capacitor one-codebase scaffold; API routes keep server.url path");
+check("genie-ios-voice-guard",
+  read("components/Genie.tsx").includes("isIOSWebKit") &&
+  read("components/Genie.tsx").includes("rec.continuous = !isIOSWebKit()"),
+  "iOS push-to-talk: no continuous, no timer restart, no false mic-denied");
 check("app-at-app-route", existsSync(join(ROOT, "app/app/page.tsx")), "the app itself must live at /app");
+// Fix round (independent QA NO-SHIP, Dec 12, 2026): B1 build OOM was
+// AuriOwlPicture rendering ITSELF instead of an <img> — infinite
+// element tree in SSR prerender of / and /app. Diagnostic pages are
+// force-dynamic so THREE/WebGL never prerenders. M1 research opens
+// the symbol card first; M2 typed questions are text-only (no mic).
+check("auri-owl-no-self-recursion",
+  !read("components/AuriShell.tsx").includes("<AuriOwlPicture />\n    </picture>") &&
+  read("components/AuriShell.tsx").includes('src="/assets/auri-owl.png"'),
+  "AuriOwlPicture must render the owl <img>, never itself (build OOM B1)");
+check("auri-diagnostic-force-dynamic",
+  read("app/auri-lookdev/layout.tsx").includes('dynamic = "force-dynamic"') &&
+  read("app/auri-v3-preview/layout.tsx").includes('dynamic = "force-dynamic"'),
+  "lookdev/v3-preview are direct-URL diagnostics — no prerender");
+check("auri-research-symbol-card-first",
+  page.includes('data-testid="auri-research-symbol-card"') &&
+  page.includes("setResearchSymbol(sym)") &&
+  read("lib/auri-intent.ts").includes('kind: "research", view: "research"'),
+  "Research RELIANCE / pill / ?view=research&symbol= opens the symbol card first, pre-selected");
+check("auri-results-picker-preselected",
+  page.includes('data-testid="results-symbol-picker"') && page.includes("value={props.symbol}"),
+  "results picker shows the deep-linked symbol from first paint");
+check("genie-typed-text-only-no-mic",
+  genieTsx.includes("textOnlyRef") &&
+  genieTsx.includes("openPanel({ textOnly: true })") &&
+  genieTsx.includes("genieTextOnlyStatus"),
+  "typed unknown answers in text only; mic starts only on a mic tap");
 
 // Dashboard quality benchmark (Dec 5, 2026 — DocketCA Matter review):
 // every label legible at 390px, tables fit or hide cleanly, every
@@ -584,11 +632,11 @@ if (SKIP_LIVE) {
   };
 
   await liveCheck("live-homepage-200", `${BASE_URL}/`, (b) => b.length > 1000 && b.includes("IndiaInvest"));
-  await liveCheck("live-hero-cta", `${BASE_URL}/`, (b) => b.includes("Launch app") && b.includes('href="/app"'), "hero must render with a Launch app CTA to /app");
+  await liveCheck("live-auri-landing", `${BASE_URL}/`, (b) => b.includes("Auri") && b.includes("Ask me anything about investing"), "root must render the single Auri page");
   await liveCheck("live-app-200", `${BASE_URL}/app`, (b) => b.length > 1000 && b.includes("IndiaInvest"), "the app itself must load at /app");
   await liveCheck("live-deeplink-results-tcs", `${BASE_URL}/app?view=results&symbol=TCS`, (b) => b.length > 1000 && b.includes("IndiaInvest"), "deep link to Results · TCS must load");
   await liveCheck("live-deeplink-backtest-tcs", `${BASE_URL}/app?view=backtest&symbol=TCS`, (b) => b.length > 1000 && b.includes("IndiaInvest"), "deep link to Backtest · TCS must load");
-  await liveCheck("live-ds-shell", `${BASE_URL}/app`, (b) => b.includes("Reduce motion") && b.includes("aria-pressed"), "design-system top bar (Reduce motion toggle) must render in the app shell");
+  await liveCheck("live-auri-shell", `${BASE_URL}/app`, (b) => b.includes("auri-owl") && !b.includes("app-sidebar"), "Auri shell must render with no sidebar/nav chrome");
   await liveCheck("live-premarket-shape", `${BASE_URL}/api/premarket`, (b) => {
     let d;
     try {

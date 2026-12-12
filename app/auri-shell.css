@@ -1,0 +1,333 @@
+/* Auri mascot-first shell (Dec 12, 2026) — single page, everything
+   hidden behind conversation. Landing matches the reference mockup:
+   white #FFFFFF → ice-blue #F3F8FC–#EBF3FA, navy/slate type, frosted
+   glass (backdrop-blur 16px), slate-blue borders. */
+
+.auri-root {
+  --auri-navy: #0d2440;
+  --auri-slate: #5b6b7c;
+  --auri-border: #d7e4ef;
+  --auri-ice: #eaf3fa;
+  min-height: 100dvh;
+  background:
+    radial-gradient(ellipse 70% 52% at 50% 38%, rgba(255,255,255,.95), rgba(255,255,255,0) 70%),
+    linear-gradient(180deg, #ffffff 0%, #f3f8fc 55%, #ebf3fa 100%);
+  background-attachment: fixed;
+  color: var(--auri-navy);
+  font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    "Noto Sans Telugu", "Noto Sans Gujarati", sans-serif;
+}
+/* The old Genie FAB is replaced by the floating Auri badge; the Genie
+   panel itself still opens from the mic / text requests. */
+.auri-root .genie-fab { display: none !important; }
+/* While the Genie panel is open the floating badge yields — the panel
+   IS Auri then, and the two fixed layers must never overlap (QA M2). */
+.auri-root:has(.genie-panel) .auri-badge { opacity: 0; pointer-events: none; }
+.auri-badge { transition: opacity .18s ease; }
+/* Dashboard's old GenieFace hero is hidden inside the workspace —
+   Auri's compact header is the mascot there. */
+.auri-workspace .genie-home, .auri-workspace .genie-hero-row { display: none !important; }
+
+/* ---------- header (landing) ---------- */
+.auri-header {
+  position: relative;
+  display: flex; align-items: center; justify-content: space-between;
+  height: 57px; padding: 0 28px;
+  border-bottom: 1px solid #e2ecf4;
+  background: rgba(255,255,255,.55);
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+}
+.auri-brand { display: flex; align-items: center; gap: 9px; font-size: 20px; font-weight: 700; letter-spacing: -.02em; color: #10233b; }
+.auri-header-icons { display: flex; align-items: center; gap: 6px; }
+.auri-header-icons button {
+  position: relative; display: grid; place-items: center;
+  width: 44px; height: 44px; border: 0; border-radius: 50%;
+  background: transparent; color: #54687c; cursor: pointer;
+}
+.auri-header-icons button:hover { background: rgba(214,230,242,.55); color: var(--auri-navy); }
+.auri-bell-dot {
+  position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px;
+  padding: 0 4px; border-radius: 999px; background: #d9534f; color: #fff;
+  font-size: 10px; font-weight: 700; line-height: 16px; text-align: center;
+}
+.auri-header-panel {
+  position: absolute; top: 64px; right: 20px; z-index: 40; width: min(320px, 90vw);
+  padding: 10px; border-radius: 18px; border: 1px solid var(--auri-border);
+  background: rgba(255,255,255,.82);
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 18px 44px rgba(31,64,99,.16);
+}
+.auri-panel-item {
+  display: block; width: 100%; text-align: left; padding: 10px 12px;
+  border: 0; border-radius: 12px; background: transparent; color: var(--auri-navy);
+  font-size: 14.5px; cursor: pointer;
+}
+.auri-panel-item:hover { background: var(--auri-ice); }
+.auri-panel-empty { margin: 6px 8px; font-size: 14px; line-height: 1.5; color: var(--auri-slate); }
+
+/* ---------- landing main ---------- */
+.auri-landing-main {
+  display: flex; flex-direction: column; align-items: center;
+  padding: clamp(8px, 3.2vh, 34px) 16px 120px; text-align: center;
+}
+.auri-title {
+  margin: clamp(10px, 2.4vh, 22px) 0 0;
+  font-size: clamp(32px, 4.4vw, 42px); font-weight: 750;
+  letter-spacing: -.025em; color: var(--auri-navy); line-height: 1.12;
+}
+.auri-subtitle { margin: 9px 0 0; font-size: clamp(15px, 2vw, 17.5px); color: var(--auri-slate); }
+
+/* ---------- owl + micro-motion ---------- */
+.auri-owl { position: relative; line-height: 0; }
+.auri-owl-hero img { height: min(43vh, 356px); width: auto; max-width: 78vw; object-fit: contain; }
+.auri-owl img {
+  position: relative; z-index: 2; pointer-events: none; user-select: none;
+  transform-origin: 50% 92%;
+  animation: auri-breathe 3.5s ease-in-out infinite;
+}
+@keyframes auri-breathe { 0%,100% { transform: scaleY(1); } 50% { transform: scaleY(1.015); } }
+.auri-owl-shadow {
+  position: absolute; z-index: 1; left: 16%; right: 16%; bottom: 1.5%; height: 18px;
+  border-radius: 50%; background: radial-gradient(ellipse, rgba(71,105,140,.30), rgba(71,105,140,0) 70%);
+  animation: auri-shadow-pulse 3.5s ease-in-out infinite;
+}
+@keyframes auri-shadow-pulse { 0%,100% { opacity: .75; transform: scaleX(1); } 50% { opacity: 1; transform: scaleX(1.05); } }
+/* blink: soft eyelid band sweeping the eye line (eyes sit ~27% down the asset) */
+.auri-blink {
+  position: absolute; z-index: 3; left: 33%; right: 33%; top: 21.5%; height: 9%;
+  border-radius: 50%; background: linear-gradient(180deg, rgba(244,247,250,0), rgba(238,243,248,.96) 55%, rgba(244,247,250,0));
+  opacity: 0; transform: scaleY(.15); transform-origin: 50% 0;
+  animation: auri-blink 5.6s ease-in-out infinite; pointer-events: none;
+}
+@keyframes auri-blink { 0%,92%,100% { opacity: 0; transform: scaleY(.15); } 95% { opacity: 1; transform: scaleY(1); } }
+.auri-mood-listening img { animation: auri-listen 1.6s ease-in-out infinite; }
+@keyframes auri-listen { 0%,100% { transform: rotate(-2deg) scaleY(1.01); } 50% { transform: rotate(-.6deg) scaleY(1.02); } }
+.auri-mood-listening::after {
+  content: ""; position: absolute; inset: 2% 11% 20%; z-index: 1; border-radius: 50%;
+  border: 2px solid rgba(125,190,232,.5);
+  box-shadow: 0 0 24px 2px rgba(125,190,232,.28);
+  animation: auri-rim 1.6s ease-in-out infinite; pointer-events: none;
+}
+.auri-mood-listening img { filter: drop-shadow(0 0 16px rgba(125,190,232,.5)); }
+@keyframes auri-rim { 0%,100% { opacity: .45; } 50% { opacity: 1; } }
+.auri-ring {
+  position: absolute; z-index: 0; left: 50%; top: 34%; width: 46%; aspect-ratio: 1;
+  border: 2px solid rgba(110,180,228,.55); border-radius: 50%;
+  transform: translate(-50%,-50%); animation: auri-ring-wave 1.8s ease-out infinite; pointer-events: none;
+}
+.auri-ring.r2 { animation-delay: .6s; }
+@keyframes auri-ring-wave { from { opacity: .8; scale: .55; } to { opacity: 0; scale: 1.22; } }
+.auri-shimmer {
+  position: absolute; z-index: 3; left: 6%; right: 6%; bottom: 4%; height: 12%;
+  border-radius: 12px; opacity: 0; pointer-events: none;
+  background: linear-gradient(100deg, transparent 20%, rgba(190,225,250,.75) 50%, transparent 80%);
+  background-size: 220% 100%;
+}
+.auri-mood-thinking .auri-shimmer { opacity: 1; animation: auri-shimmer-sweep 1.5s linear infinite; }
+@keyframes auri-shimmer-sweep { from { background-position: 130% 0; } to { background-position: -90% 0; } }
+.auri-mood-speaking img { animation: auri-nod 1.1s ease-in-out infinite; }
+@keyframes auri-nod { 0%,100% { transform: translateY(0) scaleY(1); } 50% { transform: translateY(2.5px) scaleY(.995); } }
+
+/* picture wrappers (WebP-first) must not disturb layout/animation */
+.auri-owl picture { display: block; line-height: 0; }
+.auri-badge-portrait picture, .auri-ws-portrait picture { display: block; width: 100%; height: 100%; line-height: 0; }
+/* landing dock: desktop static centred column (exact vs reference);
+   phones pin it to the bottom — see phone media query */
+.auri-landing-dock { display: flex; flex-direction: column; align-items: center; width: 100%; }
+
+/* ---------- ask bar ---------- */
+.auri-ask-wrap { width: min(648px, 94vw); margin-top: clamp(18px, 3.4vh, 30px); }
+.auri-ask {
+  display: flex; align-items: center; gap: 4px; height: 57px;
+  padding: 0 7px 0 10px; border-radius: 999px;
+  background: rgba(255,255,255,.92);
+  border: 1px solid #dbe7f1;
+  box-shadow: 0 10px 34px rgba(31,64,99,.13), 0 2px 8px rgba(31,64,99,.07);
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+}
+.auri-ask:focus-within { border-color: #a9cbe4; box-shadow: 0 12px 38px rgba(31,64,99,.17), 0 0 0 4px rgba(140,195,238,.22); }
+.auri-ask-listening { border-color: #8ec3ee; box-shadow: 0 0 0 4px rgba(140,195,238,.30), 0 10px 34px rgba(31,64,99,.13); }
+.auri-ask-mic, .auri-ask-clip {
+  flex: 0 0 auto; display: grid; place-items: center; width: 44px; height: 44px;
+  border: 0; border-radius: 50%; background: transparent; color: #5b7186; cursor: pointer;
+}
+.auri-ask-mic:hover, .auri-ask-clip:hover { background: var(--auri-ice); color: var(--auri-navy); }
+.auri-ask-mic[aria-pressed="true"] { background: #dceefc; color: #1668a8; }
+.auri-ask-input {
+  flex: 1 1 auto; min-width: 0; height: 100%; border: 0; outline: 0;
+  background: transparent; font-size: 16.5px; color: var(--auri-navy);
+}
+.auri-ask-input::placeholder { color: #8296a9; }
+.auri-ask-send {
+  flex: 0 0 auto; display: grid; place-items: center; width: 44px; height: 44px;
+  border: 0; border-radius: 50%; background: #c3d3e1; color: #fff; cursor: pointer;
+  transition: background .18s ease, transform .18s ease;
+}
+.auri-ask-send:not(:disabled) { background: #1668a8; }
+.auri-ask-send:not(:disabled):hover { transform: scale(1.06); }
+.auri-listening-note { margin-top: 10px; font-size: 14px; color: #1668a8; }
+
+/* ---------- pills ---------- */
+.auri-pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 19px; max-width: 94vw; }
+.auri-pill {
+  min-height: 44px; padding: 9px 19px; border-radius: 999px; cursor: pointer;
+  border: 1px solid #ccdce9; background: rgba(255,255,255,.66);
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  font-size: 14.5px; font-weight: 500; color: #24384f;
+  box-shadow: 0 3px 12px rgba(31,64,99,.06);
+  transition: background .18s ease, border-color .18s ease, transform .18s ease;
+}
+.auri-pill:hover { background: #fff; border-color: #a9cbe4; transform: translateY(-1px); }
+
+/* ---------- floating badge ---------- */
+.auri-badge {
+  position: fixed; z-index: 60; right: 30px; bottom: 26px;
+  display: flex; flex-direction: column; align-items: center;
+  border: 0; background: transparent; cursor: pointer; padding: 0;
+}
+.auri-badge-portrait {
+  display: block; border-radius: 50%; overflow: hidden; background: #fff;
+  box-shadow: 0 14px 36px rgba(31,64,99,.22), 0 0 0 5px rgba(255,255,255,.9);
+  line-height: 0;
+}
+.auri-badge-landing .auri-badge-portrait { width: 104px; height: 104px; }
+.auri-badge-workspace { right: 22px; bottom: 104px; }
+.auri-badge-workspace .auri-badge-portrait { width: 62px; height: 62px; }
+.auri-badge-portrait img { width: 100%; height: 100%; object-fit: cover; }
+.auri-badge-label {
+  margin-top: -13px; padding: 7px 36px; border-radius: 999px;
+  background: rgba(238,244,249,.94); border: 1px solid #dde8f1;
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  font-size: 20px; font-weight: 620; color: var(--auri-navy);
+  box-shadow: 0 10px 26px rgba(31,64,99,.16);
+}
+.auri-badge-workspace .auri-badge-label { margin-top: -9px; padding: 3px 18px; font-size: 14px; }
+.auri-badge:hover .auri-badge-portrait { transform: translateY(-2px); }
+.auri-badge-portrait { transition: transform .2s ease; }
+.auri-badge.auri-mood-listening .auri-badge-portrait { box-shadow: 0 0 0 5px rgba(255,255,255,.9), 0 0 34px 6px rgba(125,190,232,.65); }
+
+/* ---------- workspace (State B) ---------- */
+.auri-workspace { max-width: 1120px; margin: 0 auto; padding: 0 16px 148px; }
+.auri-ws-header {
+  position: sticky; top: 0; z-index: 50;
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  margin: 0 -16px; padding: 12px 20px;
+  background: rgba(248,251,253,.78);
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  border-bottom: 1px solid #e2ecf4;
+}
+.auri-ws-id { display: flex; align-items: center; gap: 11px; border: 0; background: transparent; cursor: pointer; padding: 2px; }
+.auri-ws-portrait {
+  display: block; width: 44px; height: 44px; border-radius: 50%; overflow: hidden;
+  background: #fff; box-shadow: 0 6px 18px rgba(31,64,99,.18), 0 0 0 3px rgba(255,255,255,.9); line-height: 0; flex: 0 0 auto;
+}
+.auri-ws-portrait img { width: 100%; height: 100%; object-fit: cover; }
+.auri-ws-name { font-size: 17px; font-weight: 700; color: var(--auri-navy); white-space: nowrap; }
+.auri-ws-sub { font-weight: 550; color: var(--auri-slate); }
+.auri-prompt-bubble {
+  margin-left: auto; max-width: min(520px, 88vw); padding: 9px 16px; border-radius: 999px;
+  background: rgba(255,255,255,.85); border: 1px solid var(--auri-border);
+  font-size: 14.5px; color: #24384f; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.auri-card {
+  margin-top: 18px; padding: 20px; border-radius: 24px;
+  background: rgba(255,255,255,.72); border: 1px solid var(--auri-border);
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 16px 44px rgba(31,64,99,.10);
+}
+.auri-card h2 { font-size: 20px; font-weight: 700; color: var(--auri-navy); margin: 0; }
+.auri-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.auri-card-note { margin: 14px 0 0; font-size: 13px; line-height: 1.55; color: var(--auri-slate); }
+.auri-ws-askbar {
+  position: fixed; z-index: 55; left: 50%; bottom: 18px; transform: translateX(-50%);
+  width: min(720px, 94vw);
+}
+.auri-ws-askbar .auri-ask-wrap { width: 100%; margin-top: 0; }
+.auri-disclaimer-line {
+  margin-top: 16px; text-align: center; font-size: 12.5px; line-height: 1.55; color: #7c8fa3;
+}
+
+/* SIP card */
+.auri-sip-toggle { display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--auri-ice); }
+.auri-sip-toggle button { border: 0; border-radius: 999px; padding: 7px 16px; background: transparent; font-size: 14px; font-weight: 600; color: var(--auri-slate); cursor: pointer; min-height: 36px; }
+.auri-sip-toggle button.active { background: #fff; color: var(--auri-navy); box-shadow: 0 2px 8px rgba(31,64,99,.12); }
+.auri-sip-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 18px; }
+.auri-sip-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--auri-slate); }
+.auri-sip-field input {
+  height: 48px; padding: 0 14px; border-radius: 14px; border: 1px solid var(--auri-border);
+  background: rgba(255,255,255,.9); font-size: 16px; color: var(--auri-navy); outline: 0; width: 100%;
+}
+.auri-sip-field input:focus { border-color: #a9cbe4; box-shadow: 0 0 0 4px rgba(140,195,238,.22); }
+.auri-sip-results { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 18px; }
+.auri-sip-results > div { padding: 16px; border-radius: 18px; background: rgba(234,243,250,.75); border: 1px solid #dbe9f3; }
+.auri-sip-results span { display: block; font-size: 12.5px; font-weight: 600; color: var(--auri-slate); }
+.auri-sip-results strong { display: block; margin-top: 5px; font-size: clamp(17px, 3vw, 23px); color: var(--auri-navy); }
+
+/* confirmation gate */
+.auri-confirm-backdrop {
+  position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 18px;
+  background: rgba(23,45,70,.34); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+}
+.auri-confirm { width: min(440px, 94vw); margin-top: 0; background: rgba(255,255,255,.94); }
+.auri-confirm-id { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.auri-confirm-line { margin: 6px 0; font-size: 15px; line-height: 1.55; color: #24384f; }
+.auri-confirm-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+.auri-btn-ghost, .auri-btn-primary {
+  min-height: 46px; padding: 10px 22px; border-radius: 999px; font-size: 15px; font-weight: 650; cursor: pointer;
+}
+.auri-btn-ghost { border: 1px solid var(--auri-border); background: #fff; color: var(--auri-navy); }
+.auri-btn-primary { border: 0; background: #1668a8; color: #fff; }
+.auri-btn-primary:hover { background: #125a91; }
+
+/* ---------- phone / tablet ---------- */
+@media (max-width: 640px) {
+  .auri-header { padding: 0 16px; height: 54px; }
+  .auri-brand { font-size: 18.5px; }
+  .auri-header-icons { gap: 4px; }
+  /* Dec 12 addendum (phones): centred column header/owl/greeting,
+     chat bar pinned bottom, chips one sideways-scrolling row, and NO
+     floating badge on home (big owl already there). The workspace
+     (conversation/deep) badge stays. Desktop keeps the reference. */
+  .auri-landing-main { padding-top: 14px; padding-bottom: 168px; }
+  .auri-owl-hero img { height: min(31vh, 272px); }
+  .auri-badge-landing { display: none !important; }
+  .auri-landing-dock {
+    position: fixed; z-index: 55; left: 0; right: 0;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    padding: 0 12px; align-items: stretch;
+  }
+  .auri-landing-dock .auri-ask-wrap { width: 100%; margin-top: 0; }
+  .auri-landing-dock .auri-pills {
+    flex-wrap: nowrap; justify-content: flex-start; max-width: none;
+    overflow-x: auto; overflow-y: hidden; margin-top: 10px; padding: 2px 2px 6px;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+  }
+  .auri-landing-dock .auri-pills::-webkit-scrollbar { display: none; }
+  .auri-landing-dock .auri-pill { flex: 0 0 auto; white-space: nowrap; scroll-snap-align: start; }
+  .auri-badge { right: 16px; bottom: 18px; }
+  .auri-badge-label { font-size: 16px; padding: 5px 26px; margin-top: -10px; }
+  .auri-badge-workspace { bottom: 100px; right: 14px; }
+  .auri-sip-grid, .auri-sip-results { grid-template-columns: 1fr; }
+  .auri-ask { height: 56px; padding: 0 6px 0 4px; gap: 0; }
+  .auri-ask-mic, .auri-ask-clip { width: 44px; height: 44px; }
+  .auri-ask-send { width: 44px; height: 44px; }
+  .auri-ask-input { font-size: 15.5px; }
+  .auri-ask-input::placeholder { font-size: 14px; }
+  .auri-prompt-bubble { margin-left: 0; }
+  .auri-card { padding: 16px; border-radius: 20px; }
+}
+@media (min-width: 641px) and (max-width: 1024px) {
+  .auri-owl-hero img { height: min(34vh, 312px); }
+}
+
+/* ---------- reduced motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .auri-owl img, .auri-owl-shadow, .auri-blink, .auri-ring,
+  .auri-mood-thinking .auri-shimmer, .auri-mood-listening::after { animation: none !important; }
+  .auri-blink, .auri-ring { display: none; }
+}
+html[data-reduce-motion="true"] .auri-owl img,
+html[data-reduce-motion="true"] .auri-owl-shadow,
+html[data-reduce-motion="true"] .auri-blink,
+html[data-reduce-motion="true"] .auri-ring { animation: none !important; }

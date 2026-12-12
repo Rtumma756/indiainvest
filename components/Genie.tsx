@@ -185,6 +185,18 @@ function getRecognitionCtor(): RecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
+/** iOS WebKit (Dec 12 addendum, standing iOS voice rule): recognition
+ *  .start() is only honoured from a user gesture and `continuous` is
+ *  ignored — so on iOS Talk is push-to-talk (one tap = one utterance)
+ *  and a timer must never restart recognition or report the refusal
+ *  as a blocked mic. Desktop keeps continuous + auto-restart. The
+ *  native Capacitor speech plugin replaces this in the app build. */
+function isIOSWebKit(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
 /**
  * Voices load async — on iOS getVoices() is often empty on the first
  * call, so a reply must not conclude "no voice for this language"
@@ -337,6 +349,19 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
    * whenever this is true in Talk — even before mic permission is
    * granted, and even after a fallback to the browser voice. */
   const [liveConfigured, setLiveConfigured] = useState(false);
+  /** Text-only answer mode (QA M2, Dec 12, 2026): a TYPED question
+   *  must never auto-open the mic. When a typed request arrives with
+   *  no voice session running, the panel opens text-only — the reply
+   *  is written, not spoken, nothing listens, and recognition/Live
+   *  start only when the user taps the mic circle (the iOS gesture
+   *  rule: recognition.start() only from a user gesture). A typed
+   *  question during a mic-initiated session keeps the old path. */
+  const [textOnly, setTextOnly] = useState(false);
+  const textOnlyRef = useRef(false);
+  function setTextOnlyMode(v: boolean) {
+    textOnlyRef.current = v;
+    setTextOnly(v);
+  }
 
   const ctxRef = useRef(ctx);
   ctxRef.current = ctx;
@@ -529,7 +554,9 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     markTextDelivered(item.msgId);
     pendingTextsRef.current = pendingTextsRef.current.filter((p) => p.msgId !== item.msgId);
     setTextError((prev) => (prev?.msgId === item.msgId ? null : prev));
-    answer(item.text, true);
+    // Text-only (typed, no mic tap): written answer only — no TTS,
+    // and answer() therefore never resumes listening after it.
+    answer(item.text, !textOnlyRef.current);
   }
 
   /** One delivery tick for the head of the queue. Live first when a
@@ -573,6 +600,14 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       namedStock !== null && !ctxRef.current.stocks.some((s) => s.symbol === namedStock.symbol);
     const waitMs = namedStockMissing ? TEXT_STOCK_DATA_WAIT_MS : TEXT_DATA_WAIT_MS;
     const waitingForData = ctxRef.current.loading && age < waitMs;
+    if (textOnlyRef.current) {
+      // Typed question, no mic tap (QA M2): answer in text from the
+      // browser path once data settles. No Live session is started,
+      // no recognition, no mic — ever — on this path.
+      if (waitingForData) return;
+      deliverTextViaBrowser(item);
+      return;
+    }
     if (liveFailedRef.current || talkEngineRef.current === "browser") {
       if (waitingForData) return;
       deliverTextViaBrowser(item);
@@ -624,7 +659,12 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
   useEffect(() => {
     if (!textRequest || textRequest.tick === prevTextTick.current) return;
     prevTextTick.current = textRequest.tick;
-    if (!openRef.current) openPanel();
+    if (!openRef.current) {
+      // Typed ≠ mic tap (QA M2): open text-only, never Listening.
+      openPanel({ textOnly: true });
+    } else if (!liveSessionRef.current && !recognitionRef.current && !talkEngineRef.current) {
+      setTextOnlyMode(true);
+    }
     // Show the question at once, as a pending user message — it stays
     // visible until the turn finishes, so a slow Live connect (or a
     // dead one) can never make it vanish. Delivery runs in the loop:
@@ -765,6 +805,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     liveSessionRef.current?.end();
     liveSessionRef.current = null;
     talkEngineRef.current = null;
+    setTextOnlyMode(false);
     auriSessionOpenedRef.current = false;
     auriLiveSpeakingRef.current = false;
     setVoicePath("live");
@@ -816,7 +857,24 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     setThinking(false);
   }
 
+  /** Resume listening after a turn/timer — never on iOS, where a
+   *  non-gesture start() is refused: ask for a mic tap instead
+   *  (push-to-talk), in plain words, never as "mic denied". */
+  function resumeListening() {
+    if (textOnlyRef.current) return; // typed answer never reopens the mic
+    if (isIOSWebKit()) { setTalkNote({ key: "stopped" }); return; }
+    startListening();
+  }
+
   function scheduleRestart(ms: number) {
+    if (isIOSWebKit()) {
+      // A heard utterance still finalizes via the silence timer;
+      // with nothing heard, wait for the next mic tap.
+      if (!finalRef.current.trim() && !interimRef.current.trim()) {
+        setTalkNote({ key: "stopped" });
+      }
+      return;
+    }
     if (restartTimerRef.current) return;
     restartTimerRef.current = setTimeout(() => {
       restartTimerRef.current = null;
@@ -1067,8 +1125,9 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       finishTurnLinks(text, reply);
       if (speakReply) {
         speak(reply, outLang, () => {
-          // Talk loop: once the reply finishes, listen for the next turn.
-          startListening();
+          // Talk loop: once the reply finishes, listen for the next turn
+          // (iOS: push-to-talk — resumeListening asks for a mic tap).
+          resumeListening();
         });
       }
     }, 450);
@@ -1076,6 +1135,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
 
   /** Start one listening pass in Talk mode. Recognition is paused while Genie speaks. */
   function startListening() {
+    if (textOnlyRef.current) return; // mic only on a mic tap (QA M2)
     if (recognitionRef.current) return;
     if (micDeniedRef.current) return;
     if (langUnsupportedRef.current) return;
@@ -1089,7 +1149,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     const rec: RecognitionLike = new Ctor();
     rec.lang = speechLang(langRef.current);
     rec.interimResults = true;
-    rec.continuous = true;
+    rec.continuous = !isIOSWebKit(); // iOS ignores continuous: push-to-talk
     rec.maxAlternatives = 1;
     recognitionRef.current = rec;
     setListening(true);
@@ -1220,8 +1280,8 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     stickyNoteRef.current = false;
     liveFallbackRef.current = null; // the sticky fallback period ends with the turn
     if (!q) {
-      // Silence with no speech: just keep listening.
-      if (!speakingRef.current) startListening();
+      // Silence with no speech: just keep listening (iOS: mic tap).
+      if (!speakingRef.current) resumeListening();
       return;
     }
     finalizingRef.current = true;
@@ -1335,6 +1395,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
   /** Start a Gemini Live Talk session. Failures surface through
    * onFailure -> handleLiveFailure (plain-language fallback). */
   function startLiveTalk() {
+    if (textOnlyRef.current) return; // mic only on a mic tap (QA M2)
     liveFailedRef.current = false;
     talkEngineRef.current = "live";
     setVoicePath("live");
@@ -1587,7 +1648,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       }
       setListening(false);
       setTimeout(() => {
-        if (talkEngineRef.current === "browser") startListening();
+        if (talkEngineRef.current === "browser") resumeListening();
       }, 300);
     }
   }
@@ -1598,6 +1659,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
    * session is seeded with the headlines. */
   function enterTalk() {
     if (liveSessionRef.current) return; // already in a Live session
+    setTextOnlyMode(false); // entering Talk is a deliberate voice entry
     cancelSpeech();
     liveFailedRef.current = false;
     setTalkNote(null);
@@ -1699,7 +1761,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     onOpenChange?.(false);
   }
 
-  function openPanel() {
+  function openPanel(opts?: { textOnly?: boolean }) {
     // Set the mirror synchronously: the text/research effects read
     // openRef in the same commit that opens the panel, and a stale
     // false would double-enter Talk (second greeting + news fetch).
@@ -1713,6 +1775,15 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     // cover the Genie panel.
     onOpenChange?.(true);
     setMinimized(false);
+    if (opts?.textOnly) {
+      // Typed question (QA M2): panel shows the written answer only.
+      // No enterTalk, no Live, no recognition — the mic starts only
+      // if the user taps the mic circle.
+      setTextOnlyMode(true);
+      setListening(false);
+      setSpeaking(false);
+      return;
+    }
     enterTalk();
   }
 
@@ -1744,7 +1815,9 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
         ? t("genieLangNotSupportedStatus")
         : thinking
           ? t("genieThinking")
-          : speaking
+          : textOnly
+            ? t("genieTextOnlyStatus")
+            : speaking
             ? `${t("genieTalkSpeaking")} · ${langNative}`
             : `${t("genieListening")} · ${langNative}`;
 
@@ -1754,7 +1827,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
         <button
           type="button"
           className="genie-fab no-print"
-          onClick={openPanel}
+          onClick={() => openPanel()}
           aria-label={t("genieAsk")}
           data-testid="genie-fab"
         >
@@ -1770,6 +1843,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
           role="dialog"
           aria-label={t("genieTitle")}
           data-testid="genie-panel"
+          data-text-only={textOnly ? "true" : "false"}
         >
           <div className="genie-header">
             <span className="genie-header-title">
@@ -1905,9 +1979,9 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
 
               <div className="genie-talk-status" data-testid="genie-talk-status">
                 <div className="genie-voice-path" data-testid="genie-voice-path">
-                  {voicePath === "live" ? t("genieVoicePathLive") : t("genieVoicePathBrowser")}
+                  {textOnly ? t("genieVoicePathText") : voicePath === "live" ? t("genieVoicePathLive") : t("genieVoicePathBrowser")}
                 </div>
-                {liveConfigured && (
+                {!textOnly && liveConfigured && (
                   <div className="genie-live-note" data-testid="genie-live-free-note">
                     {t("genieLiveFreeNote")}{" "}
                     <button
@@ -1930,6 +2004,12 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
                   type="button"
                   className={`genie-listen-circle ${listening ? "genie-listening-on" : speaking ? "genie-speaking-on" : micDenied ? "genie-mic-denied" : ""}`}
                   onClick={() => {
+                    if (textOnlyRef.current) {
+                      // The one way voice starts after a typed answer:
+                      // a deliberate mic tap (user gesture, iOS rule).
+                      enterTalk();
+                      return;
+                    }
                     if (speaking) {
                       // Tap while Genie speaks = interrupt on purpose:
                       // stop its reply and open the mic so the user

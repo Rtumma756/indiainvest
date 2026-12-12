@@ -22,6 +22,9 @@ import { buildAnalystTake, type AnalystTake } from "../../lib/analyst";
 import { fetchMarketNewsCached } from "../../lib/market-news-client";
 import type { MarketNewsResult } from "../../lib/market-news";
 import Genie from "../../components/Genie";
+import { AuriLanding, AuriWorkspaceHeader, AuriAskBar, AuriFloatingBadge, AuriSipCard, AuriConfirmCard, type AuriMood } from "../../components/AuriShell";
+import { parseIntent, requiresConfirmation, type SipParams } from "../../lib/auri-intent";
+import "../auri-shell.css";
 import GenieFace, { type GenieChipAction, type GenieFaceState } from "../../components/GenieFace";
 import { emitAuriEvent } from "../../lib/auri-events";
 import type { AnswerLinkView } from "../../lib/genie-links";
@@ -447,6 +450,10 @@ function App() {
   const [healthSymbol, setHealthSymbol] = useState("RELIANCE");
   // Results Intelligence: the stock the Results view is showing.
   const [resultsSymbol, setResultsSymbol] = useState("RELIANCE");
+  // Research (QA M1): the stock whose analysis card leads the
+  // research view. Pre-selected before its data arrives, so the
+  // first screen is always that symbol's card (loading, then live).
+  const [researchSymbol, setResearchSymbol] = useState("RELIANCE");
   // Backtest: the stock the Backtest view is showing (Genie-first
   // home, Dec 8, 2026 — answer link cards land on the mentioned stock).
   const [backtestSymbol, setBacktestSymbol] = useState("RELIANCE");
@@ -467,6 +474,24 @@ function App() {
   // Deep link (?view=&symbol=) — resolved once stocks load.
   const [deepLinkSymbol, setDeepLinkSymbol] = useState<string | null>(null);
   const [genieCloseTick, setGenieCloseTick] = useState(0);
+  // Auri mascot-first shell (Dec 12, 2026): single page, everything
+  // hidden behind conversation. "landing" = exact reference mockup;
+  // "workspace" = dynamic card for the active prompt, same page.
+  const [shell, setShell] = useState<"landing" | "workspace">("landing");
+  const [activePrompt, setActivePrompt] = useState("");
+  const [auriHistory, setAuriHistory] = useState<string[]>([]);
+  const [sipParams, setSipParams] = useState<SipParams | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string; lines: string[]; confirmLabel: string; run: () => void;
+  } | null>(null);
+  const landingAskRef = useRef<HTMLInputElement>(null);
+  const wsAskRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("auri-history");
+      if (raw) setAuriHistory((JSON.parse(raw) as string[]).filter((x) => typeof x === "string").slice(0, 20));
+    } catch { /* ignore */ }
+  }, []);
 
   // Deep links (?view=<screen>&symbol=<SYMBOL>) come from Genie
   // answer link cards and from shared URLs. The view is validated
@@ -487,7 +512,7 @@ function App() {
       const q = new URLSearchParams(window.location.search);
       const v = q.get("view");
       const allViews: View[] = ["dashboard", "signals", "rankings", "compare", "sectors", "screens", "backtest", "paper", "rules", "learn", "health", "risk", "thesis", "watchlists", "research", "phealth", "results"];
-      if (v && (allViews as string[]).includes(v)) setView(v as View);
+      if (v && (allViews as string[]).includes(v)) { setView(v as View); setShell("workspace"); }
       const s = q.get("symbol");
       const sym = s?.trim().toUpperCase() ?? "";
       if (sym && UNIVERSE.some((u) => u.symbol === sym)) {
@@ -495,6 +520,9 @@ function App() {
         setResultsSymbol(sym);
         setHealthSymbol(sym);
         setBacktestSymbol(sym);
+        setResearchSymbol(sym);
+        if (v === "research") setActivePrompt(`Research ${sym}`);
+        if (v === "results") setActivePrompt(`${sym} quarterly results`);
       }
     } catch { /* ignore — dashboard as usual */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -538,6 +566,7 @@ function App() {
   }, []);
   const handleGenieChip = useCallback((action: GenieChipAction) => {
     if (action === "app") {
+      setShell("workspace");
       setView("dashboard");
       document.getElementById("dashboard-content")?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
@@ -555,6 +584,7 @@ function App() {
   // existing screen (and stock) it points at. Nothing is duplicated.
   const handleGenieNavigate = useCallback((linkView: AnswerLinkView, symbol?: string) => {
     setGenieCloseTick((v) => v + 1);
+    setShell("workspace"); setSipParams(null);
     // A tapped link card supersedes any pending deep link (its gate
     // included): the user is navigating somewhere else now.
     setDeepLinkSymbol(null);
@@ -954,80 +984,186 @@ function App() {
     }
   }, [stocks]);
 
+
+  // ---- Auri conversational routing -------------------------------------
+  // A query/pill becomes an intent (lib/auri-intent.ts) mapped onto the
+  // EXISTING views/state below as a dynamic card in the same page.
+  // Mutations (paper trade, watchlist add) stop at an explicit
+  // confirmation card — requiresConfirmation() is the single gate.
+  const auriMood: AuriMood =
+    genieFaceState === "listening" ? "listening"
+    : genieFaceState === "thinking" ? "thinking"
+    : genieFaceState === "speaking" ? "speaking" : "idle";
+
+  const executePaperTrade = useCallback((side: "BUY" | "SELL", symbol: string, qty?: number, amount?: number) => {
+    const stock = stocks.find((x) => x.symbol === symbol);
+    if (!stock || !(stock.price > 0)) { pushToast("Live price not loaded yet — try again in a moment."); return; }
+    const today = new Date().toISOString().slice(0, 10);
+    if (side === "BUY") {
+      const spend = qty ? qty * stock.price : (amount ?? 10000);
+      if (spend > paper.cash) { pushToast("Not enough paper cash for that buy."); return; }
+      const q = Math.floor((spend / stock.price) * 10000) / 10000;
+      if (q <= 0) return;
+      const value = q * stock.price;
+      const existing = paper.positions.find((x) => x.symbol === symbol);
+      const positions = existing
+        ? paper.positions.map((x) => x.symbol === symbol ? { ...x, qty: x.qty + q, avgPrice: (x.avgPrice * x.qty + value) / (x.qty + q) } : x)
+        : [...paper.positions, { symbol, name: stock.name, qty: q, avgPrice: stock.price, buyDate: today }];
+      setPaper({ ...paper, cash: paper.cash - value, positions,
+        journal: [{ id: `j-${Date.now()}-${symbol}`, date: today, symbol, name: stock.name, side: "BUY", qty: q, price: stock.price, value, note: "via Auri" }, ...paper.journal] });
+      pushToast(t("toastBought"));
+    } else {
+      const pos = paper.positions.find((x) => x.symbol === symbol);
+      if (!pos) { pushToast(`No paper position in ${symbol} to sell.`); return; }
+      const q = Math.min(qty ?? pos.qty, pos.qty);
+      if (q <= 0) return;
+      const value = q * stock.price;
+      const remaining = pos.qty - q;
+      const positions = remaining > 0
+        ? paper.positions.map((x) => x.symbol === symbol ? { ...x, qty: remaining } : x)
+        : paper.positions.filter((x) => x.symbol !== symbol);
+      setPaper({ ...paper, cash: paper.cash + value, positions,
+        journal: [{ id: `j-${Date.now()}-${symbol}`, date: today, symbol, name: stock.name, side: "SELL", qty: q, price: stock.price, value, note: "via Auri" }, ...paper.journal] });
+      pushToast(t("toastSold"));
+    }
+  }, [stocks, paper, pushToast, t]);
+
+  const handleAuriQuery = useCallback((raw: string) => {
+    const query = raw.trim();
+    if (!query) return;
+    setAuriHistory((prev) => {
+      const next = [query, ...prev.filter((h) => h !== query)].slice(0, 20);
+      try { localStorage.setItem("auri-history", JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+    const intent = parseIntent(query, UNIVERSE);
+    setActivePrompt(query);
+    if (intent.kind === "unknown") {
+      // Open-ended conversation stays with Genie (existing Talk/text path).
+      handleGenieText(query);
+      return;
+    }
+    setShell("workspace");
+    if (intent.kind === "sip" && intent.sip) { setSipParams(intent.sip); return; }
+    setSipParams(null);
+    const sym = intent.symbols[0];
+    if (requiresConfirmation(intent.kind)) {
+      if (intent.kind === "paper-trade" && sym && intent.side) {
+        const stock = stocks.find((x) => x.symbol === sym);
+        const priceLine = stock && stock.price > 0
+          ? `${sym} last loaded price ${inr(stock.price)} (delayed, Yahoo Finance${sampleMode ? ", sample data" : ""}).`
+          : `${sym} price is still loading — the trade uses the loaded price when you confirm.`;
+        const sizeLine = intent.qty
+          ? `${intent.side === "BUY" ? "Buy" : "Sell"} ${intent.qty} share${intent.qty === 1 ? "" : "s"} of ${sym} in your paper account.`
+          : intent.side === "BUY"
+            ? `Buy ${inr(intent.amount ?? 10000)} worth of ${sym} in your paper account.`
+            : `Sell your paper position in ${sym}.`;
+        setView("paper");
+        setPendingConfirm({
+          title: "Confirm paper trade",
+          lines: [sizeLine, priceLine, "Paper only — no broker, no live order, no real money."],
+          confirmLabel: intent.side === "BUY" ? "Confirm paper buy" : "Confirm paper sell",
+          run: () => executePaperTrade(intent.side!, sym, intent.qty, intent.amount),
+        });
+        return;
+      }
+      if (intent.kind === "watchlist-add" && sym) {
+        setView("watchlists");
+        setPendingConfirm({
+          title: "Add to watchlist?",
+          lines: [`Add ${sym} to “${watchlists[0]?.name ?? "My watchlist"}”.`, "You can remove it any time by asking Auri for your watchlist."],
+          confirmLabel: "Add to watchlist",
+          run: () => {
+            setWatchlists((prev) => {
+              if (!prev.length) return [{ id: "wl-default", name: "My watchlist", symbols: [sym], created: new Date().toISOString().slice(0, 10) }];
+              if (prev[0].symbols.includes(sym)) return prev;
+              return prev.map((w, i) => i === 0 ? { ...w, symbols: [...w.symbols, sym] } : w);
+            });
+            pushToast(`${sym} added to your watchlist.`);
+          },
+        });
+        return;
+      }
+    }
+    if (intent.kind === "compare" && intent.symbols.length >= 2) {
+      setPrevView(view === "compare" ? prevView : view);
+      setCompareSyms(intent.symbols.slice(0, COMPARE_MAX));
+      setView("compare");
+      return;
+    }
+    if (sym && intent.view === "backtest") setBacktestSymbol(sym);
+    if (sym && intent.view === "results") setResultsSymbol(sym);
+    if (sym && intent.view === "health") setHealthSymbol(sym);
+    if (intent.kind === "research") {
+      // Symbol card first (QA M1): pre-select the named symbol (the
+      // Research pill keeps the current/default one) and land on the
+      // research view, whose first card is that stock's analysis —
+      // visible on the first screen even while its data is loading.
+      // No dashboard underneath, no modal to dismiss.
+      if (sym) setResearchSymbol(sym);
+      setDetail(null);
+      setView("research");
+      window.scrollTo({ top: 0 });
+      return;
+    }
+    if (intent.view) setView(intent.view);
+  }, [stocks, sampleMode, watchlists, view, prevView, executePaperTrade, handleGenieText, pushToast]);
+
   return (
-    <div className="app-shell">
-      <aside className="app-sidebar">
-        <div className="sidebar-brand">IndiaInvest</div>
-        <div className="text-secondary small sidebar-tag">{t("appTagline")}</div>
-        <nav className="mt-4 d-grid gap-1">
-          {NAV_GROUPS.map((g) => (
-            <button key={g.id} className={`sidebar-link ${activeGroup === g.id ? "active" : ""}`} onClick={() => goGroup(g.id)}>
-              {t(g.labelKey)}
-            </button>
-          ))}
-        </nav>
-        <div className="sidebar-foot">
-          <div className="small text-secondary">{t("marketStatus")}</div>
-          <div className="small fw-semibold">{status.open ? t("marketOpen") : t("marketClosed")} — {status.label}</div>
-          <div className="small text-secondary mt-1">{t("marketHours")}</div>
-          {status.nextHoliday && (
-            <div className="small text-secondary">{t("nextHoliday")}: {status.nextHoliday.date} — {status.nextHoliday.name}</div>
-          )}
-          <div className="small text-secondary mt-2">{t("freeTier")} · {t("plusTier")} · {t("proTier")}</div>
-        </div>
-      </aside>
-
-      <div className="app-main">
-        <div className="app-topbar sticky-top">
-          <div className="d-flex align-items-center gap-2 flex-wrap">
-            <span className="fw-bold d-lg-none">IndiaInvest</span>
-            <div className="btn-group lang-toggle ms-auto" role="group" aria-label={t("language")}>
-              {LANGS.map((l) => (
-                <button key={l.code} type="button" className={`btn btn-sm ${lang === l.code ? "btn-success active" : "btn-outline-secondary"}`} onClick={() => setLang(l.code as Lang)}>
-                  {l.native}
-                </button>
-              ))}
-            </div>
-            <button className="btn btn-sm btn-outline-secondary" onClick={toggleTheme} aria-label={dark ? t("lightMode") : t("darkMode")}>
-              {dark ? "☀️" : "🌙"}
-            </button>
-            <button
-              className={`btn btn-sm tw:shrink-0 ${reducedMotion ? "btn-success active" : "btn-outline-secondary"}`}
-              onClick={() => setMotionPreference(reducedMotion ? "off" : "on")}
-              aria-pressed={reducedMotion}
-              aria-label={t("reduceMotion")}
-              title={t("reduceMotion")}
-            >
-              {reducedMotion ? "◼ " : "▶ "}{t("reduceMotion")}
-            </button>
-            <button className="btn btn-sm btn-outline-primary" onClick={() => loadData()} disabled={loading}>
-              {loading ? t("refreshing") : t("refresh")}
-            </button>
-          </div>
-        </div>
-
-        <div className="mobile-nav d-lg-none">
-          {NAV_GROUPS.map((g) => (
-            <button key={g.id} className={`btn btn-sm flex-shrink-0 ${activeGroup === g.id ? "btn-success" : "btn-outline-secondary"}`} onClick={() => goGroup(g.id)}>
-              {t(g.labelKey)}
-            </button>
-          ))}
-        </div>
-
-        {/* Sub-nav: the screens inside the active group. Every screen
-          * stays one tap away; the sidebar / mobile row only carries
-          * the five groups. */}
-        {activeGroupDef.views.length > 1 && (
-          <div className="sub-nav" role="navigation" aria-label={t(activeGroupDef.labelKey)}>
-            {activeGroupDef.views.map((v) => (
-              <button key={v.id} className={`btn btn-sm flex-shrink-0 ${view === v.id ? "btn-success" : "btn-outline-secondary"}`} onClick={() => setView(v.id)}>
-                {t(v.labelKey)}
+    <div className="auri-root">
+      {shell === "landing" ? (
+        <AuriLanding
+          mood={auriMood}
+          listening={genieFaceState === "listening"}
+          onSubmit={handleAuriQuery}
+          onMic={handleGenieMic}
+          onHistory={() => {}}
+          onBell={() => {}}
+          onProfile={() => {}}
+          history={auriHistory}
+          alertsCount={firedAlerts.length}
+          askRef={landingAskRef}
+          profileExtra={(
+            <div className="d-flex flex-wrap align-items-center gap-2 px-2 pb-2">
+              <div className="btn-group lang-toggle" role="group" aria-label={t("language")}>
+                {LANGS.map((l) => (
+                  <button key={l.code} type="button" className={`btn btn-sm ${lang === l.code ? "btn-success active" : "btn-outline-secondary"}`} onClick={() => setLang(l.code as Lang)}>
+                    {l.native}
+                  </button>
+                ))}
+              </div>
+              <button className="btn btn-sm btn-outline-secondary" onClick={toggleTheme} aria-label={dark ? t("lightMode") : t("darkMode")}>
+                {dark ? "☀️" : "🌙"}
               </button>
-            ))}
-          </div>
-        )}
-
-        <main className="app-content container-fluid py-3">
+              <button
+                className={`btn btn-sm ${reducedMotion ? "btn-success active" : "btn-outline-secondary"}`}
+                onClick={() => setMotionPreference(reducedMotion ? "off" : "on")}
+                aria-pressed={reducedMotion}
+                aria-label={t("reduceMotion")}
+                title={t("reduceMotion")}
+              >
+                {reducedMotion ? "◼ " : "▶ "}{t("reduceMotion")}
+              </button>
+              <button className="btn btn-sm btn-outline-primary" onClick={() => loadData()} disabled={loading}>
+                {loading ? t("refreshing") : t("refresh")}
+              </button>
+              <div className="small text-secondary w-100">
+                {t("marketStatus")}: {status.open ? t("marketOpen") : t("marketClosed")} — {status.label} · {t("marketHours")}
+                {status.nextHoliday && <> · {t("nextHoliday")}: {status.nextHoliday.date} — {status.nextHoliday.name}</>}
+              </div>
+            </div>
+          )}
+        />
+      ) : (
+        <div className="auri-workspace">
+          <AuriWorkspaceHeader
+            prompt={activePrompt}
+            mood={auriMood}
+            onHome={() => { setShell("landing"); setSipParams(null); }}
+          />
+          {sipParams && <AuriSipCard initial={sipParams} />}
+          {!sipParams && (
+          <main className="auri-card auri-ws-main">
           {view === "dashboard" && (
             <DashboardView
               t={t} indices={indices} stocks={stocks} signals={signals} loading={loading}
@@ -1092,9 +1228,13 @@ function App() {
           )}
           {view === "research" && (
             <ResearchView
-              t={t} theses={theses} watchlists={watchlists} firedAlerts={firedAlerts} paper={paper}
+              t={t} lang={lang} stocks={gatedStocks} symbol={researchSymbol}
+              onSymbolChange={setResearchSymbol} loading={loading} sampleMode={sampleMode}
+              theses={theses} watchlists={watchlists} firedAlerts={firedAlerts} paper={paper}
               onAskGenie={() => setGenieResearchTick((v) => v + 1)}
-              onOpenHealth={() => setView("health")} onOpenRisk={() => setView("risk")}
+              onOpenHealth={() => { setHealthSymbol(researchSymbol); setView("health"); }}
+              onOpenResults={() => { setResultsSymbol(researchSymbol); setView("results"); }}
+              onOpenRisk={() => setView("risk")}
               onOpenThesis={() => setView("thesis")} onOpenWatchlists={() => setView("watchlists")}
               onOpenCompare={() => setView("compare")}
             />
@@ -1110,36 +1250,44 @@ function App() {
             <p>{t("sourcePrices")} · {t("sourceFund")} · {t("sourceNews")}</p>
             <p className="mb-0">{t("universeNote")}</p>
           </footer>
-          {compareSyms.length > 0 && !detail && !genieOpen && (
-            <div className="compare-spacer" aria-hidden="true" />
+          </main>
           )}
-        </main>
-      </div>
+          <p className="auri-disclaimer-line">{t("disclaimerMain")}</p>
+          <div className="auri-ws-askbar">
+            <AuriAskBar
+              onSubmit={handleAuriQuery}
+              onMic={handleGenieMic}
+              listening={genieFaceState === "listening"}
+              inputRef={wsAskRef}
+              id="auri-ask-workspace"
+            />
+          </div>
+          <AuriFloatingBadge
+            variant="workspace"
+            mood={auriMood}
+            onClick={() => wsAskRef.current?.focus()}
+          />
+        </div>
+      )}
 
       {detail && <StockDetailModal t={t} stock={detail} indices={indices} lang={lang} onMethodology={goMethodology} onClose={() => setDetail(null)} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} onOpenHealth={(s) => { setDetail(null); setHealthSymbol(s.symbol); setView("health"); }} />}
 
-      {/* The tray hides while a modal or the Genie panel is open — it
-        * must never sit dimmed under another layer or cover the Genie
-        * button. Its contents live in state, so hiding loses nothing. */}
-      {compareSyms.length > 0 && !detail && !genieOpen && (
-        <div className="compare-tray no-print" role="region" aria-label={t("compareTray")}>
-          <span className="fw-semibold">{t("compareTray")} ({compareSyms.length}/{COMPARE_MAX}):</span>
-          {compareSyms.map((sym) => (
-            <span key={sym} className="badge bg-secondary d-inline-flex align-items-center gap-1">
-              {sym}
-              <button type="button" className="btn-close btn-close-white" aria-label={`${t("compareRemove")} ${sym}`} onClick={() => removeFromCompare(sym)} />
-            </span>
-          ))}
-          <button className="btn btn-sm btn-success" onClick={goCompare} disabled={compareSyms.length < 2}>{t("compareNow")}</button>
-          <button className="btn btn-sm btn-outline-secondary" onClick={clearCompare}>{t("compareClear")}</button>
-        </div>
-      )}
 
       <div className="toast-container toast-dock no-print">
         {toasts.map((toast) => (
           <Toast key={toast.id} msg={toast.msg} onClose={() => setToasts((p) => p.filter((x) => x.id !== toast.id))} />
         ))}
       </div>
+
+      {pendingConfirm && (
+        <AuriConfirmCard
+          title={pendingConfirm.title}
+          lines={pendingConfirm.lines}
+          confirmLabel={pendingConfirm.confirmLabel}
+          onCancel={() => setPendingConfirm(null)}
+          onConfirm={() => { const run = pendingConfirm.run; setPendingConfirm(null); run(); }}
+        />
+      )}
 
       <Genie
         ctx={{
@@ -1786,7 +1934,10 @@ function HealthView(props: {
         <div className="card-body d-flex gap-2 flex-wrap align-items-end">
           <div>
             <label className="form-label" htmlFor="health-pick">{t("healthPick")}</label>
-            <select id="health-pick" className="form-select" style={{ minWidth: 260 }} value={stock?.symbol ?? ""} onChange={(e) => props.onSymbolChange(e.target.value)}>
+            <select id="health-pick" className="form-select" style={{ minWidth: 260, minHeight: 44 }} value={props.symbol} onChange={(e) => props.onSymbolChange(e.target.value)} data-testid="health-symbol-picker">
+              {!props.stocks.some((s) => s.symbol === props.symbol) && (
+                <option value={props.symbol}>{props.symbol} — {findUniverse(props.symbol)?.name ?? props.symbol}</option>
+              )}
               {props.stocks.map((s) => (<option key={s.symbol} value={s.symbol}>{s.symbol} — {s.name}</option>))}
             </select>
           </div>
@@ -2499,7 +2650,10 @@ function ResultsView(props: {
         <div className="card-body d-flex gap-2 flex-wrap align-items-end">
           <div>
             <label className="form-label" htmlFor="results-pick">{t("resultsPick")}</label>
-            <select id="results-pick" className="form-select" style={{ minWidth: 260 }} value={stock?.symbol ?? ""} onChange={(e) => props.onSymbolChange(e.target.value)}>
+            <select id="results-pick" className="form-select" style={{ minWidth: 260, minHeight: 44 }} value={props.symbol} onChange={(e) => props.onSymbolChange(e.target.value)} data-testid="results-symbol-picker">
+              {!props.stocks.some((s) => s.symbol === props.symbol) && (
+                <option value={props.symbol}>{props.symbol} — {findUniverse(props.symbol)?.name ?? props.symbol}</option>
+              )}
               {props.stocks.map((s) => (<option key={s.symbol} value={s.symbol}>{s.symbol} — {s.name}</option>))}
             </select>
           </div>
@@ -2908,12 +3062,19 @@ function WatchlistsView(props: {
 
 function ResearchView(props: {
   t: (k: string) => string;
+  lang: Lang;
+  stocks: Stock[];
+  symbol: string;
+  onSymbolChange: (sym: string) => void;
+  loading: boolean;
+  sampleMode: boolean;
   theses: Thesis[];
   watchlists: Watchlist[];
   firedAlerts: FiredAlert[];
   paper: PaperState;
   onAskGenie: () => void;
   onOpenHealth: () => void;
+  onOpenResults: () => void;
   onOpenRisk: () => void;
   onOpenThesis: () => void;
   onOpenWatchlists: () => void;
@@ -2922,10 +3083,92 @@ function ResearchView(props: {
   const { t } = props;
   const wlCount = props.watchlists.reduce((a, w) => a + w.symbols.length, 0);
   const examples = ["researchExample1", "researchExample2", "researchExample3", "researchExample4", "researchExample5", "researchExample6"];
+  // Symbol card first (QA M1): the pre-selected stock's analysis leads
+  // the view. Exact match only — while it loads, the card shows that
+  // symbol loading, never another stock's numbers.
+  const stock = props.stocks.find((x) => x.symbol === props.symbol) ?? null;
+  const uni = findUniverse(props.symbol);
+  const symbolName = stock?.name ?? uni?.name ?? props.symbol;
 
   return (
     <div>
-      <h1 className="h4">{t("researchTitle")}</h1>
+      <section className="card mb-3 border-primary" data-testid="auri-research-symbol-card" aria-label={`${props.symbol} stock analysis`}>
+        <div className="card-body">
+          <div className="d-flex justify-content-between flex-wrap gap-2 align-items-start">
+            <div>
+              <h1 className="h4 mb-1">{props.symbol} — {symbolName}</h1>
+              <div className="small text-secondary">
+                Stock analysis{stock ? ` · ${stock.sector} · ${stock.group}` : ""}
+                {" · "}Prices delayed — free Yahoo data{props.sampleMode ? ", sample data" : ""}
+                {stock ? ` · ${t("asOf")} ${stock.dataAsOf || "—"}` : ""}
+              </div>
+            </div>
+            <div>
+              <label className="form-label small mb-1" htmlFor="research-pick">Pick a stock</label>
+              <select id="research-pick" className="form-select" style={{ minWidth: 240, minHeight: 44 }}
+                value={props.symbol} onChange={(e) => props.onSymbolChange(e.target.value)}
+                data-testid="auri-research-symbol-picker">
+                {!props.stocks.some((x) => x.symbol === props.symbol) && (
+                  <option value={props.symbol}>{props.symbol} — {symbolName}</option>
+                )}
+                {props.stocks.map((x) => (<option key={x.symbol} value={x.symbol}>{x.symbol} — {x.name}</option>))}
+              </select>
+            </div>
+          </div>
+          {!stock && (
+            <div className="alert alert-info mt-3 mb-0" data-testid="auri-research-symbol-loading" aria-busy={props.loading}>
+              {props.loading
+                ? `Loading ${props.symbol} stock analysis… its card fills in here as soon as its data arrives.`
+                : `${props.symbol} data could not be loaded from the free feed right now — pick another stock above, or ask Auri again in a moment.`}
+            </div>
+          )}
+          {stock && (
+            <div className="mt-3">
+              <div className="d-flex justify-content-between flex-wrap gap-2">
+                <div>
+                  <div className="h3 mb-0">{inr(stock.price)}</div>
+                  <div className={stock.changePct >= 0 ? "text-success small" : "text-danger small"}>
+                    {pct(stock.changePct)} · {t("delayedPrices")} · {t("asOf")} {stock.dataAsOf || "—"}
+                  </div>
+                </div>
+                <div className="text-end">
+                  <div className="small text-secondary">{t("score")}</div>
+                  <div className="h3 mb-0">{stock.score}/100</div>
+                </div>
+              </div>
+              <div className="mt-3">
+                <ScoreBar value={stock.momentum} label={t("momentum")} />
+                <ScoreBar value={stock.value} label={t("valueFactor")} />
+                <ScoreBar value={stock.quality} label={t("quality")} />
+                <ScoreBar value={stock.sdSetup} label={t("sdSetup")} />
+              </div>
+              <div className="row small mt-3">
+                <div className="col-6">{t("demandZone")}: {inr(stock.demandLow, 0)}–{inr(stock.demandHigh, 0)}</div>
+                <div className="col-6">{t("supplyZone")}: {inr(stock.supplyLow, 0)}–{inr(stock.supplyHigh, 0)}</div>
+                <div className="col-6">{t("rsi")}: {stock.rsi}</div>
+                <div className="col-6">ATR: {inr(stock.atr)}</div>
+                <div className="col-6">50-DMA: {inr(stock.sma50)}</div>
+                <div className="col-6">200-DMA: {stock.bars >= 200 ? inr(stock.sma200) : `${t("missingData")} (${t("barsUsed")}: ${stock.bars})`}</div>
+                <div className="col-6">{t("divYield")}: {stock.divYield ? `${stock.divYield}%` : t("missingData")}</div>
+                <div className="col-6">{t("mcap")}: {stock.marketCapCr ? mcapCr(stock.marketCapCr) : t("missingData")}</div>
+              </div>
+              <ExplanationBlock t={t} lang={props.lang} stock={stock} />
+              <div className="mt-3">
+                <div className="small fw-semibold mb-1">{t("flags")}</div>
+                {flagStock(stock).length ? <FlagChips flags={flagStock(stock)} /> : <span className="small text-secondary">{t("noFlags")}</span>}
+              </div>
+              {stock.sample && <div className="alert alert-info small mt-3 mb-0">{t("sampleData")}</div>}
+            </div>
+          )}
+          <div className="d-flex gap-2 flex-wrap mt-3">
+            <button className="btn btn-sm btn-outline-success" style={{ minHeight: 44 }} onClick={props.onOpenHealth}>{t("researchOpenHealth")} · {props.symbol}</button>
+            <button className="btn btn-sm btn-outline-success" style={{ minHeight: 44 }} onClick={props.onOpenResults}>Quarterly results · {props.symbol}</button>
+            <button className="btn btn-sm btn-outline-success" style={{ minHeight: 44 }} onClick={props.onOpenCompare}>{t("researchOpenCompare")}</button>
+          </div>
+          <p className="small text-secondary mt-3 mb-0">{t("disclaimerMain")}</p>
+        </div>
+      </section>
+      <h2 className="h5">{t("researchTitle")}</h2>
       <p className="text-secondary">{t("researchIntro")}</p>
       <Disclaimer text={t("disclaimerMain")} />
 
