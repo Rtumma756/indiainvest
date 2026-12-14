@@ -252,7 +252,7 @@ export function AuriLanding(props: {
 
       <main className="auri-landing-main">
         <AuriOwl mood={props.mood} />
-        <h1 className="auri-title">Hi, I&rsquo;m Auri.</h1>
+        <h1 className="auri-title">Hi, I&rsquo;m <span className="auri-title-accent">Auri.</span></h1>
         <p className="auri-subtitle">Your personal investment intelligence companion.</p>
         {/* Phone: this dock pins to the bottom (chat bar + sideways
             chips). Desktop: static centred column, exact vs reference. */}
@@ -271,6 +271,15 @@ export function AuriLanding(props: {
             ))}
           </div>
         </div>
+        {/* Premium Batch 2 trust strip (presentation only): every item
+            is an existing product truth — signals/research, paper-only,
+            never advice, NSE & BSE only. No new claim. */}
+        <ul className="auri-trust-strip" aria-label="How IndiaInvest works">
+          <li>Signals &amp; research</li>
+          <li>Paper trading only</li>
+          <li>Never investment advice</li>
+          <li>NSE &amp; BSE</li>
+        </ul>
       </main>
 
       <AuriFloatingBadge
