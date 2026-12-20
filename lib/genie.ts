@@ -182,9 +182,9 @@ function suggestAnswer(lang: Lang, ctx: GenieContext): string {
   const compareNote =
     ctx.compareSyms.length >= 2
       ? {
-          en: `You have ${ctx.compareSyms.join(", ")} in Compare — open Compare to see the 29-factor table and the suggested pick.`,
-          te: `మీరు ${ctx.compareSyms.join(", ")} ను పోలికలో ఉంచారు — 29 అంశాల పట్టిక, సూచించిన ఎంపిక చూడటానికి Compare తెరవండి.`,
-          gu: `તમે ${ctx.compareSyms.join(", ")} ને સરખામણીમાં રાખ્યા છે. 29 પરિબળોનું ટેબલ અને સૂચવેલી પસંદગી જોવા Compare ખોલો.`,
+          en: `You have ${ctx.compareSyms.join(", ")} in Compare — open Compare to see the 29-factor table and the highest-scoring match.`,
+          te: `మీరు ${ctx.compareSyms.join(", ")} ను పోలికలో ఉంచారు — 29 అంశాల పట్టిక, అత్యధిక స్కోరు ఉన్న స్టాక్‌ను చూడటానికి Compare తెరవండి.`,
+          gu: `તમે ${ctx.compareSyms.join(", ")} ને સરખામણીમાં રાખ્યા છે. 29 પરિબળોનું ટેબલ અને સૌથી વધુ સ્કોરવાળો શેર જોવા Compare ખોલો.`,
         }[lang]
       : {
           en: "To weigh a few names against each other, add 2 to 4 stocks to Compare.",
@@ -491,7 +491,7 @@ const INTENTS: Intent[] = [
       withDisclaimer(
         lang,
         fixed({
-          en: "Compare lets you place 2 to 4 stocks side by side on 29 factors. Tap '+ Compare' on any stock row, or 'Add to compare' in a stock's detail card, then tap 'Compare now'. The table highlights the best value in each row. The composite score blends value (30%), quality (25%), momentum (25%) and supply & demand (20%). The suggested pick is the highest score that also passes every check — cheap, growing, in an uptrend, its sector not falling, not in a supply zone, and RSI below 70. If no stock passes everything, the app says so honestly instead of picking one. Compare always pulls the latest data when it opens, and each column shows its as-of time.",
+          en: "Compare lets you place 2 to 4 stocks side by side on 29 factors. Tap '+ Compare' on any stock row, or 'Add to compare' in a stock's detail card, then tap 'Compare now'. The table highlights the best value in each row. The composite score blends value (30%), quality (25%), momentum (25%) and supply & demand (20%). The highlighted stock is simply the highest score that also passes every check — cheap, growing, in an uptrend, its sector not falling, not in a supply zone, and RSI below 70. It is a screening result for comparison, not a recommendation. If no stock passes everything, the app says so honestly instead of highlighting one. Compare always pulls the latest data when it opens, and each column shows its as-of time.",
           te: "పోలికలో 2 నుండి 4 స్టాక్‌లను 29 అంశాలపై పక్కపక్కనే చూడవచ్చు. ఏ స్టాక్ వరుసలోనైనా '+ పోలిక' నొక్కండి, లేదా స్టాక్ వివరాల్లో 'పోలికకు జోడించండి' నొక్కి, తర్వాత 'ఇప్పుడు పోల్చండి' నొక్కండి. ప్రతి వరుసలో ఉత్తమ విలువను హైలైట్ చేస్తారు. మొత్తం స్కోరులో విలువ (30%), నాణ్యత (25%), మొమెంటం (25%), సరఫరా & డిమాండ్ (20%) కలుస్తాయి. సూచించిన ఎంపిక అంటే అత్యధిక స్కోరు ఉన్నది, అది ప్రతి పరీక్షలోనూ పాస్ కావాలి — చౌకగా, పెరుగుతూ, పైకి వెళ్తున్న ధోరణిలో, దాని రంగం పడకుండా, సరఫరా జోన్‌లో లేకుండా, RSI 70 కంటే తక్కువగా ఉండాలి. ఏ స్టాక్ అన్ని పరీక్షలు పాస్ కాకపోతే, యాప్ నిజాయితీగా అదే చెబుతుంది. పోలిక తెరిచిన ప్రతిసారీ తాజా డేటా వస్తుంది, ప్రతి నిలువు వరుసలో సమయం కనిపిస్తుంది.",
           gu: "સરખામણીમાં 2 થી 4 શેરને 29 પરિબળો પર બાજુબાજુ જોઈ શકો છો. કોઈ શેરની લાઇનમાં '+ સરખામણી' દબાવો. અથવા શેરની વિગતોમાં 'સરખામણીમાં ઉમેરો' દબાવો, પછી 'હવે સરખાવો' દબાવો. દરેક લાઇનમાં સૌથી સારું મૂલ્ય અલગ દેખાય છે. કુલ સ્કોર આ રીતે બને છે. મૂલ્ય 30%, ગુણવત્તા 25%, મોમેન્ટમ 25%, સપ્લાય અને ડિમાન્ડ 20%. સૂચવેલી પસંદગી એ શેર છે જેનો સ્કોર સૌથી વધુ હોય અને જે દરેક તપાસમાં પાસ થાય. એટલે કે શેર સસ્તો હોય, વધતો હોય, ઉપર જતો હોય, તેનું ક્ષેત્ર ઘટતું ન હોય, તે સપ્લાય ઝોનમાં ન હોય અને RSI 70થી ઓછો હોય. કોઈ શેર બધી તપાસ પાસ ન કરે તો એપ એમ જ કહે છે, કોઈને પસંદ કરતી નથી. સરખામણી ખૂલે ત્યારે હંમેશા તાજો ડેટા આવે છે. દરેક કૉલમમાં સમય લખેલો હોય છે.",
         })(lang),
@@ -525,7 +525,7 @@ const INTENTS: Intent[] = [
       withDisclaimer(
         lang,
         fixed({
-          en: "Supply and demand zones are price ranges where buyers or sellers were strong before. A demand zone is a range near recent lows where buyers stepped in — the app looks for entries there. A supply zone is a range near recent highs where sellers stepped in — price often struggles there. On each stock you will see its demand zone, supply zone, and which zone the price is in now: demand, mid, or supply. Buying in a demand zone with a stop below it is the app's core setup.",
+          en: "Supply and demand zones are price ranges where buyers or sellers were strong before. A demand zone is a range near recent lows where buyers stepped in — the app looks for entries there. A supply zone is a range near recent highs where sellers stepped in — price often struggles there. On each stock you will see its demand zone, supply zone, and which zone the price is in now: demand, mid, or supply. The screen flags stocks sitting in a demand zone, with a screening stop level below it — a setup to research on paper, not an instruction to buy.",
           te: "సరఫరా మరియు డిమాండ్ జోన్‌లు అంటే ఇంతకు ముందు కొనుగోలుదారులు లేదా అమ్మకందారులు బలంగా ఉన్న ధరల పరిధులు. డిమాండ్ జోన్ అంటే ఇటీవలి కనిష్ఠాల దగ్గర కొనుగోలుదారులు వచ్చిన పరిధి — యాప్ అక్కడ ఎంట్రీలు వెతుకుతుంది. సరఫరా జోన్ అంటే ఇటీవలి గరిష్ఠాల దగ్గర అమ్మకందారులు వచ్చిన పరిధి — ధర అక్కడ తరచూ ఇబ్బంది పడుతుంది. ప్రతి స్టాక్‌లో దాని డిమాండ్ జోన్, సరఫరా జోన్, ప్రస్తుత ధర ఏ జోన్‌లో ఉందో (డిమాండ్, మధ్య, సరఫరా) కనిపిస్తుంది. డిమాండ్ జోన్‌లో కొని, దాని కింద స్టాప్ పెట్టడం యాప్ ప్రధాన సెటప్.",
           gu: "સપ્લાય અને ડિમાન્ડ ઝોન એટલે એવી કિંમતની રેન્જ જ્યાં પહેલાં ખરીદદારો કે વેચનારાઓ મજબૂત હતા. ડિમાન્ડ ઝોન એટલે તાજેતરના નીચા ભાવ પાસે ખરીદદારો આવ્યા હોય તેવી રેન્જ. એપ ત્યાં એન્ટ્રી શોધે છે. સપ્લાય ઝોન એટલે તાજેતરના ઊંચા ભાવ પાસે વેચનારાઓ આવ્યા હોય તેવી રેન્જ. ભાવ ત્યાં ઘણીવાર અટકે છે. દરેક શેરમાં તેનો ડિમાન્ડ ઝોન, સપ્લાય ઝોન અને હાલનો ભાવ કયા ઝોનમાં છે તે દેખાય છે. ડિમાન્ડ ઝોનમાં ખરીદીને તેની નીચે સ્ટોપ મૂકવો એ એપનો મુખ્ય સેટઅપ છે.",
         })(lang),

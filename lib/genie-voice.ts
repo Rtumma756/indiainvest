@@ -1,0 +1,204 @@
+/**
+ * Genie voice platform helpers (Dec 20, 2026 iOS Safari audit).
+ *
+ * Implements the standing iOS voice rules (~/AGENTS.md, Dec 1):
+ *  - recognition.start() only from a user gesture on iOS; a timer
+ *    restart refusal (not-allowed) must NEVER be reported as a
+ *    blocked mic — it maps to "tap the mic" instead.
+ *  - iOS is push-to-talk (continuous ignored); desktop keeps
+ *    continuous + auto-restart (handled in components/Genie.tsx).
+ *  - prime the mic with getUserMedia before recognition.start()
+ *    (iOS 18 grant-abort), from the same user gesture.
+ *  - plain-language errors: mic blocked -> site-settings guidance,
+ *    no connection -> check Wi-Fi/data.
+ *  - 15s watchdog for the silent hang (no result/error/end),
+ *    e.g. after audio playback (WebKit bug 321436).
+ *  - on-device diagnostics: a capped localStorage event log +
+ *    console hook, so the next phone failure leaves evidence.
+ *    PRIVACY: event names and error codes only — never transcript
+ *    text, never anything the user said (Talk stays ephemeral).
+ *
+ * There is no MediaRecorder voice-note feature in this app, so the
+ * recorder rules (audio/mp4 on iOS, IndexedDB blobs, 2:00 cap) do
+ * not apply here; if recording is ever added it must follow them.
+ */
+
+/** Silent-hang watchdog: recognition started but produced no
+ *  result, error or end within this window -> recover visibly. */
+export const RECOGNITION_WATCHDOG_MS = 15_000;
+
+/** Diagnostics log: localStorage key + cap. */
+export const VOICE_DIAG_KEY = "indiainvest-genie-diagnostics-v1";
+export const VOICE_DIAG_MAX = 100;
+
+export function isIOSWebKitEnv(
+  userAgent: string,
+  platform: string,
+  maxTouchPoints: number,
+): boolean {
+  return (
+    /iPhone|iPad|iPod/.test(userAgent) ||
+    (platform === "MacIntel" && maxTouchPoints > 1)
+  );
+}
+
+export function isIOSWebKit(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return isIOSWebKitEnv(
+    navigator.userAgent,
+    navigator.platform,
+    navigator.maxTouchPoints,
+  );
+}
+
+export type RecognitionNoteKind =
+  | "ignore"
+  | "micDenied"
+  | "langNotSupported"
+  | "network"
+  | "micUnavailable"
+  | "stopped"
+  | "retry";
+
+export interface RecognitionErrorMapping {
+  note: RecognitionNoteKind;
+  /** Terminal: stop auto-retrying until the user taps the mic. */
+  terminal: boolean;
+}
+
+/**
+ * Map a SpeechRecognition error to a plain-language note.
+ * `fromGesture` = this listening pass was started directly from a
+ * user tap. On iOS a not-allowed from a non-gesture start is the
+ * platform refusing a timer restart, NOT a blocked mic.
+ */
+export function mapRecognitionError(
+  error: string,
+  opts: { ios: boolean; fromGesture: boolean },
+): RecognitionErrorMapping {
+  switch (error) {
+    case "aborted":
+      return { note: "ignore", terminal: false }; // our own Stop/End
+    case "not-allowed":
+    case "service-not-allowed":
+      if (opts.ios && !opts.fromGesture) {
+        return { note: "stopped", terminal: true }; // tap the mic
+      }
+      return { note: "micDenied", terminal: true };
+    case "language-not-supported":
+      return { note: "langNotSupported", terminal: true };
+    case "network":
+      return { note: "network", terminal: false };
+    case "audio-capture":
+      return { note: "micUnavailable", terminal: true };
+    case "no-speech":
+    default:
+      return { note: "retry", terminal: false };
+  }
+}
+
+export type PrimeMicResult = "granted" | "denied" | "unavailable";
+
+/**
+ * Prime the mic with getUserMedia (iOS 18 grant-abort workaround):
+ * request, then immediately stop the tracks — recognition (or the
+ * Live session) opens its own capture afterwards with the grant
+ * already in place. Call from the user gesture that starts Talk.
+ */
+export async function primeMic(): Promise<PrimeMicResult> {
+  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+    return "unavailable";
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    for (const track of stream.getTracks()) track.stop();
+    return "granted";
+  } catch (e) {
+    const name = e instanceof Error ? e.name : "";
+    return name === "NotAllowedError" || name === "SecurityError"
+      ? "denied"
+      : "unavailable";
+  }
+}
+
+/** True while a user gesture's transient activation is live (when
+ *  the browser exposes it). Async voice starts must not prompt for
+ *  the mic outside a gesture on iOS. */
+export function userActivationActive(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = (navigator as unknown as { userActivation?: { isActive?: boolean } })
+    .userActivation;
+  // No API (older Safari): assume the caller is gesture-proximate;
+  // callers still gate iOS recognition starts on explicit taps.
+  return ua ? ua.isActive === true : true;
+}
+
+/* ---------------- diagnostics (no speech content, ever) ---------------- */
+
+export interface VoiceDiagEvent {
+  t: number;
+  event: string;
+  detail?: string;
+}
+
+/** Details are error codes / state names only. Strip anything that
+ *  could carry user content: keep a short token alphabet. */
+export function sanitizeDiagDetail(detail: string | undefined): string | undefined {
+  if (!detail) return undefined;
+  const clean = detail.replace(/[^a-zA-Z0-9._:/-]/g, "").slice(0, 64);
+  return clean || undefined;
+}
+
+export function appendDiagEvent(
+  existing: VoiceDiagEvent[],
+  event: string,
+  detail?: string,
+  now: number = Date.now(),
+): VoiceDiagEvent[] {
+  const next = [
+    ...existing,
+    { t: now, event, detail: sanitizeDiagDetail(detail) },
+  ];
+  return next.slice(-VOICE_DIAG_MAX);
+}
+
+export function readVoiceDiag(): VoiceDiagEvent[] {
+  try {
+    const raw = window.localStorage.getItem(VOICE_DIAG_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(parsed) ? (parsed as VoiceDiagEvent[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Record one diagnostics event + expose the console hook
+ *  `__GENIE_DIAGNOSTICS__()` so a phone failure can be read back. */
+export function logVoiceDiag(event: string, detail?: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const next = appendDiagEvent(readVoiceDiag(), event, detail);
+    window.localStorage.setItem(VOICE_DIAG_KEY, JSON.stringify(next));
+    (window as unknown as { __GENIE_DIAGNOSTICS__?: () => VoiceDiagEvent[] })
+      .__GENIE_DIAGNOSTICS__ = readVoiceDiag;
+  } catch {
+    /* storage full/blocked — diagnostics must never break Talk */
+  }
+}
+
+/* ---------------- stale-tab detection ---------------- */
+
+/** A fetched /version.json build that differs from the build baked
+ *  into this tab means the tab is running old JS. Missing/blank
+ *  values never count as stale (offline, old deploy without file). */
+export function isStaleBuild(
+  embeddedBuild: string,
+  fetchedBuild: unknown,
+): boolean {
+  return (
+    typeof fetchedBuild === "string" &&
+    fetchedBuild.length > 0 &&
+    embeddedBuild.length > 0 &&
+    fetchedBuild !== embeddedBuild
+  );
+}

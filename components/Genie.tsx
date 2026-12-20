@@ -90,6 +90,14 @@ import {
 } from "../lib/genie-live";
 import { LANGS, translate, type Lang } from "../lib/i18n";
 import {
+  isIOSWebKit,
+  logVoiceDiag,
+  mapRecognitionError,
+  primeMic,
+  RECOGNITION_WATCHDOG_MS,
+  userActivationActive,
+} from "../lib/genie-voice";
+import {
   deriveAnswerLinks,
   summarizeReply,
   type AnswerLink,
@@ -185,17 +193,11 @@ function getRecognitionCtor(): RecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-/** iOS WebKit (Dec 12 addendum, standing iOS voice rule): recognition
- *  .start() is only honoured from a user gesture and `continuous` is
- *  ignored — so on iOS Talk is push-to-talk (one tap = one utterance)
- *  and a timer must never restart recognition or report the refusal
- *  as a blocked mic. Desktop keeps continuous + auto-restart. The
- *  native Capacitor speech plugin replaces this in the app build. */
-function isIOSWebKit(): boolean {
-  if (typeof navigator === "undefined") return false;
-  return /iPhone|iPad|iPod/.test(navigator.userAgent)
-    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-}
+/* iOS WebKit detection, error mapping, mic priming, the 15s
+ * silent-hang watchdog and diagnostics live in lib/genie-voice.ts
+ * (Dec 20, 2026 audit vs the standing iOS voice rules): iOS Talk is
+ * push-to-talk, recognition.start() only from a user gesture, a
+ * timer-restart refusal is never reported as a blocked mic. */
 
 /**
  * Voices load async — on iOS getVoices() is often empty on the first
@@ -250,7 +252,10 @@ type TalkNoteKey =
   | "cloudVoiceUnavailable"
   | "fallbackNoKey"
   | "fallbackRateLimited"
-  | "fallbackFailed";
+  | "fallbackFailed"
+  | "network"
+  | "micUnavailable"
+  | "fallbackTapMic";
 const TALK_NOTE_KEYS: Record<TalkNoteKey, string> = {
   micDenied: "genieMicDenied",
   langNotSupported: "genieLangNotSupported",
@@ -261,6 +266,9 @@ const TALK_NOTE_KEYS: Record<TalkNoteKey, string> = {
   fallbackNoKey: "genieLiveFallbackNoKey",
   fallbackRateLimited: "genieLiveFallbackRateLimited",
   fallbackFailed: "genieLiveFallbackFailed",
+  network: "genieNetworkError",
+  micUnavailable: "genieMicUnavailable",
+  fallbackTapMic: "genieFallbackTapMic",
 };
 
 /** Native name of a language, for the "{lang}" slot in the no-voice note. */
@@ -406,6 +414,14 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
   const speakTokenRef = useRef(0);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 15s silent-hang watchdog for one recognition pass (iOS rule). */
+  const watchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** True while an iOS mic-prime + recognition start is in flight,
+   *  so a double tap cannot start two passes. */
+  const startingRef = useRef(false);
+  /** Whether the current recognition pass was started from a user
+   *  tap — decides how a not-allowed error is reported on iOS. */
+  const startFromGestureRef = useRef(false);
   const finalRef = useRef("");
   const interimRef = useRef("");
   const heardRef = useRef(false);
@@ -859,7 +875,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
         /* ignore */
       }
     }
-    for (const ref of [timerRef, speakTimerRef, silenceTimerRef, restartTimerRef]) {
+    for (const ref of [timerRef, speakTimerRef, silenceTimerRef, restartTimerRef, watchdogRef]) {
       if (ref.current) {
         clearTimeout(ref.current);
         ref.current = null;
@@ -1144,12 +1160,54 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     }, 450);
   }
 
-  /** Start one listening pass in Talk mode. Recognition is paused while Genie speaks. */
-  function startListening() {
+  function clearWatchdog() {
+    if (watchdogRef.current) {
+      clearTimeout(watchdogRef.current);
+      watchdogRef.current = null;
+    }
+  }
+
+  /** Start one listening pass in Talk mode. Recognition is paused
+   *  while Genie speaks. `fromGesture` must be true only when this
+   *  call comes directly from a mic tap: on iOS recognition.start()
+   *  is honoured only from a user gesture, and the mic is primed
+   *  with getUserMedia first (iOS 18 grant-abort). A non-gesture
+   *  start on iOS never reaches recognition at all — it asks for a
+   *  mic tap instead (push-to-talk), in plain words. */
+  function startListening(opts?: { fromGesture?: boolean }) {
     if (textOnlyRef.current) return; // mic only on a mic tap (QA M2)
-    if (recognitionRef.current) return;
+    if (recognitionRef.current || startingRef.current) return;
     if (micDeniedRef.current) return;
     if (langUnsupportedRef.current) return;
+    const fromGesture = opts?.fromGesture === true;
+    if (isIOSWebKit() && !fromGesture) {
+      logVoiceDiag("rec.start.blocked-non-gesture");
+      setTalkNote({ key: "stopped" });
+      return;
+    }
+    if (isIOSWebKit() && fromGesture) {
+      startingRef.current = true;
+      void primeMic().then((result) => {
+        startingRef.current = false;
+        logVoiceDiag("mic.prime", result);
+        if (result === "denied") {
+          micDeniedRef.current = true;
+          setMicDenied(true);
+          emitAuriEvent({ type: "warning", kind: "mic-denied" });
+          if (!stickyNoteRef.current) setTalkNote({ key: "micDenied" });
+          return;
+        }
+        startRecognitionPass(true);
+      });
+      return;
+    }
+    startRecognitionPass(fromGesture);
+  }
+
+  function startRecognitionPass(fromGesture: boolean) {
+    if (textOnlyRef.current || recognitionRef.current) return;
+    if (micDeniedRef.current || langUnsupportedRef.current) return;
+    startFromGestureRef.current = fromGesture;
     const Ctor = getRecognitionCtor();
     if (!Ctor) {
       talkUnsupportedRef.current = true;
@@ -1177,6 +1235,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     // live again.
     if (!stickyNoteRef.current) setTalkNote(null);
     rec.onresult = (e) => {
+      clearWatchdog(); // speech arrived — no silent hang
       let newFinal = "";
       let newInterim = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -1202,13 +1261,18 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       }
     };
     rec.onerror = (e) => {
+      clearWatchdog();
       recognitionRef.current = null;
       setListening(false);
-      if (e.error === "aborted") return; // our own Stop/End — stay silent
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      const mapped = mapRecognitionError(e.error, {
+        ios: isIOSWebKit(),
+        fromGesture: startFromGestureRef.current,
+      });
+      logVoiceDiag("rec.error", `${e.error}:${mapped.note}`);
+      if (mapped.note === "ignore") return; // our own Stop/End
+      if (mapped.note === "micDenied") {
         micDeniedRef.current = true;
         setMicDenied(true);
-        // AURI (Phase 2): the mic really was denied — warning one-shot.
         emitAuriEvent({ type: "warning", kind: "mic-denied" });
         // A sticky fallback notice (Live failed, Talk is on the browser
         // voice) must survive: the status line already says the mic is
@@ -1216,7 +1280,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
         if (!stickyNoteRef.current) setTalkNote({ key: "micDenied" });
         return;
       }
-      if (e.error === "language-not-supported") {
+      if (mapped.note === "langNotSupported") {
         // The phone cannot recognise this language (seen on iPhone in
         // Telugu/Gujarati) — say so plainly in that language and offer
         // Talk in English instead of retrying a dead end.
@@ -1225,20 +1289,26 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
         setTalkNote({ key: "langNotSupported" });
         return;
       }
-      // no-speech / network / audio-capture: keep Talk alive, retry —
-      // but only while the retry budget lasts. Once it is spent Talk
-      // has stopped, so the note must say that instead of "listening
-      // again", which would be untrue. Tapping the mic retries with a
-      // fresh budget (the mic handler resets the error count).
+      if (mapped.terminal) {
+        // stopped (iOS non-gesture refusal — tap the mic, never
+        // "mic denied") or micUnavailable (audio-capture).
+        setTalkNote({ key: mapped.note === "micUnavailable" ? "micUnavailable" : "stopped" });
+        return;
+      }
+      // network / no-speech: plain words, keep Talk alive within the
+      // retry budget. Once spent, say Talk stopped instead of
+      // "listening again", which would be untrue. Tapping the mic
+      // retries with a fresh budget.
       errCountRef.current += 1;
       if (errCountRef.current < MAX_AUTO_RETRIES) {
-        setTalkNote({ key: "retry" });
+        setTalkNote({ key: mapped.note === "network" ? "network" : "retry" });
         scheduleRestart(1000);
       } else {
-        setTalkNote({ key: "stopped" });
+        setTalkNote({ key: mapped.note === "network" ? "network" : "stopped" });
       }
     };
     rec.onend = () => {
+      clearWatchdog();
       recognitionRef.current = null;
       setListening(false);
       // Chrome ends recognition on its own — restart while Talk is active,
@@ -1261,6 +1331,29 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     };
     try {
       rec.start();
+      logVoiceDiag("rec.start", fromGesture ? "gesture" : "auto");
+      // 15s watchdog: if recognition silently hangs (no result,
+      // error or end — seen after audio playback, WebKit 321436),
+      // recover visibly instead of sitting on "Listening…" forever.
+      clearWatchdog();
+      watchdogRef.current = setTimeout(() => {
+        watchdogRef.current = null;
+        if (recognitionRef.current !== rec) return;
+        logVoiceDiag("rec.watchdog");
+        recognitionRef.current = null;
+        rec.onresult = null;
+        rec.onerror = null;
+        rec.onend = null;
+        try { rec.abort(); } catch { /* already stopped */ }
+        setListening(false);
+        errCountRef.current += 1;
+        if (!isIOSWebKit() && errCountRef.current < MAX_AUTO_RETRIES) {
+          setTalkNote({ key: "retry" });
+          scheduleRestart(1000);
+        } else {
+          setTalkNote({ key: "stopped" });
+        }
+      }, RECOGNITION_WATCHDOG_MS);
     } catch {
       recognitionRef.current = null;
       setListening(false);
@@ -1278,6 +1371,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
 
   /** Silence ended the user's turn: send what was heard to Genie. */
   function finalizeTurn() {
+    clearWatchdog();
     if (silenceTimerRef.current) {
       clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = null;
@@ -1397,8 +1491,13 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     // a while and it still comes back when that detour ends.
     stickyNoteRef.current = true;
     liveFallbackRef.current = noteKey;
-    setTalkNote({ key: noteKey });
-    if (getRecognitionCtor()) {
+    logVoiceDiag("live.failure", kind);
+    if (getRecognitionCtor() && isIOSWebKit()) {
+      // iOS: recognition.start() outside a user gesture is refused
+      // and was misreported as a blocked mic. Wait for a mic tap.
+      setTalkNote({ key: "fallbackTapMic" });
+    } else if (getRecognitionCtor()) {
+      setTalkNote({ key: noteKey });
       startListening();
     } else {
       talkUnsupportedRef.current = true;
@@ -1674,6 +1773,14 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
    * session is seeded with the headlines. */
   function enterTalk() {
     if (liveSessionRef.current) return; // already in a Live session
+    // Prime the mic NOW, while the tap's user activation is live:
+    // the Live session's getUserMedia happens after async news +
+    // token fetches, by which time iOS may refuse the prompt and
+    // the failure looks like a denied mic. Priming grants first.
+    if (userActivationActive()) {
+      void primeMic().then((result) => logVoiceDiag("mic.prime.enter", result));
+    }
+    logVoiceDiag("talk.enter");
     setTextOnlyMode(false); // entering Talk is a deliberate voice entry
     cancelSpeech();
     liveFailedRef.current = false;
@@ -1929,7 +2036,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
                   setTextError(null);
                   pushTalkMsg("genie", t("genieGreeting"), langRef.current);
                   if (talkEngineRef.current === "browser" && !micDeniedRef.current && !langUnsupportedRef.current) {
-                    startListening();
+                    startListening({ fromGesture: true });
                   }
                 }}
                 aria-label={t("genieClear")}
@@ -2059,7 +2166,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
                       if (talkEngineRef.current === "live") {
                         startLiveTalk();
                       } else {
-                        startListening();
+                        startListening({ fromGesture: true });
                       }
                       return;
                     }
@@ -2075,7 +2182,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
                       talkUnsupportedRef.current = false;
                       setTalkUnsupported(false);
                       errCountRef.current = 0;
-                      startListening();
+                      startListening({ fromGesture: true });
                       return;
                     }
                     if (talkEngineRef.current === "live") {
@@ -2088,7 +2195,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
                     // on the very next error with no retries at all.
                     if (!listening) {
                       errCountRef.current = 0;
-                      startListening();
+                      startListening({ fromGesture: true });
                     }
                   }}
                   aria-label={talkStatus}
@@ -2100,7 +2207,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
                 </button>
                 </div>
                 <div className="genie-transcript" data-testid="genie-transcript">
-                  {liveTranscript ? `“${liveTranscript}”` : " "}
+                  {liveTranscript ? `${t("genieHeard")}: “${liveTranscript}”` : " "}
                 </div>
                 {talkNoteText && !talkUnsupported && (
                   <div className="genie-talk-note" data-testid="genie-talk-note">

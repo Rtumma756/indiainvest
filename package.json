@@ -31,7 +31,8 @@
     "cap:ios": "npx cap open ios",
     "cap:android": "npx cap open android",
     "cap:doctor": "npx cap doctor",
-    "test:auri-intent": "node scripts/auri-intent.test.mjs"
+    "test:auri-intent": "node scripts/auri-intent.test.mjs",
+    "test:genie-voice": "node scripts/genie-voice.test.mjs"
   },
   "version": "1.0.0"
 }

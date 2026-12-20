@@ -144,11 +144,42 @@ check(
   ["genie-sheet", "genie-drag-handle", "genie-orb-waves", "genie-sheet-chips",
    "genie-chip-watch", "genie-chip-sectors", "genie-chip-gtt", "genie-chip-paper",
    "genie-sheet-footer", "sendChipPrompt"].every((d) => genieTsx.includes(d)) &&
-    read("lib/i18n.ts").includes("Hello! I'm Genie, your IndiaInvest assistant. Ask me about signals, paper trading, sectors, or GTT orders. What would you like to explore today?") &&
+    read("lib/i18n.ts").includes("Hello! I'm Genie, your IndiaInvest assistant. Ask me about signals, paper trading, sectors, or GTT paper triggers. Signals are screening results, not advice. What would you like to explore today?") &&
     read("app/globals.css").includes(".genie-sheet"),
   "voice bottom sheet matches the Dec 12 reference; chips feed the existing prompt pipeline",
 );
 check("genie-session-cap", genieLive.includes("LIVE_MAX_SESSION_MS"));
+
+// iOS Safari voice rules (Dec 20, 2026 audit vs ~/AGENTS.md):
+// gesture-only recognition start, mic priming, 15s watchdog, plain
+// errors, Heard interim, diagnostics without speech content,
+// stale-tab banner, no MediaRecorder (recorder rules N/A).
+const genieVoice = read("lib/genie-voice.ts");
+check("ios-voice-lib", genieVoice.includes("RECOGNITION_WATCHDOG_MS = 15_000") &&
+  genieVoice.includes("primeMic") && genieVoice.includes("mapRecognitionError") &&
+  genieVoice.includes("__GENIE_DIAGNOSTICS__"));
+check("ios-gesture-only-start", genieTsx.includes("rec.start.blocked-non-gesture") &&
+  genieTsx.includes("startListening({ fromGesture: true })") &&
+  genieTsx.includes("fallbackTapMic"));
+check("ios-mic-priming", genieTsx.includes("primeMic()") && genieTsx.includes("mic.prime.enter"));
+check("ios-watchdog", genieTsx.includes("rec.watchdog") && genieTsx.includes("RECOGNITION_WATCHDOG_MS"));
+check("ios-plain-errors", ["genieNetworkError", "genieMicUnavailable", "genieHeard"].every((k) => count("lib/i18n.ts", k) >= 3),
+  "new voice strings must exist in EN+TE+GU");
+check("ios-heard-interim", genieTsx.includes('t("genieHeard")'));
+check("no-media-recorder", !genieTsx.includes("MediaRecorder") && !genieLive.includes("MediaRecorder"),
+  "no voice-note recorder exists; if added it must follow the iOS recorder rules");
+check("stale-tab-banner", read("app/layout.tsx").includes("StaleTabBanner") &&
+  read("components/StaleTabBanner.tsx").includes("version.json"));
+check("build-version-sync", (() => {
+  const m = read("lib/build-version.ts").match(/BUILD_ID = "([^"]+)"/);
+  const v = JSON.parse(read("public/version.json"));
+  return !!m && m[1] === v.build;
+})(), "lib/build-version.ts and public/version.json must bump together");
+// SEBI wording (Dec 20): no suggested-pick / buy-signal phrasing in UI copy.
+check("sebi-no-suggested-pick", !i18n.includes("Suggested by the screen") &&
+  !i18n.includes("suggested pick") && !genie.includes("suggested pick"));
+check("sebi-no-buy-signals-copy", !i18n.includes("No buy signals") &&
+  !i18n.includes("Buy setup") && i18n.includes("screening only, not a recommendation"));
 check(
   "genie-grounded",
   genieLive.includes("never invent them") || genieLive.includes("If the fundamentals are not loaded"),
@@ -373,8 +404,8 @@ check("auri-no-nav-chrome",
   "no sidebar/mobile-nav/sub-nav/modules menu may render");
 check("auri-landing-exact",
   read("components/AuriShell.tsx").includes("Hi, I") &&
-  read("components/AuriShell.tsx").includes("Your personal investment intelligence companion.") &&
-  read("components/AuriShell.tsx").includes("Ask me anything about investing...") &&
+  read("components/AuriShell.tsx").includes("Your market-screening companion — signals and paper trading only, never advice.") &&
+  read("components/AuriShell.tsx").includes("Ask about signals, sectors or paper trading...") &&
   read("lib/auri-intent.ts").includes('"Market intelligence"') &&
   read("lib/auri-intent.ts").includes('"Financial insights"'),
   "landing must carry the reference headline, ask bar and four pills");
@@ -650,7 +681,7 @@ if (SKIP_LIVE) {
   };
 
   await liveCheck("live-homepage-200", `${BASE_URL}/`, (b) => b.length > 1000 && b.includes("IndiaInvest"));
-  await liveCheck("live-auri-landing", `${BASE_URL}/`, (b) => b.includes("Auri") && b.includes("Ask me anything about investing"), "root must render the single Auri page");
+  await liveCheck("live-auri-landing", `${BASE_URL}/`, (b) => b.includes("Auri") && b.includes("Ask about signals, sectors or paper trading"), "root must render the single Auri page");
   await liveCheck("live-app-200", `${BASE_URL}/app`, (b) => b.length > 1000 && b.includes("IndiaInvest"), "the app itself must load at /app");
   await liveCheck("live-deeplink-results-tcs", `${BASE_URL}/app?view=results&symbol=TCS`, (b) => b.length > 1000 && b.includes("IndiaInvest"), "deep link to Results · TCS must load");
   await liveCheck("live-deeplink-backtest-tcs", `${BASE_URL}/app?view=backtest&symbol=TCS`, (b) => b.length > 1000 && b.includes("IndiaInvest"), "deep link to Backtest · TCS must load");

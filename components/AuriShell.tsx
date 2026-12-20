@@ -146,8 +146,8 @@ export function AuriAskBar(props: {
           value={props.listening && props.interim ? props.interim : value}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
-          placeholder="Ask me anything about investing..."
-          aria-label="Ask Auri anything about investing"
+          placeholder="Ask about signals, sectors or paper trading..."
+          aria-label="Ask Auri about signals, sectors or paper trading"
           data-testid="auri-ask-input" autoComplete="off" enterKeyHint="send"
         />
         <button
@@ -166,7 +166,7 @@ export function AuriAskBar(props: {
       </div>
       {props.listening && (
         <div className="auri-listening-note" role="status">
-          Listening{props.interim ? `: “${props.interim}”` : "… speak now"}
+          {props.interim ? `Heard: “${props.interim}”` : "Listening… speak now"}
         </div>
       )}
     </div>
@@ -253,7 +253,7 @@ export function AuriLanding(props: {
       <main className="auri-landing-main">
         <AuriOwl mood={props.mood} />
         <h1 className="auri-title">Hi, I&rsquo;m <span className="auri-title-accent">Auri.</span></h1>
-        <p className="auri-subtitle">Your personal investment intelligence companion.</p>
+        <p className="auri-subtitle">Your market-screening companion — signals and paper trading only, never advice.</p>
         {/* Phone: this dock pins to the bottom (chat bar + sideways
             chips). Desktop: static centred column, exact vs reference. */}
         <div className="auri-landing-dock" data-testid="auri-landing-dock">

@@ -6,7 +6,7 @@
  * confluence check. The "suggested" pick is the highest composite score
  * among stocks that meet EVERY confluence check — a screening result,
  * never a recommendation. If no stock meets every check, there is no
- * suggested pick.
+ * highest-scoring match.
  *
  * Data honesty: this module only uses what the free feed actually
  * provides (daily OHLCV bars + chart meta + the four index quotes).
@@ -297,7 +297,7 @@ export function factorCell(def: FactorDef, cs: CompareStats): FactorCell {
   }
 }
 
-/** The suggested pick: highest composite among stocks meeting every confluence check. null when none qualifies — the UI then shows no pick, only the scores. */
+/** The highest-scoring match: highest composite among stocks meeting every confluence check. null when none qualifies — the UI then shows no pick, only the scores. */
 export function suggestPick(stats: CompareStats[]): CompareStats | null {
   const eligible = stats.filter((cs) => cs.allConfluence);
   if (!eligible.length) return null;

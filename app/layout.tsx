@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "bootstrap/dist/css/bootstrap.min.css";
 import "./design-system.css";
 import "./globals.css";
+import StaleTabBanner from "../components/StaleTabBanner";
 
 export const metadata: Metadata = {
   title: "IndiaInvest — Indian Stock Analysis & Flags (Paper Trading)",
@@ -20,7 +21,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           }}
         />
       </head>
-      <body>{children}</body>
+      <body>{children}<StaleTabBanner /></body>
     </html>
   );
 }
