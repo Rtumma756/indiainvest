@@ -21,6 +21,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AURI_PILLS, sipFutureValue, type SipParams } from "../lib/auri-intent";
+import { useLang } from "./LanguageProvider";
 
 export type AuriMood = "idle" | "listening" | "thinking" | "speaking";
 
@@ -121,6 +122,7 @@ export function AuriAskBar(props: {
   inputRef?: React.RefObject<HTMLInputElement | null>;
   id?: string;
 }) {
+  const { t } = useLang();
   const [value, setValue] = useState("");
   const localRef = useRef<HTMLInputElement>(null);
   const ref = props.inputRef ?? localRef;
@@ -166,7 +168,7 @@ export function AuriAskBar(props: {
       </div>
       {props.listening && (
         <div className="auri-listening-note" role="status">
-          {props.interim ? `Heard: “${props.interim}”` : "Listening… speak now"}
+          {props.interim ? `${t("genieHeard")}: “${props.interim}”` : t("genieListening")}
         </div>
       )}
     </div>

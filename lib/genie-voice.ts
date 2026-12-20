@@ -54,6 +54,7 @@ export function isIOSWebKit(): boolean {
 export type RecognitionNoteKind =
   | "ignore"
   | "micDenied"
+  | "gestureExpired"
   | "langNotSupported"
   | "network"
   | "micUnavailable"
@@ -67,6 +68,80 @@ export interface RecognitionErrorMapping {
 }
 
 /**
+ * Session-generation guard (QA HIGH, Dec 20 fix round): every async
+ * voice start (news fetch, mic prime, restart/language timers, Live
+ * callbacks, cloud-TTS fetch) captures the session generation when
+ * it begins. End/close/restart/language-switch bump the generation,
+ * so a continuation that resolves afterwards is stale and must not
+ * start the mic, a Live session, or playback — even if a new panel
+ * session has since opened (open alone cannot tell them apart).
+ */
+export function isSessionCurrent(
+  capturedGeneration: number,
+  currentGeneration: number,
+  open: boolean,
+): boolean {
+  return open && capturedGeneration === currentGeneration;
+}
+
+export type RestartAction = "preserve-note" | "tap-mic" | "restart" | "none";
+
+/**
+ * What a recognition restart request may do (QA HIGH, Dec 20 fix
+ * round). On iOS a restart cannot start recognition (no gesture),
+ * so it normally asks for a mic tap — but it must NEVER overwrite a
+ * just-set no-connection note: in airplane mode the network error
+ * sets that note, then scheduleRestart/onend fired and replaced it
+ * with "tap the mic", hiding the actual problem. The network note
+ * stays until the user taps the mic again (its own instruction).
+ * With speech already heard, the silence timer finalizes the turn,
+ * so a restart request does nothing.
+ */
+export function restartAction(opts: {
+  ios: boolean;
+  hasSpeech: boolean;
+  networkNoteShowing: boolean;
+}): RestartAction {
+  if (!opts.ios) return "restart";
+  if (opts.networkNoteShowing) return "preserve-note";
+  if (opts.hasSpeech) return "none";
+  return "tap-mic";
+}
+
+/** A mic prime that took at least this long (e.g. the user read the
+ *  permission prompt before tapping Allow) has almost certainly
+ *  outlived the tap's transient activation on iOS. */
+export const PRIME_GESTURE_EXPIRY_MS = 1_000;
+
+/**
+ * Gesture-expiry vs true mic denial (QA MEDIUM, Dec 20 fix round).
+ * The iOS tap path awaits primeMic() before recognition.start(), so
+ * a slow Allow means start() runs outside the gesture and iOS
+ * refuses with not-allowed — which used to be reported as a blocked
+ * mic. The code can tell them apart as far as the platform allows:
+ *  - prime resolved "granted": permission is proven granted, so a
+ *    following not-allowed is the gesture refusal, never a denial.
+ *  - prime "unavailable" after a long wait: the prompt/grant path
+ *    consumed the gesture — tap again, don't blame the mic setting.
+ *  - prime "unavailable" quickly, or no prime at all (desktop):
+ *    no evidence of expiry — a not-allowed stays a true denial.
+ *  - prime "denied" never reaches recognition at all.
+ */
+export function isGestureExpiryLikely(opts: {
+  ios: boolean;
+  fromGesture: boolean;
+  primeResult?: PrimeMicResult;
+  primeElapsedMs?: number;
+}): boolean {
+  if (!opts.ios || !opts.fromGesture) return false;
+  if (opts.primeResult === "granted") return true;
+  return (
+    opts.primeResult === "unavailable" &&
+    (opts.primeElapsedMs ?? 0) >= PRIME_GESTURE_EXPIRY_MS
+  );
+}
+
+/**
  * Map a SpeechRecognition error to a plain-language note.
  * `fromGesture` = this listening pass was started directly from a
  * user tap. On iOS a not-allowed from a non-gesture start is the
@@ -74,7 +149,12 @@ export interface RecognitionErrorMapping {
  */
 export function mapRecognitionError(
   error: string,
-  opts: { ios: boolean; fromGesture: boolean },
+  opts: {
+    ios: boolean;
+    fromGesture: boolean;
+    primeResult?: PrimeMicResult;
+    primeElapsedMs?: number;
+  },
 ): RecognitionErrorMapping {
   switch (error) {
     case "aborted":
@@ -83,6 +163,11 @@ export function mapRecognitionError(
     case "service-not-allowed":
       if (opts.ios && !opts.fromGesture) {
         return { note: "stopped", terminal: true }; // tap the mic
+      }
+      if (isGestureExpiryLikely(opts)) {
+        // Permission was granted (or the prompt ate the gesture):
+        // ask for another tap, never report a blocked mic.
+        return { note: "gestureExpired", terminal: true };
       }
       return { note: "micDenied", terminal: true };
     case "language-not-supported":

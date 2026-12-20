@@ -91,11 +91,14 @@ import {
 import { LANGS, translate, type Lang } from "../lib/i18n";
 import {
   isIOSWebKit,
+  isSessionCurrent,
   logVoiceDiag,
   mapRecognitionError,
   primeMic,
   RECOGNITION_WATCHDOG_MS,
+  restartAction,
   userActivationActive,
+  type PrimeMicResult,
 } from "../lib/genie-voice";
 import {
   deriveAnswerLinks,
@@ -245,6 +248,7 @@ type VoicePath = "live" | "browser";
  * leaving the old language behind. */
 type TalkNoteKey =
   | "micDenied"
+  | "gestureExpired"
   | "langNotSupported"
   | "retry"
   | "stopped"
@@ -258,6 +262,7 @@ type TalkNoteKey =
   | "fallbackTapMic";
 const TALK_NOTE_KEYS: Record<TalkNoteKey, string> = {
   micDenied: "genieMicDenied",
+  gestureExpired: "genieGestureExpired",
   langNotSupported: "genieLangNotSupported",
   retry: "genieTalkRetry",
   stopped: "genieTalkStopped",
@@ -419,9 +424,28 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
   /** True while an iOS mic-prime + recognition start is in flight,
    *  so a double tap cannot start two passes. */
   const startingRef = useRef(false);
+  /** Generation of the in-flight mic prime (see sessionGenRef): a
+   *  stale prime resolving must not clear a newer prime's flag. */
+  const startingGenRef = useRef(0);
   /** Whether the current recognition pass was started from a user
    *  tap — decides how a not-allowed error is reported on iOS. */
   const startFromGestureRef = useRef(false);
+  /** How the mic prime before the current pass went, and how long it
+   *  took — distinguishes iOS gesture-expiry (slow Allow, permission
+   *  granted, start() refused) from a true mic denial. */
+  const primeResultRef = useRef<PrimeMicResult | undefined>(undefined);
+  const primeElapsedRef = useRef<number | undefined>(undefined);
+  /** Talk session generation (QA HIGH, Dec 20 fix round): bumped by
+   *  End/close (stopAll), entering Talk, and language switch. Every
+   *  async voice start captures it and re-checks isSessionCurrent
+   *  before starting the mic/Live/playback, so nothing can start
+   *  after End/close — or into a newer session. */
+  const sessionGenRef = useRef(0);
+  /** A no-connection note is showing: restart/onend/resume paths on
+   *  iOS must preserve it instead of replacing it with "tap the mic"
+   *  (airplane mode). Cleared by the next deliberate mic tap, a pass
+   *  actually starting, a finished turn, entering Talk, or End. */
+  const networkNoteRef = useRef(false);
   const finalRef = useRef("");
   const interimRef = useRef("");
   const heardRef = useRef(false);
@@ -497,6 +521,12 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
   // closure).
   const openRef = useRef(false);
   useEffect(() => { openRef.current = open; }, [open]);
+
+  /** True only while the captured session is still the live one and
+   *  the panel is open — the guard every async voice start checks. */
+  function sessionCurrent(generation: number): boolean {
+    return isSessionCurrent(generation, sessionGenRef.current, openRef.current);
+  }
 
   // The AI Research screen asks Genie to open in research mode: set
   // the mode first (the session seeds from it), then open — or restart
@@ -810,6 +840,15 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
    *  with the new session instead of dropping it. Ending or closing
    *  (dropPending) abandons it with the session, as voice turns are. */
   function stopAll(opts?: { dropPending?: boolean }) {
+    // Invalidate every async voice start captured before now (news
+    // fetch, mic prime, restart/language timers, Live callbacks,
+    // cloud-TTS fetch): none may start the mic after End/close, and
+    // a restart's new session must not inherit a stale start.
+    sessionGenRef.current += 1;
+    networkNoteRef.current = false;
+    startingRef.current = false;
+    primeResultRef.current = undefined;
+    primeElapsedRef.current = undefined;
     // End of a Talk session: discard any un-flushed Live transcript
     // text and wipe the session's in-memory Talk turns. Talk is
     // ephemeral — nothing from it may survive into persisted chat
@@ -888,23 +927,35 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
    *  non-gesture start() is refused: ask for a mic tap instead
    *  (push-to-talk), in plain words, never as "mic denied". */
   function resumeListening() {
+    if (!openRef.current) return; // End/close won the race — no mic
     if (textOnlyRef.current) return; // typed answer never reopens the mic
-    if (isIOSWebKit()) { setTalkNote({ key: "stopped" }); return; }
+    if (isIOSWebKit()) {
+      // Push-to-talk: ask for a tap — but never clobber a just-set
+      // no-connection note (airplane mode) with "tap the mic".
+      if (!networkNoteRef.current) setTalkNote({ key: "stopped" });
+      return;
+    }
     startListening();
   }
 
   function scheduleRestart(ms: number) {
-    if (isIOSWebKit()) {
-      // A heard utterance still finalizes via the silence timer;
-      // with nothing heard, wait for the next mic tap.
-      if (!finalRef.current.trim() && !interimRef.current.trim()) {
-        setTalkNote({ key: "stopped" });
-      }
+    const action = restartAction({
+      ios: isIOSWebKit(),
+      hasSpeech: !!(finalRef.current.trim() || interimRef.current.trim()),
+      networkNoteShowing: networkNoteRef.current,
+    });
+    if (action !== "restart") {
+      // iOS: preserve-note (network error just explained itself),
+      // none (heard speech finalizes via the silence timer), or
+      // tap-mic (nothing heard, wait for the next mic tap).
+      if (action === "tap-mic") setTalkNote({ key: "stopped" });
       return;
     }
     if (restartTimerRef.current) return;
+    const generation = sessionGenRef.current;
     restartTimerRef.current = setTimeout(() => {
       restartTimerRef.current = null;
+      if (!sessionCurrent(generation)) return; // ended/closed meanwhile
       startListening();
     }, ms);
   }
@@ -919,6 +970,8 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
    * Voices). When a native voice DOES exist, this is never called.
    */
   function speakViaCloud(text: string, replyLang: Lang, onDone?: () => void, onNoVoice?: () => void) {
+    const generation = sessionGenRef.current;
+    const token = speakTokenRef.current;
     const speakable = toSpeakableChunks(text, replyLang).join(" ");
     fetch("/api/genie-tts", {
       method: "POST",
@@ -929,6 +982,9 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
         if (!res.ok) throw new Error(`tts-${res.status}`);
         const data = (await res.json()) as { audio?: unknown; sampleRate?: unknown };
         if (typeof data?.audio !== "string" || !data.audio) throw new Error("tts-no-audio");
+        // End/close (or a new session) while the fetch was in flight:
+        // no playback, and onDone must not resume the mic.
+        if (!sessionCurrent(generation) || token !== speakTokenRef.current) return;
         setSpeaking(true);
         speakingRef.current = true;
         // AURI (Phase 2): real cloud-TTS playback starts — the mouth
@@ -938,6 +994,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
           data.audio,
           typeof data.sampleRate === "number" ? data.sampleRate : 24000,
           () => {
+            if (!sessionCurrent(generation) || token !== speakTokenRef.current) return;
             setSpeaking(false);
             speakingRef.current = false;
             cloudAudioStopRef.current = null;
@@ -961,6 +1018,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
         }
       })
       .catch(() => {
+        if (!sessionCurrent(generation) || token !== speakTokenRef.current) return;
         stickyNoteRef.current = true;
         setTalkNote({ key: "cloudVoiceUnavailable", lang: replyLang });
         // AURI (Phase 2): the cloud voice really is unavailable — the
@@ -1144,9 +1202,15 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     // the existing setThinking(true) site, nothing else changes.
     emitAuriEvent({ type: "thinking.started", reason: "answering" });
     timerRef.current = setTimeout(() => {
+      // End/close/language-switch/Clear all clear this timer; the
+      // open check is the belt to that braces. (No generation check:
+      // tapping the mic after a typed answer enters Talk and bumps
+      // the generation, and must not drop the typed reply landing.)
+      if (!openRef.current) return;
       const { text: reply, lang: outLang } = answerQuestion(text, currentCtx, langRef.current);
       setThinking(false);
       finalizingRef.current = false;
+      networkNoteRef.current = false;
       setTalkNote(null); // any stale voice note is done once the reply lands
       pushTalkMsg("genie", reply, outLang);
       finishTurnLinks(text, reply);
@@ -1175,21 +1239,34 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
    *  start on iOS never reaches recognition at all — it asks for a
    *  mic tap instead (push-to-talk), in plain words. */
   function startListening(opts?: { fromGesture?: boolean }) {
+    if (!openRef.current) return; // mic never starts after End/close
     if (textOnlyRef.current) return; // mic only on a mic tap (QA M2)
     if (recognitionRef.current || startingRef.current) return;
     if (micDeniedRef.current) return;
     if (langUnsupportedRef.current) return;
     const fromGesture = opts?.fromGesture === true;
+    if (fromGesture) networkNoteRef.current = false; // deliberate retry
     if (isIOSWebKit() && !fromGesture) {
       logVoiceDiag("rec.start.blocked-non-gesture");
-      setTalkNote({ key: "stopped" });
+      if (!networkNoteRef.current) setTalkNote({ key: "stopped" });
       return;
     }
     if (isIOSWebKit() && fromGesture) {
+      const generation = sessionGenRef.current;
+      const primeStartedAt = Date.now();
       startingRef.current = true;
+      startingGenRef.current = generation;
       void primeMic().then((result) => {
-        startingRef.current = false;
+        // Only the prime that owns the flag may clear it — a stale
+        // prime resolving into a newer session must not unlock a
+        // second concurrent start there.
+        if (startingGenRef.current === generation) startingRef.current = false;
         logVoiceDiag("mic.prime", result);
+        // End/close (or a restart/language switch) while the prime
+        // prompt was up: the mic must not start now.
+        if (!sessionCurrent(generation)) return;
+        primeResultRef.current = result;
+        primeElapsedRef.current = Date.now() - primeStartedAt;
         if (result === "denied") {
           micDeniedRef.current = true;
           setMicDenied(true);
@@ -1201,12 +1278,16 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       });
       return;
     }
+    primeResultRef.current = undefined;
+    primeElapsedRef.current = undefined;
     startRecognitionPass(fromGesture);
   }
 
   function startRecognitionPass(fromGesture: boolean) {
+    if (!openRef.current) return; // mic never starts after End/close
     if (textOnlyRef.current || recognitionRef.current) return;
     if (micDeniedRef.current || langUnsupportedRef.current) return;
+    const generation = sessionGenRef.current;
     startFromGestureRef.current = fromGesture;
     const Ctor = getRecognitionCtor();
     if (!Ctor) {
@@ -1234,8 +1315,38 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     // a transient note (e.g. the retry note) clears once listening is
     // live again.
     if (!stickyNoteRef.current) setTalkNote(null);
+    networkNoteRef.current = false; // a pass is live; the note is done
+    // 15s watchdog: if recognition silently hangs (no result with
+    // speech, error or end — seen after audio playback, WebKit
+    // 321436), recover visibly instead of sitting on "Listening…"
+    // forever. Re-armed by an empty result (below): clearing it on
+    // any result event left a pass that only ever produced empty
+    // results with no watchdog at all.
+    const armWatchdog = () => {
+      clearWatchdog();
+      watchdogRef.current = setTimeout(() => {
+        watchdogRef.current = null;
+        if (recognitionRef.current !== rec) return;
+        if (!sessionCurrent(generation)) return; // ended/closed meanwhile
+        logVoiceDiag("rec.watchdog");
+        recognitionRef.current = null;
+        rec.onresult = null;
+        rec.onerror = null;
+        rec.onend = null;
+        try { rec.abort(); } catch { /* already stopped */ }
+        setListening(false);
+        errCountRef.current += 1;
+        if (!isIOSWebKit() && errCountRef.current < MAX_AUTO_RETRIES) {
+          setTalkNote({ key: "retry" });
+          scheduleRestart(1000);
+        } else if (!networkNoteRef.current) {
+          setTalkNote({ key: "stopped" });
+        }
+      }, RECOGNITION_WATCHDOG_MS);
+    };
     rec.onresult = (e) => {
-      clearWatchdog(); // speech arrived — no silent hang
+      if (!sessionCurrent(generation)) return; // stale session's pass
+      if (recognitionRef.current && recognitionRef.current !== rec) return;
       let newFinal = "";
       let newInterim = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -1251,22 +1362,35 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       }
       if (newInterim) interimRef.current = newInterim;
       if (newFinal || newInterim) {
+        clearWatchdog(); // speech arrived — no silent hang; the
+        // silence timer below owns the turn from here.
         heardRef.current = true;
         errCountRef.current = 0;
         setLiveTranscript((finalRef.current + " " + interimRef.current).trim());
         // Reset the silence clock on every bit of speech — the turn ends
         // only after SILENCE_MS with nothing heard.
         if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-        silenceTimerRef.current = setTimeout(finalizeTurn, SILENCE_MS);
+        silenceTimerRef.current = setTimeout(() => {
+          if (sessionCurrent(generation)) finalizeTurn();
+        }, SILENCE_MS);
+      } else {
+        // Empty result: not speech, not an end — the pass can still
+        // hang silently, so re-arm the watchdog instead of leaving
+        // it cleared.
+        armWatchdog();
       }
     };
     rec.onerror = (e) => {
+      if (!sessionCurrent(generation)) return; // stale session's pass
+      if (recognitionRef.current && recognitionRef.current !== rec) return;
       clearWatchdog();
       recognitionRef.current = null;
       setListening(false);
       const mapped = mapRecognitionError(e.error, {
         ios: isIOSWebKit(),
         fromGesture: startFromGestureRef.current,
+        primeResult: primeResultRef.current,
+        primeElapsedMs: primeElapsedRef.current,
       });
       logVoiceDiag("rec.error", `${e.error}:${mapped.note}`);
       if (mapped.note === "ignore") return; // our own Stop/End
@@ -1291,8 +1415,17 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       }
       if (mapped.terminal) {
         // stopped (iOS non-gesture refusal — tap the mic, never
-        // "mic denied") or micUnavailable (audio-capture).
-        setTalkNote({ key: mapped.note === "micUnavailable" ? "micUnavailable" : "stopped" });
+        // "mic denied"), gestureExpired (slow Allow: permission is
+        // on, tap again), or micUnavailable (audio-capture).
+        networkNoteRef.current = false;
+        setTalkNote({
+          key:
+            mapped.note === "micUnavailable"
+              ? "micUnavailable"
+              : mapped.note === "gestureExpired"
+                ? "gestureExpired"
+                : "stopped",
+        });
         return;
       }
       // network / no-speech: plain words, keep Talk alive within the
@@ -1300,6 +1433,10 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       // "listening again", which would be untrue. Tapping the mic
       // retries with a fresh budget.
       errCountRef.current += 1;
+      // Set BEFORE scheduleRestart/onend run: on iOS they must
+      // preserve the no-connection note, not replace it with
+      // "tap the mic" (airplane mode).
+      networkNoteRef.current = mapped.note === "network";
       if (errCountRef.current < MAX_AUTO_RETRIES) {
         setTalkNote({ key: mapped.note === "network" ? "network" : "retry" });
         scheduleRestart(1000);
@@ -1308,6 +1445,8 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       }
     };
     rec.onend = () => {
+      if (!sessionCurrent(generation)) return; // stale session's pass
+      if (recognitionRef.current && recognitionRef.current !== rec) return;
       clearWatchdog();
       recognitionRef.current = null;
       setListening(false);
@@ -1332,28 +1471,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     try {
       rec.start();
       logVoiceDiag("rec.start", fromGesture ? "gesture" : "auto");
-      // 15s watchdog: if recognition silently hangs (no result,
-      // error or end — seen after audio playback, WebKit 321436),
-      // recover visibly instead of sitting on "Listening…" forever.
-      clearWatchdog();
-      watchdogRef.current = setTimeout(() => {
-        watchdogRef.current = null;
-        if (recognitionRef.current !== rec) return;
-        logVoiceDiag("rec.watchdog");
-        recognitionRef.current = null;
-        rec.onresult = null;
-        rec.onerror = null;
-        rec.onend = null;
-        try { rec.abort(); } catch { /* already stopped */ }
-        setListening(false);
-        errCountRef.current += 1;
-        if (!isIOSWebKit() && errCountRef.current < MAX_AUTO_RETRIES) {
-          setTalkNote({ key: "retry" });
-          scheduleRestart(1000);
-        } else {
-          setTalkNote({ key: "stopped" });
-        }
-      }, RECOGNITION_WATCHDOG_MS);
+      armWatchdog();
     } catch {
       recognitionRef.current = null;
       setListening(false);
@@ -1371,6 +1489,8 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
 
   /** Silence ended the user's turn: send what was heard to Genie. */
   function finalizeTurn() {
+    if (!openRef.current) return; // ended/closed — no turn, no mic
+    networkNoteRef.current = false;
     clearWatchdog();
     if (silenceTimerRef.current) {
       clearTimeout(silenceTimerRef.current);
@@ -1438,7 +1558,11 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
    * the current language and fall back to the browser voice — never a
    * silent downgrade. If the browser can't listen either, Talk says
    * that instead. There is no typing fallback any more. */
-  function handleLiveFailure(kind: LiveFailureKind) {
+  function handleLiveFailure(kind: LiveFailureKind, generation: number) {
+    // A failure arriving after End/close (or into a newer session)
+    // must not fall back to browser recognition — that would start
+    // the mic after the user hung up.
+    if (!sessionCurrent(generation)) return;
     // Live is definitively out for this attempt — a typed question
     // waiting on it must fall through to the browser fallback at the
     // next delivery tick instead of retrying a dead session until
@@ -1509,7 +1633,9 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
   /** Start a Gemini Live Talk session. Failures surface through
    * onFailure -> handleLiveFailure (plain-language fallback). */
   function startLiveTalk() {
+    if (!openRef.current) return; // Live never starts after End/close
     if (textOnlyRef.current) return; // mic only on a mic tap (QA M2)
+    const generation = sessionGenRef.current;
     liveFailedRef.current = false;
     talkEngineRef.current = "live";
     setVoicePath("live");
@@ -1529,6 +1655,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       systemInstruction: buildLiveSystemInstruction(snapshot, lang, researchModeRef.current),
       tools: liveTools(),
       onToolCall: async (name, args) => {
+        if (!sessionCurrent(generation)) return { error: "session ended" };
         const currentCtx = ctxRef.current;
         // AURI (Phase 2): the model really called a tool — EXPLAINING
         // holds while the result is awaited (Live only; the browser
@@ -1605,6 +1732,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       },
       callbacks: {
         onState: (s: LiveVoiceState) => {
+          if (!sessionCurrent(generation)) return;
           if (s === "listening") {
             setListening(true);
             setSpeaking(false);
@@ -1630,6 +1758,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
           }
         },
         onUserTranscript: (text, isFinal) => {
+          if (!sessionCurrent(generation)) return;
           liveUserTextRef.current = text;
           setLiveTranscript(text);
           // AURI (Phase 2): the final user transcript is a real event
@@ -1642,9 +1771,11 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
           }
         },
         onModelTranscript: (text) => {
+          if (!sessionCurrent(generation)) return;
           liveModelTextRef.current = text;
         },
         onTurnComplete: (userText, modelText) => {
+          if (!sessionCurrent(generation)) return;
           // The turn is done: the accumulated transcripts become chat
           // messages (user first, then Genie's spoken reply).
           liveUserTextRef.current = userText;
@@ -1654,9 +1785,10 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
           flushLiveTurn();
         },
         onFailure: (kind) => {
-          handleLiveFailure(kind);
+          handleLiveFailure(kind, generation);
         },
         onIdleEnd: () => {
+          if (!sessionCurrent(generation)) return;
           // ~60 s of silence: the session ended itself. Hang up — an
           // open mic bills input, so staying in Talk is not an option.
           // AURI (Phase 2): the session really ended for silence —
@@ -1679,6 +1811,11 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
    * in context). In browser Talk, recognition restarts in the new
    * language. */
   function switchLanguage(code: Lang) {
+    // New language = new session generation: every async start
+    // captured in the old language (mic prime, restart timer, Live
+    // callbacks, news fetch) is stale and must not start anything.
+    sessionGenRef.current += 1;
+    const generation = sessionGenRef.current;
     langRef.current = code; // restarts below read the new language
     setLang(code);
     // Drop the old-language Talk turn: the live transcript line, the
@@ -1754,6 +1891,9 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       const rec = recognitionRef.current;
       if (rec) {
         recognitionRef.current = null;
+        rec.onresult = null;
+        rec.onerror = null;
+        rec.onend = null;
         try {
           rec.abort();
         } catch {
@@ -1762,6 +1902,8 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       }
       setListening(false);
       setTimeout(() => {
+        // End/close (or another switch) within the 300ms: no resume.
+        if (!sessionCurrent(generation)) return;
         if (talkEngineRef.current === "browser") resumeListening();
       }, 300);
     }
@@ -1772,13 +1914,21 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
    * fetched first (bounded at 5s, usually a cache hit) so the Live
    * session is seeded with the headlines. */
   function enterTalk() {
+    if (!openRef.current) return; // Talk never starts after End/close
     if (liveSessionRef.current) return; // already in a Live session
+    // Fresh generation for this session: async starts captured by a
+    // previous session (still-resolving news/prime) are stale.
+    sessionGenRef.current += 1;
+    const generation = sessionGenRef.current;
+    networkNoteRef.current = false;
     // Prime the mic NOW, while the tap's user activation is live:
     // the Live session's getUserMedia happens after async news +
     // token fetches, by which time iOS may refuse the prompt and
     // the failure looks like a denied mic. Priming grants first.
     if (userActivationActive()) {
-      void primeMic().then((result) => logVoiceDiag("mic.prime.enter", result));
+      void primeMic().then((result) => {
+        if (sessionCurrent(generation)) logVoiceDiag("mic.prime.enter", result);
+      });
     }
     logVoiceDiag("talk.enter");
     setTextOnlyMode(false); // entering Talk is a deliberate voice entry
@@ -1828,6 +1978,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     fetch("/api/genie-live-token", { method: "GET" })
       .then((r) => r.json())
       .then((d) => {
+        if (!sessionCurrent(generation)) return;
         setLiveConfigured((d as { configured?: unknown }).configured === true);
       })
       .catch(() => undefined);
@@ -1838,6 +1989,9 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       fetchMarketNewsCached(),
       new Promise<null>((res) => setTimeout(() => { newsTimedOut = true; res(null); }, 5000)),
     ]).then((newsData) => {
+      // End/close while news was loading (up to 5s): do not start
+      // Live — the mic must never open after the user hung up.
+      if (!sessionCurrent(generation)) return;
       newsRef.current = {
         data: newsData,
         state: newsData ? "ready" : newsTimedOut ? "loading" : "unavailable",

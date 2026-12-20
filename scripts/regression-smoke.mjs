@@ -180,6 +180,36 @@ check("sebi-no-suggested-pick", !i18n.includes("Suggested by the screen") &&
   !i18n.includes("suggested pick") && !genie.includes("suggested pick"));
 check("sebi-no-buy-signals-copy", !i18n.includes("No buy signals") &&
   !i18n.includes("Buy setup") && i18n.includes("screening only, not a recommendation"));
+// QA fix round (Dec 20): generation guard on every async voice start,
+// network-note preservation, gesture-expiry, TE/GU SEBI parity.
+check("voice-generation-guard-wiring",
+  genieVoice.includes("isSessionCurrent") && genieVoice.includes("restartAction") &&
+    genieTsx.includes("sessionGenRef") && genieTsx.includes("sessionCurrent(generation)") &&
+    genieTsx.includes("End/close while news was loading") &&
+    genieTsx.includes("handleLiveFailure(kind, generation)"),
+  "async starts (news, prime, timers, Live callbacks) must check the session generation");
+check("voice-network-note-preserved",
+  genieTsx.includes("networkNoteRef") && genieTsx.includes("preserve-note") &&
+    genieVoice.includes("networkNoteShowing"),
+  "iOS restart/onend must not clobber the no-connection note");
+check("voice-gesture-expiry-not-mic-denied",
+  genieVoice.includes("isGestureExpiryLikely") && genieTsx.includes("gestureExpired") &&
+    count("lib/i18n.ts", "genieGestureExpired") >= 3,
+  "slow Allow must read as tap-again in EN+TE+GU, never mic-denied");
+check("sebi-te-gu-parity",
+  !genie.includes("సూచించిన ఎంపిక") && !genie.includes("સૂચવેલી પસંદગી") &&
+    !genie.includes("డిమాండ్ జోన్‌లో కొని") && !genie.includes("ડિમાન્ડ ઝોનમાં ખરીદીને") &&
+    !i18n.includes("Why this pick") &&
+    i18n.includes("సిగ్నల్స్ స్క్రీనింగ్ ఫలితాలు మాత్రమే, సలహా కాదు") &&
+    i18n.includes("સિગ્નલ માત્ર સ્ક્રીનિંગ પરિણામો છે, સલાહ નથી"),
+  "TE/GU compare/zones/greetings must match EN screening-not-advice wording");
+check("auri-ask-heard-i18n",
+  read("components/AuriShell.tsx").includes('t("genieHeard")') &&
+    !read("components/AuriShell.tsx").includes("Heard:"),
+  "ask-bar Heard interim must be localized");
+check("voice-watchdog-rearmed-on-empty-result",
+  genieTsx.includes("armWatchdog") && genieTsx.includes("Empty result"),
+  "an empty recognition result must re-arm the 15s watchdog");
 check(
   "genie-grounded",
   genieLive.includes("never invent them") || genieLive.includes("If the fundamentals are not loaded"),
