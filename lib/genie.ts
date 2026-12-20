@@ -833,17 +833,17 @@ const INTENTS: Intent[] = [
       gu: ["મદદ", "વાપર"],
     },
     answer: fixed({
-      en: "I can help with how to use IndiaInvest — signals, Compare, sectors, Analyst Take, backtesting, paper trading, GTT orders, baskets, the rule builder, and what each score means. Try one of the suggestions below, or ask about a stock by its name or symbol (for example, RELIANCE).",
-      te: "IndiaInvest వాడటంలో నేను సహాయం చేయగలను — సిగ్నల్స్, పోలిక, రంగాలు, విశ్లేషకుల అభిప్రాయం, బ్యాక్‌టెస్టింగ్, పేపర్ ట్రేడింగ్, GTT ఆర్డర్లు, బాస్కెట్లు, రూల్ బిల్డర్, ప్రతి స్కోరు అర్థం. కింద ఉన్న సూచనల్లో ఒకటి ప్రయత్నించండి, లేదా ఒక స్టాక్‌ను దాని పేరు లేదా గుర్తుతో అడగండి (ఉదాహరణకు, RELIANCE).",
-      gu: "IndiaInvest વાપરવામાં હું મદદ કરી શકું છું. સિગ્નલ, સરખામણી, ક્ષેત્રો, વિશ્લેષકનો અભિપ્રાય, બેકટેસ્ટિંગ, પેપર ટ્રેડિંગ, GTT ઓર્ડર, બાસ્કેટ, રૂલ બિલ્ડર અને દરેક સ્કોરનો અર્થ — આ બધા વિશે પૂછો. નીચેના સૂચનોમાંથી એક અજમાવો. અથવા કોઈ શેરને તેના નામ કે સિમ્બોલથી પૂછો. જેમ કે RELIANCE.",
+      en: "I can help with how to use IndiaInvest — signals, Compare, sectors, Analyst Take, backtesting, paper trading, GTT paper triggers, baskets, the rule builder, and what each score means. Try one of the suggestions below, or ask about a stock by its name or symbol (for example, RELIANCE).",
+      te: "IndiaInvest వాడటంలో నేను సహాయం చేయగలను — సిగ్నల్స్, పోలిక, రంగాలు, విశ్లేషకుల అభిప్రాయం, బ్యాక్‌టెస్టింగ్, పేపర్ ట్రేడింగ్, GTT పేపర్ ట్రిగ్గర్లు, బాస్కెట్లు, రూల్ బిల్డర్, ప్రతి స్కోరు అర్థం. కింద ఉన్న సూచనల్లో ఒకటి ప్రయత్నించండి, లేదా ఒక స్టాక్‌ను దాని పేరు లేదా గుర్తుతో అడగండి (ఉదాహరణకు, RELIANCE).",
+      gu: "IndiaInvest વાપરવામાં હું મદદ કરી શકું છું. સિગ્નલ, સરખામણી, ક્ષેત્રો, વિશ્લેષકનો અભિપ્રાય, બેકટેસ્ટિંગ, પેપર ટ્રેડિંગ, GTT પેપર ટ્રિગર, બાસ્કેટ, રૂલ બિલ્ડર અને દરેક સ્કોરનો અર્થ — આ બધા વિશે પૂછો. નીચેના સૂચનોમાંથી એક અજમાવો. અથવા કોઈ શેરને તેના નામ કે સિમ્બોલથી પૂછો. જેમ કે RELIANCE.",
     }),
   },
 ];
 
 const FALLBACK: Record<Lang, string> = {
-  en: "I can help with how to use IndiaInvest — signals, Compare, sectors, Analyst Take, backtesting, paper trading, GTT orders, baskets, the rule builder, and what each score means. Try one of the suggestions below, or ask about a stock by its name or symbol (for example, RELIANCE).",
-  te: "IndiaInvest వాడటంలో నేను సహాయం చేయగలను — సిగ్నల్స్, పోలిక, రంగాలు, విశ్లేషకుల అభిప్రాయం, బ్యాక్‌టెస్టింగ్, పేపర్ ట్రేడింగ్, GTT ఆర్డర్లు, బాస్కెట్లు, రూల్ బిల్డర్, ప్రతి స్కోరు అర్థం. కింద ఉన్న సూచనల్లో ఒకటి ప్రయత్నించండి, లేదా ఒక స్టాక్‌ను దాని పేరు లేదా గుర్తుతో అడగండి (ఉదాహరణకు, RELIANCE).",
-  gu: "IndiaInvest વાપરવામાં હું મદદ કરી શકું છું. સિગ્નલ, સરખામણી, ક્ષેત્રો, વિશ્લેષકનો અભિપ્રાય, બેકટેસ્ટિંગ, પેપર ટ્રેડિંગ, GTT ઓર્ડર, બાસ્કેટ, રૂલ બિલ્ડર અને દરેક સ્કોરનો અર્થ — આ બધા વિશે પૂછો. નીચેના સૂચનોમાંથી એક અજમાવો. અથવા કોઈ શેરને તેના નામ કે સિમ્બોલથી પૂછો. જેમ કે RELIANCE.",
+  en: "I can help with how to use IndiaInvest — signals, Compare, sectors, Analyst Take, backtesting, paper trading, GTT paper triggers, baskets, the rule builder, and what each score means. Try one of the suggestions below, or ask about a stock by its name or symbol (for example, RELIANCE).",
+  te: "IndiaInvest వాడటంలో నేను సహాయం చేయగలను — సిగ్నల్స్, పోలిక, రంగాలు, విశ్లేషకుల అభిప్రాయం, బ్యాక్‌టెస్టింగ్, పేపర్ ట్రేడింగ్, GTT పేపర్ ట్రిగ్గర్లు, బాస్కెట్లు, రూల్ బిల్డర్, ప్రతి స్కోరు అర్థం. కింద ఉన్న సూచనల్లో ఒకటి ప్రయత్నించండి, లేదా ఒక స్టాక్‌ను దాని పేరు లేదా గుర్తుతో అడగండి (ఉదాహరణకు, RELIANCE).",
+  gu: "IndiaInvest વાપરવામાં હું મદદ કરી શકું છું. સિગ્નલ, સરખામણી, ક્ષેત્રો, વિશ્લેષકનો અભિપ્રાય, બેકટેસ્ટિંગ, પેપર ટ્રેડિંગ, GTT પેપર ટ્રિગર, બાસ્કેટ, રૂલ બિલ્ડર અને દરેક સ્કોરનો અર્થ — આ બધા વિશે પૂછો. નીચેના સૂચનોમાંથી એક અજમાવો. અથવા કોઈ શેરને તેના નામ કે સિમ્બોલથી પૂછો. જેમ કે RELIANCE.",
 };
 
 /* ---------------- Gemini Live grounding (Talk mode, live voice) ---------------- */
@@ -1120,7 +1120,7 @@ export function buildLiveSystemInstruction(snapshot: string, lang: Lang, researc
         ]
       : []),
     `These are screening signals, never investment advice and never a recommendation to buy or sell. Say that once in your first reply of the session, briefly, in ${language}. The app never places a live order — everything is paper trading with virtual money.`,
-    `If the user asks how to use a feature (signals, Compare, sectors, Analyst Take, backtesting, paper trading, GTT orders, baskets, rule builder), explain the steps briefly.`,
+    `If the user asks how to use a feature (signals, Compare, sectors, Analyst Take, backtesting, paper trading, GTT paper triggers, baskets, rule builder), explain the steps briefly.`,
     `Live snapshot (data as stated inside it):\n${snapshot}`,
   ].join("\n\n");
 }

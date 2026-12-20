@@ -132,6 +132,9 @@ check("sebi-te-compare-screening-not-recommendation",
   genieTs.includes("ఇది పోలిక కోసం స్క్రీనింగ్ ఫలితం, సిఫార్సు కాదు"));
 check("sebi-gu-compare-screening-not-recommendation",
   genieTs.includes("આ સરખામણી માટેનું સ્ક્રીનિંગ પરિણામ છે, ભલામણ નથી"));
+check("sebi-no-gtt-orders-copy",
+  !genieTs.includes("GTT orders") && !i18nTs.includes("GTT orders") &&
+  !genieTs.includes("GTT ఆర్డర్లు") && !genieTs.includes("GTT ઓર્ડર"));
 check("sebi-greetings-gtt-paper-triggers",
   !i18nTs.includes("GTT ఆర్డర్లు — ఏదైనా అడగండి") &&
   !i18nTs.includes("GTT ઓર્ડર વિશે કંઈ પણ પૂછો") &&
