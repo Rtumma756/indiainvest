@@ -613,9 +613,9 @@ const INTENTS: Intent[] = [
       withDisclaimer(
         lang,
         fixed({
-          en: "A GTT (Good Till Triggered) order is an instruction that waits for a price. In Paper Trading, pick a stock, set a target price or a stop price, a quantity, and arm it. When the live price touches your trigger, the GTT fires and the paper trade happens automatically. It stays armed until it fires — it is how you plan an exit without watching the screen all day. This is paper-only; it never places a real order.",
-          te: "GTT (Good Till Triggered) ఆర్డర్ అంటే ఒక ధర కోసం వేచి ఉండే సూచన. Paper Tradingలో ఒక స్టాక్ ఎంచుకుని, లక్ష్య ధర లేదా స్టాప్ ధర, పరిమాణం పెట్టి ఆర్మ్ చేయండి. నిజమైన ధర మీ ట్రిగ్గర్‌ను తాకినప్పుడు GTT పనిచేసి పేపర్ ట్రేడ్ జరుగుతుంది. అది పనిచేసేవరకు ఆర్మ్‌లోనే ఉంటుంది — రోజంతా స్క్రీన్ చూడకుండా నిష్క్రమణ ప్లాన్ చేసే మార్గం ఇది. ఇది పేపర్ మాత్రమే; నిజమైన ఆర్డర్ వేయదు.",
-          gu: "GTT એટલે એક ખાસ ઓર્ડર. તે કોઈ કિંમતની રાહ જોતી સૂચના છે. Paper Tradingમાં શેર પસંદ કરો. લક્ષ્ય કિંમત કે સ્ટોપ કિંમત અને જથ્થો નાખો અને તેને ચાલુ કરો. જ્યારે ભાવ તમારા ટ્રિગરને સ્પર્શે ત્યારે GTT ચાલુ થાય છે અને પેપર ટ્રેડ થાય છે. તે ચાલુ થાય ત્યાં સુધી ચાલુ રહે છે. આખો દિવસ સ્ક્રીન જોયા વિના બહાર નીકળવાનું આયોજન કરવાનો આ રસ્તો છે. આ ફક્ત પેપર છે. ખરો ઓર્ડર ક્યારેય મૂકતો નથી.",
+          en: "A GTT (Good Till Triggered) paper trigger is an instruction that waits for a price. In Paper Trading, pick a stock, set a target price or a stop price, a quantity, and arm it. When the live price touches your trigger, the GTT fires and the paper trade happens automatically. It stays armed until it fires — it is how you plan an exit without watching the screen all day. This is paper-only; it never places a real order.",
+          te: "GTT (Good Till Triggered) పేపర్ ట్రిగ్గర్ అంటే ఒక ధర కోసం వేచి ఉండే సూచన. Paper Tradingలో ఒక స్టాక్ ఎంచుకుని, లక్ష్య ధర లేదా స్టాప్ ధర, పరిమాణం పెట్టి ఆర్మ్ చేయండి. నిజమైన ధర మీ ట్రిగ్గర్‌ను తాకినప్పుడు GTT పనిచేసి పేపర్ ట్రేడ్ జరుగుతుంది. అది పనిచేసేవరకు ఆర్మ్‌లోనే ఉంటుంది — రోజంతా స్క్రీన్ చూడకుండా నిష్క్రమణ ప్లాన్ చేసే మార్గం ఇది. ఇది పేపర్ మాత్రమే; నిజమైన ఆర్డర్ వేయదు.",
+          gu: "GTT એટલે એક પેપર ટ્રિગર. તે કોઈ કિંમતની રાહ જોતી સૂચના છે. Paper Tradingમાં શેર પસંદ કરો. લક્ષ્ય કિંમત કે સ્ટોપ કિંમત અને જથ્થો નાખો અને તેને ચાલુ કરો. જ્યારે ભાવ તમારા ટ્રિગરને સ્પર્શે ત્યારે GTT ચાલુ થાય છે અને પેપર ટ્રેડ થાય છે. તે ચાલુ થાય ત્યાં સુધી ચાલુ રહે છે. આખો દિવસ સ્ક્રીન જોયા વિના બહાર નીકળવાનું આયોજન કરવાનો આ રસ્તો છે. આ ફક્ત પેપર છે. ખરો ઓર્ડર ક્યારેય મૂકતો નથી.",
         })(lang),
       ),
   },

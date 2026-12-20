@@ -207,6 +207,52 @@ check("auri-ask-heard-i18n",
   read("components/AuriShell.tsx").includes('t("genieHeard")') &&
     !read("components/AuriShell.tsx").includes("Heard:"),
   "ask-bar Heard interim must be localized");
+// QA fix round 2 (Dec 20): genie-live.ts ended-after-await — the
+// behavioural proof lives in scripts/genie-voice.test.mjs (mock
+// transport: End during connect/mic/fallback/reconnect closes the
+// socket, stops tracks, no orphan); these pin the structure in
+// lib/genie-live.ts itself, not just Genie.tsx.
+const sliceBetween = (src, start, end) => {
+  const a = src.indexOf(start); const b = a >= 0 ? src.indexOf(end, a + start.length) : -1;
+  return a >= 0 && b > a ? src.slice(a, b) : "";
+};
+const connectLiveFn = sliceBetween(genieLive, "private async connectLive", "private handleMessage");
+check("live-ended-after-connect-closes-orphan",
+  connectLiveFn.includes("gen !== this.connectGen") &&
+    connectLiveFn.includes("connected.close()") &&
+    connectLiveFn.includes("this.session = null") &&
+    genieLive.includes("this.connectGen++"),
+  "a connect resolving after End/close/switch must close its socket, never assign an orphan");
+const startMicFn = sliceBetween(genieLive, "private async startMic", "private playAudio");
+check("live-ended-after-mic-stops-tracks",
+  (startMicFn.match(/this\.ended/g) || []).length >= 4 &&
+    startMicFn.includes("track.stop()") && startMicFn.includes("this.teardownAudio()"),
+  "End during mic prompt/resume/worklet must stop tracks and close the ctx");
+const startTimersFn = sliceBetween(genieLive, "private startTimers", "private armResumptionDeadline");
+check("live-starttimers-ended-guard",
+  startTimersFn.includes("if (this.ended) return"),
+  "timers must never arm on an ended session");
+check("live-clear-discard-turn",
+  genieLive.includes("discardCurrentTurn") && genieLive.includes("suppressTurn") &&
+    genieTsx.includes("liveSessionRef.current?.discardCurrentTurn()"),
+  "Clear during a Live turn must suppress the in-flight turn, not re-push it");
+check("voice-gesture-cap-dictation",
+  genieVoice.includes("MAX_GESTURE_TAP_RETRIES") && genieVoice.includes("gestureExpiryNote") &&
+    genieTsx.includes("gestureCountRef") && count("lib/i18n.ts", "genieDictationOff") >= 3 &&
+    i18n.includes("Settings > General > Keyboard > Dictation"),
+  "tap-again must cap into Dictation settings guidance (EN+TE+GU), not loop");
+const switchLangFn = sliceBetween(genieTsx, "function switchLanguage", "function enterTalk");
+check("voice-lang-switch-prime-reset",
+  switchLangFn.includes("startingRef.current = false") &&
+    switchLangFn.includes("errCountRef.current = 0") &&
+    switchLangFn.includes("startingGenRef.current = generation"),
+  "language switch during a mic prime must release startingRef and reset error budgets");
+check("sebi-gtt-engine-chips",
+  !engine.includes("Buy setup") && !engine.includes("Sell setup") &&
+    engine.includes("screening flag, not a buy recommendation") &&
+    genie.includes("paper trigger is an instruction") &&
+    !genie.includes("order is an instruction"),
+  "GTT explainer + flag chips must be paper/screening wording, never order/buy/sell setup");
 check("voice-watchdog-rearmed-on-empty-result",
   genieTsx.includes("armWatchdog") && genieTsx.includes("Empty result"),
   "an empty recognition result must re-arm the 15s watchdog");

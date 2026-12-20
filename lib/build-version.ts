@@ -6,4 +6,4 @@
  * the served version.json no longer matches the tab's build.
  * scripts/regression-smoke.mjs pins the two values equal.
  */
-export const BUILD_ID = "2026-12-20-genie-ios-sebi-2";
+export const BUILD_ID = "2026-12-20-genie-ios-sebi-3";

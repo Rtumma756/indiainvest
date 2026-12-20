@@ -90,6 +90,7 @@ import {
 } from "../lib/genie-live";
 import { LANGS, translate, type Lang } from "../lib/i18n";
 import {
+  gestureExpiryNote,
   isIOSWebKit,
   isSessionCurrent,
   logVoiceDiag,
@@ -249,6 +250,7 @@ type VoicePath = "live" | "browser";
 type TalkNoteKey =
   | "micDenied"
   | "gestureExpired"
+  | "dictationOff"
   | "langNotSupported"
   | "retry"
   | "stopped"
@@ -263,6 +265,7 @@ type TalkNoteKey =
 const TALK_NOTE_KEYS: Record<TalkNoteKey, string> = {
   micDenied: "genieMicDenied",
   gestureExpired: "genieGestureExpired",
+  dictationOff: "genieDictationOff",
   langNotSupported: "genieLangNotSupported",
   retry: "genieTalkRetry",
   stopped: "genieTalkStopped",
@@ -457,6 +460,13 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
    * (state reads stale there). Set wherever setTalkUnsupported is. */
   const talkUnsupportedRef = useRef(false);
   const errCountRef = useRef(0);
+  /** Consecutive gesture-expiry ("tap again") refusals. NOT reset
+   * by a mic tap — that would defeat the cap: if Dictation is off,
+   * every tap refuses the same way and tap-again would loop
+   * forever. Reset by heard speech, entering Talk, End/close, or
+   * a language switch; past the cap the note becomes Dictation /
+   * mic settings guidance (lib/genie-voice gestureExpiryNote). */
+  const gestureCountRef = useRef(0);
   /** The no-voice note is sticky: it must survive the listening resume
    * that follows a text-only reply, and clear only on the next finished
    * turn, entering Talk, or End. (Without this, startListening cleared
@@ -847,6 +857,8 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     sessionGenRef.current += 1;
     networkNoteRef.current = false;
     startingRef.current = false;
+    startingGenRef.current = sessionGenRef.current; // stale prime can't clear a new flag
+    gestureCountRef.current = 0;
     primeResultRef.current = undefined;
     primeElapsedRef.current = undefined;
     // End of a Talk session: discard any un-flushed Live transcript
@@ -1362,6 +1374,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       }
       if (newInterim) interimRef.current = newInterim;
       if (newFinal || newInterim) {
+        gestureCountRef.current = 0; // recognition works — tap-again budget resets
         clearWatchdog(); // speech arrived — no silent hang; the
         // silence timer below owns the turn from here.
         heardRef.current = true;
@@ -1417,13 +1430,21 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
         // stopped (iOS non-gesture refusal — tap the mic, never
         // "mic denied"), gestureExpired (slow Allow: permission is
         // on, tap again), or micUnavailable (audio-capture).
+        // Gesture-expiry is capped: if Dictation is off every tap
+        // refuses identically, so after the tap-again budget the
+        // note switches to Dictation/mic settings guidance instead
+        // of looping "tap again" forever.
         networkNoteRef.current = false;
+        if (mapped.note === "gestureExpired") {
+          gestureCountRef.current += 1;
+          logVoiceDiag("rec.gesture-expiry", String(gestureCountRef.current));
+        }
         setTalkNote({
           key:
             mapped.note === "micUnavailable"
               ? "micUnavailable"
               : mapped.note === "gestureExpired"
-                ? "gestureExpired"
+                ? gestureExpiryNote(gestureCountRef.current)
                 : "stopped",
         });
         return;
@@ -1816,6 +1837,17 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     // callbacks, news fetch) is stale and must not start anything.
     sessionGenRef.current += 1;
     const generation = sessionGenRef.current;
+    // A mic prime may be in flight in the old language: release
+    // startingRef or the new language's resume is blocked by a
+    // stale prime (which then resolves into a dead generation and
+    // never restarts). The sentinel stops that stale prime from
+    // clearing a newer prime's flag. Fresh error budgets too.
+    startingRef.current = false;
+    startingGenRef.current = generation;
+    errCountRef.current = 0;
+    gestureCountRef.current = 0;
+    primeResultRef.current = undefined;
+    primeElapsedRef.current = undefined;
     langRef.current = code; // restarts below read the new language
     setLang(code);
     // Drop the old-language Talk turn: the live transcript line, the
@@ -1944,6 +1976,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
     langUnsupportedRef.current = false;
     setLangUnsupported(false);
     errCountRef.current = 0;
+    gestureCountRef.current = 0;
     liveUserTextRef.current = "";
     liveModelTextRef.current = "";
     setLiveTranscript("");
@@ -2177,6 +2210,10 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
                   setLiveTranscript("");
                   liveUserTextRef.current = "";
                   liveModelTextRef.current = "";
+                  // Live turn in flight: suppress its remaining
+                  // transcripts/audio in the engine, or turnComplete
+                  // re-pushes the cleared conversation into the panel.
+                  liveSessionRef.current?.discardCurrentTurn();
                   setTalkMessages([]);
                   setAnswerLinks([]);
                   setAnswerSummary("");

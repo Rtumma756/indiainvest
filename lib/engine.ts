@@ -288,8 +288,8 @@ export function todaysSignals(stocks: Stock[], indices: IndexQuote[], minRR = MI
 
 export function flagStock(s: Stock): string[] {
   const flags: string[] = [];
-  if (s.zone === "demand" && s.score >= 60) flags.push("Buy setup — demand zone");
-  if (s.zone === "supply" && s.score >= 55) flags.push("Sell setup — supply zone");
+  if (s.zone === "demand" && s.score >= 60) flags.push("Demand zone — screening flag, not a buy recommendation");
+  if (s.zone === "supply" && s.score >= 55) flags.push("Supply zone — screening flag, not a sell recommendation");
   if (s.rsi < 30) flags.push("Oversold bounce (RSI < 30)");
   if (s.rsi > 70) flags.push("Overbought (RSI > 70)");
   if (s.trend === "up" && s.price > s.sma50) flags.push("Momentum — above 50-day average");

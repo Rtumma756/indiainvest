@@ -7,6 +7,8 @@
 import { readFileSync } from "node:fs";
 import {
   appendDiagEvent,
+  gestureExpiryNote,
+  MAX_GESTURE_TAP_RETRIES,
   isGestureExpiryLikely,
   isIOSWebKitEnv,
   isSessionCurrent,
@@ -139,6 +141,189 @@ check("sebi-greetings-gtt-paper-triggers",
   !i18nTs.includes("GTT ఆర్డర్లు — ఏదైనా అడగండి") &&
   !i18nTs.includes("GTT ઓર્ડર વિશે કંઈ પણ પૂછો") &&
   i18nTs.includes("GTT పేపర్ ట్రిగ్గర్లు") && i18nTs.includes("GTT પેપર ટ્રિગર"));
+
+
+// Gesture-expiry cap (fix round 2): Dictation off refuses every tap
+// identically — tap-again must cap out into settings guidance.
+check("gesture-cap-budget", MAX_GESTURE_TAP_RETRIES === 2);
+check("gesture-cap-first-tap-again", gestureExpiryNote(1) === "gestureExpired");
+check("gesture-cap-second-tap-again", gestureExpiryNote(2) === "gestureExpired");
+check("gesture-cap-third-dictation-guidance", gestureExpiryNote(3) === "dictationOff" && gestureExpiryNote(9) === "dictationOff");
+check("gesture-dictation-i18n-3lang",
+  (i18nTs.split("genieDictationOff").length - 1) >= 3 &&
+  i18nTs.includes("Settings > General > Keyboard > Dictation"));
+
+// SEBI wording (fix round 2): GTT explainer is a paper trigger, not
+// an "order"; engine flag chips are screening flags, not buy/sell
+// setups.
+const engineTs = readFileSync(new URL("../lib/engine.ts", import.meta.url), "utf8");
+check("sebi-gtt-paper-trigger-not-order",
+  genieTs.includes("paper trigger is an instruction") &&
+  !genieTs.includes("order is an instruction") &&
+  !genieTs.includes("ఆర్డర్ అంటే") && !genieTs.includes("ખાસ ઓર્ડર"));
+check("sebi-engine-flag-chips",
+  !engineTs.includes("Buy setup") && !engineTs.includes("Sell setup") &&
+  engineTs.includes("Demand zone — screening flag, not a buy recommendation") &&
+  engineTs.includes("Supply zone — screening flag, not a sell recommendation"));
+
+// ---- Genie Live ended-after-await (QA HIGH fix round 2) ----
+// Behavioural, through the engine's own test hook with a mock
+// transport + mock mic: End during connect / mic prompt / fallback
+// connect / reconnect must close the just-opened socket, stop the
+// just-granted mic tracks, and never assign an orphan session.
+{
+  const tick = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
+  const deferred = () => { let resolve, reject; const promise = new Promise((res, rej) => { resolve = res; reject = rej; }); return { promise, resolve, reject }; };
+  const fakeSession = () => ({
+    closed: false, sent: [],
+    close() { this.closed = true; },
+    sendRealtimeInput() {}, sendClientContent() {}, sendToolResponse() {}, sendContextUpdate() {},
+  });
+  const fakeStream = () => {
+    const track = { stopped: false, stop() { this.stopped = true; } };
+    return { track, getTracks: () => [track] };
+  };
+  class FakeAudioContext {
+    constructor() { this.state = "running"; this.currentTime = 0; this.sampleRate = 48000; this.destination = {}; this.audioWorklet = { addModule: async () => {} }; }
+    createAnalyser() { return { fftSize: 0, connect() {}, disconnect() {} }; }
+    createMediaStreamSource() { return { connect() {} }; }
+    createGain() { return { gain: { value: 0 }, connect() {} }; }
+    async resume() {}
+    async close() { this.closed = true; }
+  }
+  let gumImpl = async () => fakeStream();
+  let connectImpl = async () => fakeSession();
+  globalThis.window = {
+    AudioContext: FakeAudioContext,
+    WebSocket: class {},
+    __GENIE_LIVE_TEST__: { connect: (opts) => connectImpl(opts) },
+  };
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { mediaDevices: { getUserMedia: () => gumImpl() }, userAgent: "test", platform: "test", maxTouchPoints: 0 },
+  });
+  globalThis.AudioWorkletNode = class { constructor() { this.port = {}; } connect() {} disconnect() {} };
+  // genie-live.ts uses bundler-style extensionless relative imports;
+  // teach Node's resolver to add .ts so the real module loads here.
+  const { register } = await import("node:module");
+  register(`data:text/javascript,${encodeURIComponent(`
+    import { existsSync } from "node:fs";
+    import { fileURLToPath } from "node:url";
+    export async function resolve(specifier, context, next) {
+      if ((specifier.startsWith("./") || specifier.startsWith("../")) && !/\\.[a-z]+$/i.test(specifier)) {
+        const url = new URL(specifier + ".ts", context.parentURL);
+        if (existsSync(fileURLToPath(url))) return { url: url.href, shortCircuit: true };
+      }
+      return next(specifier, context);
+    }`)}`);
+  const { GenieLiveSession } = await import("../lib/genie-live.ts");
+  const mk = (fetchToken) => {
+    const events = { states: [], failures: [], turns: [], model: [] };
+    const session = new GenieLiveSession({
+      fetchToken: fetchToken ?? (async () => ({ token: "t" })),
+      lang: "en", systemInstruction: "x", tools: [],
+      onToolCall: async () => ({}),
+      callbacks: {
+        onState: (st) => events.states.push(st),
+        onUserTranscript: () => {},
+        onModelTranscript: (t) => events.model.push(t),
+        onTurnComplete: (u, m) => events.turns.push([u, m]),
+        onFailure: (k) => events.failures.push(k),
+        onIdleEnd: () => events.failures.push("idle"),
+      },
+    });
+    return { session, events };
+  };
+
+  // 1. End during ai.live.connect: socket closed, no orphan, mic stopped.
+  {
+    const stream = fakeStream(); gumImpl = async () => stream;
+    const d = deferred(); let connectOpts = null;
+    connectImpl = (opts) => { connectOpts = opts; return d.promise; };
+    const { session, events } = mk();
+    const started = session.start();
+    await tick();
+    check("live-end-during-connect-reached-connect", !!connectOpts);
+    session.end();
+    const sock = fakeSession(); d.resolve(sock);
+    await started; await tick();
+    check("live-end-during-connect-closes-socket", sock.closed === true);
+    check("live-end-during-connect-no-orphan", session.sendText("hi") === false && events.states.at(-1) === "ended");
+    check("live-end-during-connect-mic-stopped", stream.track.stopped === true);
+    check("live-end-during-connect-no-failure", events.failures.length === 0);
+  }
+
+  // 2. End during getUserMedia prompt: granted tracks stopped, never connects.
+  {
+    const d = deferred(); gumImpl = () => d.promise;
+    let connects = 0; connectImpl = async () => { connects++; return fakeSession(); };
+    const { session, events } = mk();
+    const started = session.start();
+    await tick();
+    session.end();
+    const stream = fakeStream(); d.resolve(stream);
+    await started; await tick();
+    check("live-end-during-mic-prompt-stops-tracks", stream.track.stopped === true);
+    check("live-end-during-mic-prompt-never-connects", connects === 0 && events.failures.length === 0);
+  }
+
+  // 3. End during fallback connect: fallback socket closed, no failure surfaced.
+  {
+    gumImpl = async () => fakeStream();
+    const d = deferred(); let calls = 0;
+    connectImpl = () => { calls++; return calls === 1 ? Promise.reject(new Error("primary down")) : d.promise; };
+    const { session, events } = mk();
+    const started = session.start();
+    await tick(10);
+    check("live-fallback-reached", calls === 2);
+    session.end();
+    const sock = fakeSession(); d.resolve(sock);
+    await started; await tick();
+    check("live-end-during-fallback-closes-socket", sock.closed === true && session.sendText("hi") === false);
+    check("live-end-during-fallback-no-failure", events.failures.length === 0);
+  }
+
+  // 4. End during resumption reconnect: new socket closed, no orphan.
+  {
+    gumImpl = async () => fakeStream();
+    const socks = []; const d = deferred(); let calls = 0; let firstOpts = null;
+    connectImpl = (opts) => {
+      calls++;
+      if (calls === 1) { firstOpts = opts; const s = fakeSession(); socks.push(s); return Promise.resolve(s); }
+      return d.promise;
+    };
+    const { session, events } = mk();
+    await session.start(); await tick();
+    firstOpts.callbacks.onmessage({ setupComplete: {}, sessionResumptionUpdate: { newHandle: "h1" } });
+    firstOpts.callbacks.onmessage({ goAway: {} });
+    await tick(10);
+    check("live-reconnect-reached", calls === 2 && socks[0].closed === true);
+    session.end();
+    const sock2 = fakeSession(); d.resolve(sock2);
+    await tick(10);
+    check("live-end-during-reconnect-closes-socket", sock2.closed === true && session.sendText("hi") === false);
+    check("live-end-during-reconnect-no-failure", events.failures.length === 0);
+  }
+
+  // 5. Clear during a Live turn: cleared turn never re-pushes; next
+  // turn shows normally. Idle Clear suppresses nothing.
+  {
+    gumImpl = async () => fakeStream();
+    let opts = null; connectImpl = (o) => { opts = o; return Promise.resolve(fakeSession()); };
+    const { session, events } = mk();
+    await session.start(); await tick();
+    opts.callbacks.onmessage({ serverContent: { outputTranscription: { text: "cleared reply" } } });
+    session.discardCurrentTurn();
+    opts.callbacks.onmessage({ serverContent: { outputTranscription: { text: "more" }, turnComplete: true } });
+    check("live-clear-suppresses-turn", events.turns.length === 0 && !events.model.includes("cleared reply more"));
+    opts.callbacks.onmessage({ serverContent: { inputTranscription: { text: "next q" }, outputTranscription: { text: "next a" }, turnComplete: true } });
+    check("live-clear-next-turn-normal", events.turns.length === 1 && events.turns[0][1] === "next a");
+    session.discardCurrentTurn(); // idle clear
+    opts.callbacks.onmessage({ serverContent: { outputTranscription: { text: "after idle clear" }, turnComplete: true } });
+    check("live-idle-clear-suppresses-nothing", events.turns.length === 2);
+    session.end();
+  }
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

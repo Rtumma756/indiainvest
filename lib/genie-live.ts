@@ -292,6 +292,17 @@ export class GenieLiveSession {
    * the user is speaking right now, so no echo-tail delay applies;
    * a natural drain gets the tail. Reset when new audio starts. */
   private lastPlaybackStopReason: "interrupt" | null = null;
+  /** Connect generation (QA HIGH fix round 2): bumped by every
+   * connectLive entry and by closeSessionOnly()/end(). A connect
+   * that resolves after End/close/language-switch (ended) or after
+   * a newer connect superseded it must close its socket instead of
+   * assigning it — otherwise an orphan Live session (open mic
+   * billing, model speaking into a dead panel) outlives the hang-up. */
+  private connectGen = 0;
+  /** Clear pressed during a Live turn: the in-flight turn's
+   * transcripts/audio are suppressed until turnComplete, so the
+   * cleared conversation cannot re-push itself into the panel. */
+  private suppressTurn = false;
 
   constructor(opts: GenieLiveOptions) {
     this.opts = opts;
@@ -320,6 +331,8 @@ export class GenieLiveSession {
       pendingSnapshot: this.pendingSnapshot !== null,
       resumptionPending: this.resumptionPending,
       bargeInOpen: this.bargeInOpen,
+      suppressTurn: this.suppressTurn,
+      ended: this.ended,
     };
   }
 
@@ -439,6 +452,7 @@ export class GenieLiveSession {
         return;
       }
     }
+    if (this.ended) return; // End during connect: socket already closed
     // Test-only: expose the session so Playwright can drive engine
     // methods directly (pushSnapshot / interruptByUser) without going
     // through dashboard state changes. No production effect.
@@ -472,6 +486,7 @@ export class GenieLiveSession {
         return false;
       }
       await this.connectLive(tokenResult.token, null);
+      if (this.ended) return false; // End during fallback connect
       this.touchActivity();
       this.debug();
       return true;
@@ -484,6 +499,8 @@ export class GenieLiveSession {
   }
 
   private async connectLive(token: string, resumptionHandle: string | null): Promise<void> {
+    if (this.ended) return;
+    const gen = ++this.connectGen;
     this.setupComplete = false;
     const config: Record<string, unknown> = {
       responseModalities: [Modality.AUDIO],
@@ -503,12 +520,16 @@ export class GenieLiveSession {
     };
     const callbacks = {
       onopen: () => {
+        if (this.ended || gen !== this.connectGen) return;
         this.touchActivity();
         this.setState("listening");
       },
-      onmessage: (msg: LiveServerMessage) => this.handleMessage(msg),
+      onmessage: (msg: LiveServerMessage) => {
+        if (this.ended || gen !== this.connectGen) return;
+        this.handleMessage(msg);
+      },
       onerror: (e: unknown) => {
-        if (this.ended) return;
+        if (this.ended || gen !== this.connectGen) return;
         if (isRateLimitError(e) && this.setupComplete) {
           this.fail("rate-limited");
           return;
@@ -518,24 +539,39 @@ export class GenieLiveSession {
         this.handleUnexpectedClose();
       },
       onclose: () => {
-        if (this.ended) return;
+        if (this.ended || gen !== this.connectGen) return;
         this.handleUnexpectedClose();
       },
     };
     const hook = getTestHook();
+    let connected: LiveSessionLike;
     if (hook?.connect) {
-      this.session = await hook.connect({ model: this.activeModel, config, callbacks });
+      connected = await hook.connect({ model: this.activeModel, config, callbacks });
     } else {
       const ai = new GoogleGenAI({
         apiKey: token,
         httpOptions: { apiVersion: "v1beta" },
       });
-      this.session = (await ai.live.connect({
+      connected = (await ai.live.connect({
         model: this.activeModel,
         config: config as never,
         callbacks: callbacks as never,
       })) as unknown as LiveSessionLike;
     }
+    // QA HIGH: End/close/language-switch (or a superseding connect)
+    // while the socket was opening — close the just-opened socket
+    // and keep session null, never assign an orphan.
+    if (this.ended || gen !== this.connectGen) {
+      try {
+        connected.close();
+      } catch {
+        /* ignore */
+      }
+      if (this.ended) this.session = null;
+      this.debug();
+      return;
+    }
+    this.session = connected;
     this.debug();
   }
 
@@ -568,13 +604,13 @@ export class GenieLiveSession {
       this.touchActivity();
       void this.handleToolCalls(msg.toolCall.functionCalls);
     }
-    if (content?.inputTranscription?.text) {
+    if (content?.inputTranscription?.text && !this.suppressTurn) {
       const text = content.inputTranscription.text;
       this.touchActivity();
       this.userTranscript = (this.userTranscript + " " + text).trim();
       this.opts.callbacks.onUserTranscript(this.userTranscript, !!content.inputTranscription.finished);
     }
-    if (content?.outputTranscription?.text) {
+    if (content?.outputTranscription?.text && !this.suppressTurn) {
       const text = content.outputTranscription.text;
       this.touchActivity();
       this.modelTranscript = (this.modelTranscript + " " + text).trim();
@@ -584,13 +620,20 @@ export class GenieLiveSession {
     const parts = content?.modelTurn?.parts ?? [];
     for (const part of parts) {
       const inline = (part as { inlineData?: { data?: string; mimeType?: string } }).inlineData;
-      if (inline?.data && (inline.mimeType ?? "").startsWith("audio/")) {
+      if (inline?.data && (inline.mimeType ?? "").startsWith("audio/") && !this.suppressTurn) {
         this.touchActivity();
         this.setState("speaking");
         this.playAudio(inline.data);
       }
     }
     if (content?.interrupted) {
+      // A barge-in ends the cleared turn too: speech after Clear is
+      // a new turn and must show normally.
+      if (this.suppressTurn) {
+        this.suppressTurn = false;
+        this.userTranscript = "";
+        this.modelTranscript = "";
+      }
       // Barge-in: the user spoke over Genie — stop playback at once.
       // The mic gate opens immediately (no echo tail): the user is
       // speaking right now and their first words must not be dropped.
@@ -605,8 +648,10 @@ export class GenieLiveSession {
   }
 
   private finishTurn() {
-    const user = this.userTranscript.trim();
-    const model = this.modelTranscript.trim();
+    const suppressed = this.suppressTurn;
+    this.suppressTurn = false;
+    const user = suppressed ? "" : this.userTranscript.trim();
+    const model = suppressed ? "" : this.modelTranscript.trim();
     this.userTranscript = "";
     this.modelTranscript = "";
     this.setState("listening");
@@ -663,6 +708,7 @@ export class GenieLiveSession {
       if (!call.name) continue;
       try {
         const result = await this.opts.onToolCall(call.name, call.args ?? {});
+        if (this.ended) return; // End during tool call: no response
         responses.push({
           id: call.id,
           name: call.name,
@@ -683,6 +729,29 @@ export class GenieLiveSession {
         /* session closing — the turn will end on its own */
       }
     }
+  }
+
+  /** Clear pressed in the panel during a Live turn: drop the
+   * in-flight turn so it cannot re-push itself after the clear.
+   * Transcripts/audio for the rest of this turn are suppressed
+   * until turnComplete (or a barge-in interrupt); an idle Clear
+   * suppresses nothing, so the next turn shows normally. Playback
+   * of the cleared reply stops at once; the mic gate stays shut
+   * (state remains "speaking") until the turn really ends. */
+  discardCurrentTurn() {
+    if (this.ended) return;
+    const inFlight =
+      this.state === "speaking" ||
+      this.playSources.size > 0 ||
+      this.userTranscript.trim() !== "" ||
+      this.modelTranscript.trim() !== "";
+    this.userTranscript = "";
+    this.modelTranscript = "";
+    if (inFlight) {
+      this.suppressTurn = true;
+      this.stopPlayback();
+    }
+    this.debug();
   }
 
   /** Language toggle mid-session: instruct in the new language + fresh
@@ -798,6 +867,7 @@ export class GenieLiveSession {
     }
     try {
       await this.connectLive(tokenResult.token, this.resumptionHandle);
+      if (this.ended) return; // End during reconnect: socket closed
       this.touchActivity();
     } catch (e) {
       if (this.ended) return;
@@ -825,6 +895,7 @@ export class GenieLiveSession {
   }
 
   private startTimers() {
+    if (this.ended) return; // never arm timers on an ended session
     const hook = getTestHook();
     const idleMs = this.opts.idleMs ?? hook?.idleMs ?? LIVE_IDLE_END_MS;
     if (this.idleTimer) clearInterval(this.idleTimer);
@@ -869,11 +940,34 @@ export class GenieLiveSession {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true },
     });
+    // QA HIGH: End/close while the mic prompt was up — stop the
+    // just-granted tracks at once; the mic must never stay live
+    // after hang-up. start() re-checks ended and returns.
+    if (this.ended) {
+      for (const track of stream.getTracks()) {
+        try {
+          track.stop();
+        } catch {
+          /* ignore */
+        }
+      }
+      return;
+    }
     this.micStream = stream;
     const AC =
       window.AudioContext ??
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AC) throw new Error("no AudioContext");
+    if (!AC) {
+      for (const track of stream.getTracks()) {
+        try {
+          track.stop();
+        } catch {
+          /* ignore */
+        }
+      }
+      this.micStream = null;
+      throw new Error("no AudioContext");
+    }
     const ctx = new AC();
     this.audioCtx = ctx;
     if (ctx.state === "suspended") {
@@ -882,6 +976,10 @@ export class GenieLiveSession {
       } catch {
         /* resume on next gesture */
       }
+    }
+    if (this.ended) {
+      this.teardownAudio(); // stop tracks + close ctx created post-End
+      return;
     }
     // Phase 2 voice sync (§4 Path 3): one AnalyserNode on this
     // context, connected to the destination once. Model-audio sources
@@ -916,6 +1014,10 @@ export class GenieLiveSession {
         if (timer) clearTimeout(timer);
         URL.revokeObjectURL(url);
       }
+      if (this.ended) {
+        this.teardownAudio();
+        return;
+      }
       const worklet = new AudioWorkletNode(ctx, "genie-capture");
       worklet.port.onmessage = (e: MessageEvent) => {
         if (this.ended || !this.session) return;
@@ -924,6 +1026,12 @@ export class GenieLiveSession {
       };
       node = worklet;
     } catch {
+      if (this.ended) {
+        // End during addModule (incl. its timeout): do not build a
+        // capture node on a torn-down context.
+        this.teardownAudio();
+        return;
+      }
       // AudioWorklet unavailable (older Safari) — ScriptProcessor fallback.
       const proc = ctx.createScriptProcessor(4096, 1, 1);
       const ratio = ctx.sampleRate / LIVE_INPUT_RATE;
@@ -957,6 +1065,10 @@ export class GenieLiveSession {
         this.sendMicAudio(pcm);
       };
       node = proc;
+    }
+    if (this.ended) {
+      this.teardownAudio();
+      return;
     }
     if (node) {
       source.connect(node);
@@ -1041,6 +1153,9 @@ export class GenieLiveSession {
   }
 
   private closeSessionOnly() {
+    // Invalidate any connect still in flight: when it resolves it
+    // must close its socket instead of assigning an orphan.
+    this.connectGen++;
     const s = this.session;
     this.session = null;
     if (s) {
@@ -1087,8 +1202,18 @@ export class GenieLiveSession {
     this.clearBargeIn();
     this.resumptionPending = false;
     this.pendingSnapshot = null;
+    this.suppressTurn = false;
     this.stopPlayback();
     this.closeSessionOnly();
+    this.teardownAudio();
+    this.setState("ended");
+  }
+
+  /** Stop mic tracks, disconnect capture/analyser, close the audio
+   * context. Used by end() and by startMic's post-await ended
+   * re-checks (resources created after End already ran its own
+   * teardown, so they must be torn down where they appear). */
+  private teardownAudio() {
     // Phase 2 voice sync: unregister the output analyser so the
     // controller stops reading a dead session's node.
     if (this.outputAnalyser) {
@@ -1123,7 +1248,6 @@ export class GenieLiveSession {
       this.audioCtx = null;
       void ctx.close().catch(() => undefined);
     }
-    this.setState("ended");
   }
 }
 

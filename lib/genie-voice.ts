@@ -182,6 +182,22 @@ export function mapRecognitionError(
   }
 }
 
+/** Tap-again budget for the gesture-expiry heuristic. If iOS
+ * Dictation is OFF, the mic prime still grants but recognition
+ * refuses with not-allowed on every tap — indistinguishable from
+ * gesture expiry on any single attempt, so "tap again" would loop
+ * forever. After this many consecutive tap-again notes, stop
+ * looping and give settings guidance (Dictation + mic) instead. */
+export const MAX_GESTURE_TAP_RETRIES = 2;
+
+export type GestureExpiryNote = "gestureExpired" | "dictationOff";
+
+/** Note for the Nth consecutive gesture-expiry refusal (count
+ * includes the current one; reset by any heard speech). */
+export function gestureExpiryNote(consecutive: number): GestureExpiryNote {
+  return consecutive > MAX_GESTURE_TAP_RETRIES ? "dictationOff" : "gestureExpired";
+}
+
 export type PrimeMicResult = "granted" | "denied" | "unavailable";
 
 /**
