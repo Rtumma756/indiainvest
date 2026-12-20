@@ -228,6 +228,24 @@ check("live-ended-after-mic-stops-tracks",
   (startMicFn.match(/this\.ended/g) || []).length >= 4 &&
     startMicFn.includes("track.stop()") && startMicFn.includes("this.teardownAudio()"),
   "End during mic prompt/resume/worklet must stop tracks and close the ctx");
+// QA fix round 3 (Dec 20): superseded connect REJECTING must not
+// kill the live fallback — connectLive returns a generation
+// sentinel (never throws) and start/connectFallback/reconnect all
+// check it before fail()/fallback. Behavioural proof (primary
+// onerror -> fallback live -> primary rejects; fallback and
+// reconnect superseded rejects; tool-loop ended-in-catch) lives in
+// scripts/genie-voice.test.mjs cases 6-9.
+check("live-superseded-reject-sentinel",
+  genieLive.includes("interface ConnectLiveResult") &&
+    connectLiveFn.includes("return { gen, ok: false, error: e }") &&
+    genieLive.includes("attempt.gen === this.connectGen") &&
+    (genieLive.match(/attempt\.gen !== this\.connectGen/g) || []).length >= 2 &&
+    (genieLive.match(/sentinelGen !== this\.connectGen/g) || []).length >= 3,
+  "every connectLive caller must check the generation sentinel before fail/fallback");
+const toolLoopFn = sliceBetween(genieLive, "private async handleToolCalls", "discardCurrentTurn()");
+check("live-tool-loop-ended-in-catch",
+  (toolLoopFn.match(/if \(this\.ended\) return/g) || []).length >= 2,
+  "tool loop must stop on End in both the success and catch paths");
 const startTimersFn = sliceBetween(genieLive, "private startTimers", "private armResumptionDeadline");
 check("live-starttimers-ended-guard",
   startTimersFn.includes("if (this.ended) return"),

@@ -175,9 +175,10 @@ check("sebi-engine-flag-chips",
   const tick = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
   const deferred = () => { let resolve, reject; const promise = new Promise((res, rej) => { resolve = res; reject = rej; }); return { promise, resolve, reject }; };
   const fakeSession = () => ({
-    closed: false, sent: [],
+    closed: false, sent: [], toolResponses: [],
     close() { this.closed = true; },
-    sendRealtimeInput() {}, sendClientContent() {}, sendToolResponse() {}, sendContextUpdate() {},
+    sendRealtimeInput() {}, sendClientContent() {},
+    sendToolResponse(p) { this.toolResponses.push(p); }, sendContextUpdate() {},
   });
   const fakeStream = () => {
     const track = { stopped: false, stop() { this.stopped = true; } };
@@ -217,12 +218,12 @@ check("sebi-engine-flag-chips",
       return next(specifier, context);
     }`)}`);
   const { GenieLiveSession } = await import("../lib/genie-live.ts");
-  const mk = (fetchToken) => {
+  const mk = (fetchToken, onToolCall) => {
     const events = { states: [], failures: [], turns: [], model: [] };
     const session = new GenieLiveSession({
       fetchToken: fetchToken ?? (async () => ({ token: "t" })),
       lang: "en", systemInstruction: "x", tools: [],
-      onToolCall: async () => ({}),
+      onToolCall: onToolCall ?? (async () => ({})),
       callbacks: {
         onState: (st) => events.states.push(st),
         onUserTranscript: () => {},
@@ -322,6 +323,130 @@ check("sebi-engine-flag-chips",
     opts.callbacks.onmessage({ serverContent: { outputTranscription: { text: "after idle clear" }, turnComplete: true } });
     check("live-idle-clear-suppresses-nothing", events.turns.length === 2);
     session.end();
+  }
+
+  // 6. Superseded primary REJECT (QA HIGH fix round 3): onerror fires
+  // first and the fallback goes live; only then does the original
+  // primary connect promise reject. That stale rejection must not
+  // fail the session or close the live fallback socket.
+  {
+    gumImpl = async () => fakeStream();
+    const d1 = deferred(); let calls = 0; let primaryOpts = null;
+    const fallbackSock = fakeSession();
+    connectImpl = (opts) => {
+      calls++;
+      if (calls === 1) { primaryOpts = opts; return d1.promise; }
+      return Promise.resolve(fallbackSock);
+    };
+    const { session, events } = mk();
+    const started = session.start();
+    await tick(10);
+    check("live-superseded-primary-reached-connect", calls === 1 && !!primaryOpts);
+    primaryOpts.callbacks.onerror(new Error("primary socket error"));
+    await tick(10);
+    check("live-superseded-primary-fallback-live",
+      calls === 2 && fallbackSock.closed === false && session.sendText("hi") === true);
+    d1.reject(new Error("primary connect refused"));
+    await started; await tick(10);
+    check("live-superseded-primary-reject-keeps-fallback",
+      fallbackSock.closed === false && session.sendText("still here") === true);
+    check("live-superseded-primary-reject-no-failure",
+      events.failures.length === 0 && events.states.at(-1) !== "ended");
+    session.end();
+  }
+
+  // 7. Superseded FALLBACK reject: a reconnect supersedes the
+  // in-flight fallback connect and goes live; the fallback promise
+  // then rejects. The stale rejection must not kill the new socket.
+  {
+    gumImpl = async () => fakeStream();
+    const dFallback = deferred(); let calls = 0; let fallbackOpts = null;
+    const liveSock = fakeSession();
+    connectImpl = (opts) => {
+      calls++;
+      if (calls === 1) return Promise.reject(new Error("primary down"));
+      if (calls === 2) { fallbackOpts = opts; return dFallback.promise; }
+      return Promise.resolve(liveSock);
+    };
+    const { session, events } = mk();
+    const started = session.start();
+    await tick(10);
+    check("live-superseded-fallback-reached", calls === 2 && !!fallbackOpts);
+    // Superseding reconnect (goAway on the in-flight fallback socket).
+    fallbackOpts.callbacks.onmessage({ goAway: {} });
+    await tick(10);
+    check("live-superseded-fallback-reconnect-live",
+      calls === 3 && liveSock.closed === false && session.sendText("hi") === true);
+    dFallback.reject(new Error("fallback connect refused"));
+    await started; await tick(10);
+    check("live-superseded-fallback-reject-keeps-live",
+      liveSock.closed === false && session.sendText("still here") === true);
+    check("live-superseded-fallback-reject-no-failure",
+      events.failures.length === 0 && events.states.at(-1) !== "ended");
+    session.end();
+  }
+
+  // 8. Superseded RECONNECT reject: a language reconnect supersedes
+  // the in-flight resumption reconnect and goes live; the first
+  // reconnect promise then rejects and must not kill the new socket.
+  {
+    gumImpl = async () => fakeStream();
+    const dReconnect = deferred(); let calls = 0;
+    let firstOpts = null; let reconnectOpts = null;
+    const liveSock = fakeSession();
+    connectImpl = (opts) => {
+      calls++;
+      if (calls === 1) { firstOpts = opts; return Promise.resolve(fakeSession()); }
+      if (calls === 2) { reconnectOpts = opts; return dReconnect.promise; }
+      return Promise.resolve(liveSock);
+    };
+    const { session, events } = mk();
+    await session.start(); await tick(10);
+    firstOpts.callbacks.onmessage({ setupComplete: {}, sessionResumptionUpdate: { newHandle: "h1" } });
+    session.setLanguage("te", "x-te", "snapshot");
+    firstOpts.callbacks.onmessage({ goAway: {} });
+    await tick(10);
+    check("live-superseded-reconnect-reached", calls === 2 && !!reconnectOpts);
+    // Model answers in English despite the Telugu toggle: finishTurn
+    // reconnects with the new instruction, superseding attempt 2.
+    reconnectOpts.callbacks.onmessage({
+      serverContent: { outputTranscription: { text: "hello" }, turnComplete: true },
+    });
+    await tick(10);
+    check("live-superseded-reconnect-lang-live",
+      calls === 3 && liveSock.closed === false && session.sendText("hi") === true);
+    dReconnect.reject(new Error("reconnect refused"));
+    await tick(10);
+    check("live-superseded-reconnect-reject-keeps-live",
+      liveSock.closed === false && session.sendText("still here") === true);
+    check("live-superseded-reconnect-reject-no-failure",
+      events.failures.length === 0 && events.states.at(-1) !== "ended");
+    session.end();
+  }
+
+  // 9. Tool loop ended check in catch: End while a tool call is in
+  // flight, then the tool rejects — the loop must stop, not run the
+  // next tool handler or send a response into the ended session.
+  {
+    gumImpl = async () => fakeStream();
+    const sock = fakeSession(); let opts = null;
+    connectImpl = (o) => { opts = o; return Promise.resolve(sock); };
+    const dTool = deferred(); let toolCalls = 0;
+    const { session, events } = mk(null, () => { toolCalls++; return dTool.promise; });
+    await session.start(); await tick(10);
+    opts.callbacks.onmessage({
+      toolCall: { functionCalls: [
+        { id: "1", name: "getMarketSnapshot", args: {} },
+        { id: "2", name: "getMarketSnapshot", args: {} },
+      ] },
+    });
+    await tick(10);
+    check("live-tool-loop-first-running", toolCalls === 1);
+    session.end();
+    dTool.reject(new Error("tool failed after end"));
+    await tick(10);
+    check("live-tool-loop-ended-in-catch-stops",
+      toolCalls === 1 && sock.toolResponses.length === 0 && events.failures.length === 0);
   }
 }
 

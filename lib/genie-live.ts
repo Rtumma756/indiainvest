@@ -225,6 +225,18 @@ export interface GenieLiveOptions {
   maxSessionMs?: number;
 }
 
+/** Outcome of one connectLive attempt. `gen` is the attempt's
+ * connect generation: if it no longer equals the session's current
+ * generation, a newer attempt superseded this one and owns the
+ * outcome — the caller must neither fail nor fall back, whatever
+ * `ok`/`error` say. connectLive never throws, so the sentinel
+ * survives the rejection path too (a thrown error would lose it). */
+interface ConnectLiveResult {
+  gen: number;
+  ok: boolean;
+  error: unknown;
+}
+
 const LANG_NAME: Record<Lang, string> = {
   en: "English",
   te: "Telugu",
@@ -292,12 +304,17 @@ export class GenieLiveSession {
    * the user is speaking right now, so no echo-tail delay applies;
    * a natural drain gets the tail. Reset when new audio starts. */
   private lastPlaybackStopReason: "interrupt" | null = null;
-  /** Connect generation (QA HIGH fix round 2): bumped by every
+  /** Connect generation (QA HIGH fix rounds 2–3): bumped by every
    * connectLive entry and by closeSessionOnly()/end(). A connect
    * that resolves after End/close/language-switch (ended) or after
    * a newer connect superseded it must close its socket instead of
    * assigning it — otherwise an orphan Live session (open mic
-   * billing, model speaking into a dead panel) outlives the hang-up. */
+   * billing, model speaking into a dead panel) outlives the hang-up.
+   * Symmetrically, a connect that REJECTS after a newer attempt
+   * superseded it (onerror started the fallback, which went live,
+   * then the original promise rejected) must not fail the session:
+   * connectLive returns its generation as a sentinel and every
+   * caller checks it before fail()/fallback. */
   private connectGen = 0;
   /** Clear pressed during a Live turn: the in-flight turn's
    * transcripts/audio are suppressed until turnComplete, so the
@@ -437,18 +454,20 @@ export class GenieLiveSession {
       return;
     }
     if (this.ended) return;
-    try {
-      await this.connectLive(tokenResult.token, null);
-    } catch (e) {
-      if (this.ended) return;
+    const attempt = await this.connectLive(tokenResult.token, null);
+    if (this.ended) return;
+    if (!attempt.ok && attempt.gen === this.connectGen) {
       // Primary model refused the connection: one seamless retry on
       // the fallback model (fresh token locked to it, mic already up).
+      // A superseded rejection (gen stale — onerror already started
+      // the fallback, which may be live) falls through instead: the
+      // newer attempt owns the session, and timers still arm below.
       if (this.activeModel === LIVE_MODEL && !this.fallbackTried) {
         const ok = await this.connectFallback();
         if (this.ended) return;
         if (!ok) return; // connectFallback already surfaced the failure
       } else {
-        this.fail(isRateLimitError(e) ? "rate-limited" : "unavailable");
+        this.fail(isRateLimitError(attempt.error) ? "rate-limited" : "unavailable");
         return;
       }
     }
@@ -464,17 +483,24 @@ export class GenieLiveSession {
 
   /** One seamless retry on the fallback model: fresh token locked to
    * it, no resumption handle (that belongs to the primary session).
-   * Returns true when connected; on failure surfaces the failure
-   * (Talk then falls back to the browser voice) and returns false. */
+   * Returns true when connected — or when a newer attempt superseded
+   * this one and owns the outcome (the caller must not fail). On a
+   * current-attempt failure surfaces the failure (Talk then falls
+   * back to the browser voice) and returns false. */
   private async connectFallback(): Promise<boolean> {
     if (this.fallbackConnecting) return false;
     this.fallbackConnecting = true;
     this.fallbackTried = true;
     this.activeModel = LIVE_FALLBACK_MODEL;
     this.closeSessionOnly();
+    // Sentinel for the token await: if a newer attempt bumps the
+    // generation while the token is minting, it owns the session —
+    // this attempt must neither connect over it nor fail it.
+    const sentinelGen = this.connectGen;
     try {
       const tokenResult = await this.opts.fetchToken(LIVE_FALLBACK_MODEL);
       if (this.ended) return false;
+      if (sentinelGen !== this.connectGen) return true; // superseded
       if (!tokenResult.token) {
         this.fail(
           tokenResult.error === "rate-limited"
@@ -485,21 +511,31 @@ export class GenieLiveSession {
         );
         return false;
       }
-      await this.connectLive(tokenResult.token, null);
+      const attempt = await this.connectLive(tokenResult.token, null);
       if (this.ended) return false; // End during fallback connect
+      if (attempt.gen !== this.connectGen) return true; // superseded: newer owns it
+      if (!attempt.ok) {
+        this.fail(isRateLimitError(attempt.error) ? "rate-limited" : "unavailable");
+        return false;
+      }
       this.touchActivity();
       this.debug();
       return true;
     } catch (e) {
-      if (!this.ended) this.fail(isRateLimitError(e) ? "rate-limited" : "unavailable");
+      if (this.ended) return false;
+      if (sentinelGen !== this.connectGen) return true; // superseded
+      this.fail(isRateLimitError(e) ? "rate-limited" : "unavailable");
       return false;
     } finally {
       this.fallbackConnecting = false;
     }
   }
 
-  private async connectLive(token: string, resumptionHandle: string | null): Promise<void> {
-    if (this.ended) return;
+  private async connectLive(
+    token: string,
+    resumptionHandle: string | null,
+  ): Promise<ConnectLiveResult> {
+    if (this.ended) return { gen: this.connectGen, ok: false, error: new Error("ended") };
     const gen = ++this.connectGen;
     this.setupComplete = false;
     const config: Record<string, unknown> = {
@@ -545,18 +581,26 @@ export class GenieLiveSession {
     };
     const hook = getTestHook();
     let connected: LiveSessionLike;
-    if (hook?.connect) {
-      connected = await hook.connect({ model: this.activeModel, config, callbacks });
-    } else {
-      const ai = new GoogleGenAI({
-        apiKey: token,
-        httpOptions: { apiVersion: "v1beta" },
-      });
-      connected = (await ai.live.connect({
-        model: this.activeModel,
-        config: config as never,
-        callbacks: callbacks as never,
-      })) as unknown as LiveSessionLike;
+    try {
+      if (hook?.connect) {
+        connected = await hook.connect({ model: this.activeModel, config, callbacks });
+      } else {
+        const ai = new GoogleGenAI({
+          apiKey: token,
+          httpOptions: { apiVersion: "v1beta" },
+        });
+        connected = (await ai.live.connect({
+          model: this.activeModel,
+          config: config as never,
+          callbacks: callbacks as never,
+        })) as unknown as LiveSessionLike;
+      }
+    } catch (e) {
+      // QA HIGH round 3: never throw — return the generation
+      // sentinel with the error, so a rejection that lands after a
+      // newer attempt superseded this one (fallback already live)
+      // is recognisable as stale and cannot fail the live session.
+      return { gen, ok: false, error: e };
     }
     // QA HIGH: End/close/language-switch (or a superseding connect)
     // while the socket was opening — close the just-opened socket
@@ -569,10 +613,11 @@ export class GenieLiveSession {
       }
       if (this.ended) this.session = null;
       this.debug();
-      return;
+      return { gen, ok: true, error: null };
     }
     this.session = connected;
     this.debug();
+    return { gen, ok: true, error: null };
   }
 
   private handleMessage(msg: LiveServerMessage) {
@@ -715,6 +760,7 @@ export class GenieLiveSession {
           response: { output: result as Record<string, unknown> },
         });
       } catch {
+        if (this.ended) return; // End during tool call: stop the loop
         responses.push({
           id: call.id,
           name: call.name,
@@ -853,8 +899,18 @@ export class GenieLiveSession {
     this.clearBargeIn();
     this.closeSessionOnly();
     this.stopPlayback();
-    const tokenResult = await this.opts.fetchToken(this.activeModel);
-    if (this.ended) return;
+    // Sentinel for the token await (same rule as connectFallback):
+    // a newer attempt during token minting owns the session.
+    const sentinelGen = this.connectGen;
+    let tokenResult: LiveFetchTokenResult;
+    try {
+      tokenResult = await this.opts.fetchToken(this.activeModel);
+    } catch (e) {
+      if (this.ended || sentinelGen !== this.connectGen) return; // superseded
+      this.fail(isRateLimitError(e) ? "rate-limited" : "unavailable");
+      return;
+    }
+    if (this.ended || sentinelGen !== this.connectGen) return;
     if (!tokenResult.token) {
       this.fail(
         tokenResult.error === "rate-limited"
@@ -865,14 +921,14 @@ export class GenieLiveSession {
       );
       return;
     }
-    try {
-      await this.connectLive(tokenResult.token, this.resumptionHandle);
-      if (this.ended) return; // End during reconnect: socket closed
-      this.touchActivity();
-    } catch (e) {
-      if (this.ended) return;
-      this.fail(isRateLimitError(e) ? "rate-limited" : "unavailable");
+    const attempt = await this.connectLive(tokenResult.token, this.resumptionHandle);
+    if (this.ended) return; // End during reconnect: socket closed
+    if (attempt.gen !== this.connectGen) return; // superseded: newer owns it
+    if (!attempt.ok) {
+      this.fail(isRateLimitError(attempt.error) ? "rate-limited" : "unavailable");
+      return;
     }
+    this.touchActivity();
   }
 
   private handleUnexpectedClose() {
