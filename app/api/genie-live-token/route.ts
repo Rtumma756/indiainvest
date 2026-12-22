@@ -1,4 +1,8 @@
 import { NextResponse } from "next/server";
+import {
+  MAX_TOKEN_BODY_BYTES,
+  readBodyCapped,
+} from "../../../lib/request-guard";
 
 /**
  * POST /api/genie-live-token — mint a short-lived ephemeral token for
@@ -59,8 +63,14 @@ function isoIn(minutes: number): string {
 
 export async function POST(req: Request): Promise<NextResponse> {
   let model = LIVE_MODEL;
+  const capped = await readBodyCapped(req, MAX_TOKEN_BODY_BYTES);
+  if (!capped.ok) {
+    return NextResponse.json({ error: "payload_too_large" }, { status: 413 });
+  }
   try {
-    const body = (await req.json()) as { model?: unknown } | null;
+    const body = (capped.text ? JSON.parse(capped.text) : null) as
+      | { model?: unknown }
+      | null;
     if (body && typeof body.model === "string" && body.model) model = body.model;
   } catch {
     /* no/invalid JSON body — default to the primary model */

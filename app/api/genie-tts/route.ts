@@ -1,4 +1,8 @@
 import { NextResponse } from "next/server";
+import {
+  MAX_MUTATING_BODY_BYTES,
+  readBodyCapped,
+} from "../../../lib/request-guard";
 
 /**
  * POST /api/genie-tts — cloud voice for Genie Hear reply / Talk replies
@@ -56,9 +60,13 @@ function findAudio(data: unknown): string | null {
 }
 
 export async function POST(req: Request): Promise<NextResponse> {
+  const capped = await readBodyCapped(req, MAX_MUTATING_BODY_BYTES);
+  if (!capped.ok) {
+    return NextResponse.json({ error: "payload_too_large" }, { status: 413 });
+  }
   let body: unknown;
   try {
-    body = await req.json();
+    body = JSON.parse(capped.text);
   } catch {
     return NextResponse.json({ error: "bad_request", reason: "invalid_json" }, { status: 400 });
   }

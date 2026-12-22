@@ -1054,3 +1054,41 @@ html[data-reduce-motion="true"] .genie-orb-ring { animation: none !important; }
   .genie-sheet .genie-end { min-height: 52px; padding: 12px; }
   .genie-sheet-footer { padding-top: 9px; font-size: 12.5px; }
 }
+
+/* ---------------- Audit Dec 21, 2026: overflow + touch targets ----
+ * Horizontal-overflow guard at phone (390px), tablet (768px) and
+ * desktop (1280px) widths: clip (not hidden, so sticky sidebars /
+ * topbars keep working) plus media capped to its container. Wide
+ * data tables already scroll inside .table-responsive. */
+html, body {
+  overflow-x: clip;
+  max-width: 100%;
+}
+img, video, canvas {
+  max-width: 100%;
+}
+
+/* Touch targets >= 44px tall where feasible: every button, form
+ * control and nav/sidebar link. Inline text links inside prose are
+ * deliberately excluded. The `body` prefix on the component rules
+ * outranks the smaller min-heights in auri-shell.css / the voice
+ * sheet fit pass above (SIP toggle 36px, Genie language buttons
+ * 34px, sheet chips 42px on phones) without touching those files'
+ * layout. Checkbox/radio keep their native size — their labels are
+ * the tap target — recorded as a residual in the audit report. */
+button,
+[role="button"],
+input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+select,
+textarea,
+.btn,
+.nav-link,
+.sidebar-link {
+  min-height: 44px;
+}
+body .auri-sip-toggle button,
+body .genie-lang-btn,
+body .genie-sheet-chip,
+body .lang-toggle .btn {
+  min-height: 44px;
+}

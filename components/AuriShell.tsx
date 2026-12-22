@@ -277,6 +277,7 @@ export function AuriLanding(props: {
             is an existing product truth — signals/research, paper-only,
             never advice, NSE & BSE only. No new claim. */}
         <ul className="auri-trust-strip" aria-label="How IndiaInvest works">
+          <li>Beta</li>
           <li>Signals &amp; research</li>
           <li>Paper trading only</li>
           <li>Never investment advice</li>
