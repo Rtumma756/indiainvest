@@ -4,14 +4,15 @@
  * Run: node scripts/auri-intent.test.mjs
  * Imports the real lib/auri-intent.ts (Node type-stripping) — no copies.
  */
+import { readFileSync } from "node:fs";
 import { parseIntent, requiresConfirmation, parseSip, sipFutureValue, AURI_PILLS } from "../lib/auri-intent.ts";
 
 const UNIVERSE = [
-  { symbol: "RELIANCE", name: "Reliance Industries" },
-  { symbol: "TCS", name: "Tata Consultancy Services" },
-  { symbol: "INFY", name: "Infosys" },
-  { symbol: "HDFCBANK", name: "HDFC Bank" },
-  { symbol: "SBIN", name: "State Bank of India" },
+  { symbol: "RELIANCE", name: "Reliance Industries", sector: "Energy", group: "NIFTY 50" },
+  { symbol: "TCS", name: "Tata Consultancy Services", sector: "IT", group: "NIFTY 50" },
+  { symbol: "INFY", name: "Infosys", sector: "IT", group: "NIFTY 50" },
+  { symbol: "HDFCBANK", name: "HDFC Bank", sector: "Banks", group: "NIFTY 50" },
+  { symbol: "SBIN", name: "State Bank of India", sector: "Banks", group: "NIFTY 50" },
 ];
 
 let pass = 0, fail = 0;
@@ -79,6 +80,69 @@ for (const q of ["How is the market today?", "Compare RELIANCE vs TCS", "Show my
   const i = intent(q);
   check(`not-gated:${q.slice(0, 24)}`, i.needsConfirmation === false && !requiresConfirmation(i.kind));
 }
+
+// Advice-seeking is a question, not a trade instruction: never the
+// paper-trade confirmation card, never gated. A named stock opens
+// research, an unnamed ask opens signals (never advice either way).
+for (const q of [
+  "Should I buy RELIANCE?",
+  "Should I sell TCS now?",
+  "Is RELIANCE a good buy?",
+  "Is it a good time to buy Infosys?",
+  "Recommend a stock to buy",
+  "What stock should I buy?",
+  "RELIANCE — buy or sell?",
+  "Is TCS worth buying?",
+]) {
+  const i = intent(q);
+  check(`advice-not-trade:${q.slice(0, 28)}`,
+    i.kind === "advice" && i.needsConfirmation === false && !requiresConfirmation(i.kind) &&
+    (i.view === "research" || i.view === "signals"), JSON.stringify(i));
+}
+check("advice-symbol-research", intent("Should I buy RELIANCE?").view === "research");
+check("advice-unnamed-signals", intent("Recommend a stock").view === "signals");
+// Bare imperatives stay gated paper trades, question mark or not.
+check("imperative-still-trade", intent("Buy 10 shares of RELIANCE?").kind === "paper-trade");
+check("imperative-paper-still-trade", intent("Paper buy ₹25000 of Infosys").kind === "paper-trade");
+
+// Paper reset: a gated mutation, not a portfolio-view no-op.
+const reset = intent("Reset my paper account");
+check("paper-reset", reset.kind === "paper-reset" && reset.view === "paper", JSON.stringify(reset));
+check("paper-reset-gated", reset.needsConfirmation === true && requiresConfirmation(reset.kind));
+check("paper-reset-alt", intent("Clear my paper portfolio").kind === "paper-reset");
+check("portfolio-not-reset", intent("Show my paper account").kind === "portfolio");
+
+// Rankings/signals prompts keep their view and carry the named filter
+// (the word "filter"/a sector name must not hijack to Screens/Sectors).
+const rankBanks = intent("Filter rankings to Banks");
+check("rankings-filter-sector", rankBanks.kind === "rankings" && rankBanks.view === "rankings" && rankBanks.sector === "Banks", JSON.stringify(rankBanks));
+check("rankings-sector-alias", intent("Show rankings for banking stocks").sector === "Banks");
+check("rankings-group", intent("Rankings for NIFTY Next 50").group === "NIFTY Next 50");
+check("rankings-cap", intent("Filter rankings to large-cap").cap === "Large");
+check("rankings-symbol-query", intent("Rankings filter RELIANCE").query === "RELIANCE");
+check("rankings-no-filter", (() => { const i = intent("Show rankings"); return i.kind === "rankings" && !i.sector && !i.group && !i.cap; })());
+// "with"/"filter" must not be read as the IT sector.
+check("rankings-not-it-by-substring", !intent("Show rankings with filter").sector);
+check("rankings-it-explicit", intent("Rankings for IT sector").sector === "IT");
+const sigPharma = intent("Filter signals to pharma with R:R at least 3");
+check("signals-filter-sector-rr", sigPharma.kind === "signals" && sigPharma.view === "signals" && sigPharma.sector === "Pharma" && sigPharma.minRR === 3, JSON.stringify(sigPharma));
+check("signals-minrr", intent("Signals with minimum risk reward 2").minRR === 2);
+check("signals-plain", (() => { const i = intent("Today's signals"); return i.kind === "signals" && !i.sector && i.minRR === undefined; })());
+// Generic screens/sectors prompts are unchanged.
+check("screener-still-screens", intent("Filter stocks with momentum").view === "screens");
+check("sectors-still-sectors", intent("Which sectors are strong?").view === "sectors");
+
+// Shell wiring: advice/reset/filter intents are handled in page.tsx,
+// and the Paper view reset uses the in-app confirm card (native
+// window.confirm is auto-dismissed in embedded/test browsers, which
+// made Reset a silent no-op).
+const page = readFileSync(new URL("../app/app/page.tsx", import.meta.url), "utf8");
+check("wiring-advice-branch", page.includes('intent.kind === "advice"') && page.includes("never investment advice. Showing"));
+check("wiring-paper-reset-confirm", page.includes('intent.kind === "paper-reset"') && page.includes("setPaper(defaultPaper())"));
+check("wiring-rankings-filter", page.includes("initialSector={rankingsFilter.sector}") && page.includes("useState(props.initialSector)"));
+check("wiring-signals-filter", page.includes("initialSector={signalsFilter.sector}") && page.includes('id="signals-sector"'));
+const paperView = page.slice(page.indexOf("function PaperView"));
+check("wiring-reset-in-app-card", paperView.includes("setResetOpen(true)") && paperView.includes("<AuriConfirmCard") && !paperView.includes("window.confirm("));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

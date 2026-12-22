@@ -22,7 +22,7 @@
  */
 import type { Bar, IndexQuote, Stock } from "./types";
 import type { Fundamentals } from "./fundamentals";
-import { pctChange } from "./engine";
+import { computeSignalLevels, pctChange, type SignalLevelsInvalidReason } from "./engine";
 
 /** Comparison composite weights. Quality and value are heavier than sentiment — sentiment is not scored at all (no free source provides it). */
 export const COMPARE_WEIGHTS = { value: 0.3, quality: 0.25, momentum: 0.25, sdSetup: 0.2, sentiment: 0 };
@@ -136,8 +136,19 @@ export interface CompareStats {
   allConfluence: boolean;
   entry: number;
   stop: number;
+  /** Near edge of the supply zone — an actual level, never derived from the minimum R:R. */
   target: number;
+  /** (target − entry) / (entry − stop) from the actual levels; 0 when they are not ordered stop < entry < target. */
   rr: number;
+  /**
+   * True only when stop < entry < target on actual levels and the
+   * actual R:R clears the minimum. A stock can still be compared
+   * when false, but it is never the suggested pick — its levels are
+   * not a usable setup (e.g. price already below the demand zone,
+   * which put the stop above the entry, or supply at/below entry).
+   */
+  levelsValid: boolean;
+  levelsInvalidReason: SignalLevelsInvalidReason | null;
 }
 
 function ema(values: number[], period: number): number[] {
@@ -207,10 +218,7 @@ export function buildCompareStats(stock: Stock, bars: Bar[], indices: IndexQuote
     { id: "demand", met: stock.zone !== "supply" },
     { id: "notOverbought", met: stock.rsi < 70 },
   ];
-  const entry = Math.round(price * 100) / 100;
-  const stop = Math.round(stock.demandLow * 0.985 * 100) / 100;
-  const risk = Math.max(0.01, entry - stop);
-  const target = Math.round((entry + risk * minRR) * 100) / 100;
+  const levels = computeSignalLevels(stock, minRR);
   return {
     stock,
     bars: bars.length,
@@ -237,10 +245,12 @@ export function buildCompareStats(stock: Stock, bars: Bar[], indices: IndexQuote
     breakdown,
     confluence,
     allConfluence: confluence.every((c) => c.met),
-    entry,
-    stop,
-    target,
-    rr: Math.round(((target - entry) / risk) * 10) / 10,
+    entry: levels.entry,
+    stop: levels.stop,
+    target: levels.target,
+    rr: levels.rr,
+    levelsValid: levels.valid,
+    levelsInvalidReason: levels.invalidReason,
   };
 }
 
@@ -297,9 +307,9 @@ export function factorCell(def: FactorDef, cs: CompareStats): FactorCell {
   }
 }
 
-/** The highest-scoring match: highest composite among stocks meeting every confluence check. null when none qualifies — the UI then shows no pick, only the scores. */
+/** The highest-scoring match: highest composite among stocks meeting every confluence check AND with valid actual levels (stop < entry < target, actual R:R at/above the minimum). null when none qualifies — the UI then shows no pick, only the scores. */
 export function suggestPick(stats: CompareStats[]): CompareStats | null {
-  const eligible = stats.filter((cs) => cs.allConfluence);
+  const eligible = stats.filter((cs) => cs.allConfluence && cs.levelsValid);
   if (!eligible.length) return null;
   return eligible.reduce((best, cs) => (cs.composite > best.composite ? cs : best), eligible[0]);
 }

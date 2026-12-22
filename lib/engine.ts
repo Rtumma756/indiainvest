@@ -254,16 +254,91 @@ export function linkageFor(stock: Stock, indices: IndexQuote[]): { linkage: Sign
   return { linkage: "none", note: "No chain link — standalone supply/demand setup." };
 }
 
+/** Why a set of entry/stop/target levels is not a usable long setup. */
+export type SignalLevelsInvalidReason =
+  | "non-finite-or-non-positive"
+  | "inverted-zone"
+  | "entry-below-demand-zone"
+  | "stop-not-below-entry"
+  | "target-not-above-entry"
+  | "rr-below-minimum";
+
+export interface SignalLevels {
+  entry: number;
+  stop: number;
+  target: number;
+  /**
+   * (target − entry) / (entry − stop) from the actual rounded levels
+   * above, to 2 dp. 0 when the levels are not ordered
+   * stop < entry < target (no meaningful ratio exists then); when the
+   * ordering holds but the ratio is under the minimum, the real ratio
+   * is still reported and `valid` is false.
+   */
+  rr: number;
+  valid: boolean;
+  invalidReason: SignalLevelsInvalidReason | null;
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** A minimum R:R is only meaningful when finite and positive; anything else falls back to the default bar rather than silently disabling it. */
+function normalizeMinRR(minRR: number): number {
+  return Number.isFinite(minRR) && minRR > 0 ? minRR : MIN_RR_DEFAULT;
+}
+
+/**
+ * Entry/stop/target for a long demand-zone setup, from actual levels:
+ * entry is the current price, the stop sits 1.5% below the demand
+ * zone, and the target is the near edge of the supply zone (where
+ * sellers stepped in before) — never derived from the minimum R:R.
+ * The minimum R:R is a filter on the resulting ratio, not an input
+ * to the target, so `rr` varies with the levels instead of always
+ * reading back the chosen minimum.
+ *
+ * Invalid honestly (valid: false, with the reason) when the price has
+ * already broken below the demand zone the stop is based on — that
+ * is how the stop could sit above the entry — when the supply zone
+ * is at/below the entry, when the zones themselves are inverted or
+ * non-finite, or when the actual ratio is below the minimum.
+ * Ordering is judged on the rounded levels that get displayed.
+ */
+export function computeSignalLevels(
+  stock: Pick<Stock, "price" | "demandLow" | "demandHigh" | "supplyLow" | "supplyHigh">,
+  minRR = MIN_RR_DEFAULT,
+): SignalLevels {
+  const entry = round2(stock.price);
+  const stop = round2(stock.demandLow * 0.985);
+  const target = round2(stock.supplyLow);
+  const invalid = (invalidReason: SignalLevelsInvalidReason, rr = 0): SignalLevels => ({
+    entry, stop, target, rr, valid: false, invalidReason,
+  });
+  const levels = [stock.price, stock.demandLow, stock.demandHigh, stock.supplyLow, stock.supplyHigh];
+  if (levels.some((n) => !Number.isFinite(n) || n <= 0)) return invalid("non-finite-or-non-positive");
+  if (stock.demandLow > stock.demandHigh || stock.supplyLow > stock.supplyHigh) return invalid("inverted-zone");
+  if (entry < round2(stock.demandLow)) return invalid("entry-below-demand-zone");
+  if (stop >= entry) return invalid("stop-not-below-entry");
+  if (target <= entry) return invalid("target-not-above-entry");
+  const rrRaw = (target - entry) / (entry - stop);
+  const rr = round2(rrRaw);
+  // Filter on the unrounded ratio: a true 2.46 must not pass a 2.5 bar
+  // by rounding up for display.
+  if (rrRaw < normalizeMinRR(minRR) - 1e-9) return invalid("rr-below-minimum", rr);
+  return { entry, stop, target, rr, valid: true, invalidReason: null };
+}
+
 export function todaysSignals(stocks: Stock[], indices: IndexQuote[], minRR = MIN_RR_DEFAULT): Signal[] {
   return stocks
     .filter((s) => s.score >= 45 && s.zone === "demand" && s.trend !== "down")
+    // Only setups whose actual levels are ordered stop < entry <
+    // target and whose actual R:R clears the chosen minimum are
+    // shown; the rest are excluded, never shown with a manufactured
+    // target. Slicing happens after this filter so invalid setups
+    // cannot crowd valid ones out of the list.
+    .map((s) => ({ s, levels: computeSignalLevels(s, minRR) }))
+    .filter(({ levels }) => levels.valid)
     .slice(0, 40)
-    .map((s, i) => {
-      const entry = Math.round(s.price * 100) / 100;
-      const stop = Math.round(s.demandLow * 0.985 * 100) / 100;
-      const risk = Math.max(0.01, entry - stop);
-      const target = Math.round((entry + risk * minRR) * 100) / 100;
-      const rr = Math.round(((target - entry) / risk) * 10) / 10;
+    .map(({ s, levels }, i) => {
+      const { entry, stop, target, rr } = levels;
       const { linkage, note } = linkageFor(s, indices);
       const flags = flagStock(s);
       const caution =
@@ -275,9 +350,10 @@ export function todaysSignals(stocks: Stock[], indices: IndexQuote[], minRR = MI
       return {
         symbol: s.symbol, name: s.name, sector: s.sector, price: entry, score: s.score,
         scoreBreakdown: { momentum: s.momentum, value: s.value, quality: s.quality, sdSetup: s.sdSetup },
-        demandLow: s.demandLow, demandHigh: s.demandHigh, entry, stop, target, rr,
+        demandLow: s.demandLow, demandHigh: s.demandHigh,
+        supplyLow: s.supplyLow, supplyHigh: s.supplyHigh, entry, stop, target, rr,
         linkage, linkageNote: note,
-        reason: `${s.name} is in a demand zone (₹${s.demandLow}–₹${s.demandHigh}) after a break of structure, composite score ${s.score}/100 (momentum ${s.momentum}, S&D setup ${s.sdSetup}). Entry near ₹${entry}, stop below the zone at ₹${stop}, target ₹${target} for ${rr}:1 reward:risk.`,
+        reason: `${s.name} is in a demand zone (₹${s.demandLow}–₹${s.demandHigh}) after a break of structure, composite score ${s.score}/100 (momentum ${s.momentum}, S&D setup ${s.sdSetup}). Entry near ₹${entry}, stop below the demand zone at ₹${stop}, target at the supply zone (₹${s.supplyLow}–₹${s.supplyHigh}) near ₹${target} for ${rr}:1 reward:risk.`,
         caution, flags,
         isNewToday: i % 3 === 0,
       };
@@ -328,6 +404,10 @@ export function runScreens(stocks: Stock[]): Record<string, ScreenRow[]> {
 type StrategyId = "trend" | "mean-reversion" | "sd-breakout" | "momentum";
 
 export function backtestOnBars(strategy: StrategyId, symbol: string, bars: Bar[], minRR = MIN_RR_DEFAULT): BacktestResult {
+  // Here minRR is the strategy's exit rule (target = entry + 1.5·ATR·minRR),
+  // not a displayed ratio — but a non-positive/non-finite value would put
+  // the target at or below the entry, so it falls back to the default.
+  minRR = normalizeMinRR(minRR);
   const closes = bars.map((b) => b.close);
   let equity = 100;
   let peak = 100;

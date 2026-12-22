@@ -116,7 +116,7 @@ const STRATEGIES: { id: StrategyId; labelKey: string }[] = [
 const LEARN_LESSONS: { title: string; body: string }[] = [
   { title: "Supply and demand zones, in plain words", body: "A demand zone is a price area where buyers stepped in strongly before — the last move up started there. A supply zone is where sellers took over. IndiaInvest marks zones from the candle before the big move and only trusts a zone after a break of structure confirms it." },
   { title: "Break of structure (BOS)", body: "When price breaks above a previous swing high, buyers are in control; below a swing low, sellers are. A BOS-validated swing is the evidence the supply & demand module needs before it calls a zone valid." },
-  { title: "Risk:reward, and why 2.5 is the default", body: "If you risk ₹1 to make ₹2.50, you can be wrong more than half the time and still come out ahead. The default minimum R:R is 2.5 — any setup below that is shown as failing the rule, not hidden." },
+  { title: "Risk:reward, and why 2.5 is the default", body: "If you risk ₹1 to make ₹2.50, you can be wrong more than half the time and still come out ahead. The default minimum R:R is 2.5 — only setups whose actual supply-zone target gives at least that R:R are shown." },
   { title: "The 1% risk rule", body: "Risk at most 1% of the account on any one trade. On a ₹10,00,000 paper account that is ₹10,000. Position size comes from the distance to the stop, not from a feeling." },
   { title: "Walk-forward testing, honestly", body: "Tune on the first half of the bars, test on the second half which the tuner never saw. If performance decays, the app flags it instead of hiding it. A strategy that only works in-sample is not a strategy." },
   { title: "What a stop-loss does — and does not do", body: "A stop-loss caps one trade, not the portfolio. After a stop-out, re-entering the same rule can lose again — the backtest shows that drawdown honestly instead of hiding it." },
@@ -484,6 +484,13 @@ function App() {
   const [pendingConfirm, setPendingConfirm] = useState<{
     title: string; lines: string[]; confirmLabel: string; run: () => void;
   } | null>(null);
+  // Filter named in a rankings/signals prompt ("filter rankings to
+  // Banks", "signals for pharma with R:R at least 3"). The tick
+  // remounts the view so the prompt's filter replaces whatever the
+  // view's own controls were left on.
+  const [rankingsFilter, setRankingsFilter] = useState<{ sector: string; group: string; cap: string; query: string; tick: number }>(
+    { sector: "", group: "", cap: "", query: "", tick: 0 });
+  const [signalsFilter, setSignalsFilter] = useState<{ sector: string; tick: number }>({ sector: "", tick: 0 });
   const landingAskRef = useRef<HTMLInputElement>(null);
   const wsAskRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -1047,7 +1054,36 @@ function App() {
     if (intent.kind === "sip" && intent.sip) { setSipParams(intent.sip); return; }
     setSipParams(null);
     const sym = intent.symbols[0];
+    if (intent.kind === "advice") {
+      // Advice-seeking ("Should I buy RELIANCE?") is a question, not
+      // a trade instruction: no confirmation card, no paper trade.
+      // Signals/research only, never advice — say so, then show the
+      // named stock's research card or today's signals.
+      pushToast(sym
+        ? `Signals & research only — never investment advice. Showing ${sym} research; no paper trade placed.`
+        : "Signals & research only — never investment advice. Showing today's signals; no paper trade placed.");
+      if (sym) {
+        setResearchSymbol(sym);
+        setDetail(null);
+        setView("research");
+        window.scrollTo({ top: 0 });
+      } else {
+        setSignalsFilter({ sector: "", tick: Date.now() });
+        setView("signals");
+      }
+      return;
+    }
     if (requiresConfirmation(intent.kind)) {
+      if (intent.kind === "paper-reset") {
+        setView("paper");
+        setPendingConfirm({
+          title: t("resetPaper"),
+          lines: [t("resetConfirm"), "Paper only — no broker, no live order, no real money."],
+          confirmLabel: t("resetPaper"),
+          run: () => { setPaper(defaultPaper()); pushToast(t("toastReset")); },
+        });
+        return;
+      }
       if (intent.kind === "paper-trade" && sym && intent.side) {
         const stock = stocks.find((x) => x.symbol === sym);
         const priceLine = stock && stock.price > 0
@@ -1091,6 +1127,22 @@ function App() {
       setView("compare");
       return;
     }
+    if (intent.kind === "rankings") {
+      // Apply the filter named in the prompt to the real Rankings
+      // controls (sector/group/cap/search), clearing the rest.
+      setRankingsFilter({
+        sector: intent.sector ?? "", group: intent.group ?? "",
+        cap: intent.cap ?? "", query: intent.query ?? "", tick: Date.now(),
+      });
+      setView("rankings");
+      return;
+    }
+    if (intent.kind === "signals") {
+      if (intent.minRR != null) setMinRR(intent.minRR);
+      setSignalsFilter({ sector: intent.sector ?? "", tick: Date.now() });
+      setView("signals");
+      return;
+    }
     if (sym && intent.view === "backtest") setBacktestSymbol(sym);
     if (sym && intent.view === "results") setResultsSymbol(sym);
     if (sym && intent.view === "health") setHealthSymbol(sym);
@@ -1107,7 +1159,7 @@ function App() {
       return;
     }
     if (intent.view) setView(intent.view);
-  }, [stocks, sampleMode, watchlists, view, prevView, executePaperTrade, handleGenieText, pushToast]);
+  }, [stocks, sampleMode, watchlists, view, prevView, executePaperTrade, handleGenieText, pushToast, t]);
 
   return (
     <div className="auri-root">
@@ -1171,7 +1223,8 @@ function App() {
               lastRefreshAt={lastRefreshAt} indicesFetchedAt={indicesFetchedAt} signalTrust={signalTrust}
               onMethodology={goMethodology}
               regime={regime} statusLabel={status.label} statusOpen={status.open}
-              onViewSignals={() => setView("signals")} onViewRankings={() => setView("rankings")}
+              onViewSignals={() => { setSignalsFilter({ sector: "", tick: Date.now() }); setView("signals"); }}
+              onViewRankings={() => { setRankingsFilter({ sector: "", group: "", cap: "", query: "", tick: Date.now() }); setView("rankings"); }}
               onSelect={setDetail} lookupSymbol={lookupSymbol} setLookupSymbol={setLookupSymbol}
               onLookup={doLookup} lookupResult={lookupResult} lookupError={lookupError} lookupLoading={lookupLoading}
               compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare}
@@ -1182,14 +1235,14 @@ function App() {
             />
           )}
           {view === "signals" && (
-            <SignalsView t={t} signals={signals} stocks={stocks} minRR={minRR} setMinRR={setMinRR} loading={loading}
+            <SignalsView key={signalsFilter.tick} initialSector={signalsFilter.sector} t={t} signals={signals} stocks={stocks} minRR={minRR} setMinRR={setMinRR} loading={loading}
               signalTrust={signalTrust} loadedCount={stocks.length} lastRefreshAt={lastRefreshAt}
               dataAsOf={dataAsOf} sampleMode={sampleMode} lang={lang} onMethodology={goMethodology} onSelect={(s) => {
               const st = stocks.find((x) => x.symbol === s.symbol);
               if (st) setDetail(st);
             }} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} />
           )}
-          {view === "rankings" && <RankingsView t={t} stocks={stocks} loading={loading} lastRefreshAt={lastRefreshAt} dataAsOf={dataAsOf} sampleMode={sampleMode} lang={lang} onMethodology={goMethodology} onSelect={setDetail} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} />}
+          {view === "rankings" && <RankingsView key={rankingsFilter.tick} initialSector={rankingsFilter.sector} initialGroup={rankingsFilter.group} initialCap={rankingsFilter.cap} initialQuery={rankingsFilter.query} t={t} stocks={stocks} loading={loading} lastRefreshAt={lastRefreshAt} dataAsOf={dataAsOf} sampleMode={sampleMode} lang={lang} onMethodology={goMethodology} onSelect={setDetail} compareSyms={compareSyms} onAddToCompare={addToCompare} onRemoveFromCompare={removeFromCompare} />}
           {view === "compare" && (
             <CompareView
               t={t} stocks={stocks} indices={indices} regimeLabel={regime.label} minRR={minRR}
@@ -1602,6 +1655,7 @@ function LookupCard({ t, stock, lang, onMethodology, onSelect, compareSyms, onAd
 
 function SignalsView(props: {
   t: (k: string) => string;
+  initialSector: string;
   signals: Signal[];
   stocks: Stock[];
   minRR: number;
@@ -1620,6 +1674,12 @@ function SignalsView(props: {
   onRemoveFromCompare: (sym: string) => void;
 }) {
   const { t } = props;
+  const [sector, setSector] = useState(props.initialSector);
+  const sectorOptions = Array.from(new Set([
+    ...props.signals.map((s) => s.sector),
+    ...(sector ? [sector] : []),
+  ])).sort();
+  const displayed = sector ? props.signals.filter((s) => s.sector === sector) : props.signals;
   return (
     <div>
       <h1 className="h4">{t("todaysSignals")}</h1>
@@ -1647,13 +1707,24 @@ function SignalsView(props: {
             <option value={2}>2.0</option>
             <option value={2.5}>2.5</option>
             <option value={3}>3.0</option>
+            {/* A prompt can name another bar ("R:R at least 4"); keep it
+                selectable instead of showing a blank select. */}
+            {![2, 2.5, 3].includes(props.minRR) && <option value={props.minRR}>{props.minRR.toFixed(1)}</option>}
+          </select>
+          <label className="form-label mb-0" htmlFor="signals-sector">{t("sector")}</label>
+          <select id="signals-sector" className="form-select w-auto" value={sector} onChange={(e) => setSector(e.target.value)} aria-label={t("sector")}>
+            <option value="">{t("filterSector")}</option>
+            {sectorOptions.map((s) => (<option key={s} value={s}>{s}</option>))}
           </select>
           <span className="small text-secondary">{t("adjustRR")}</span>
         </div>
       </div>
       {!props.loading && props.signalTrust !== "withheld" && !props.signals.length && <div className="alert alert-info">{t("noSignals")}</div>}
+      {!props.loading && props.signalTrust !== "withheld" && props.signals.length > 0 && !displayed.length && (
+        <div className="alert alert-info">{t("noMatches")} ({sector})</div>
+      )}
       <div className="row g-3">
-        {props.signalTrust !== "withheld" && props.signals.map((s) => (
+        {props.signalTrust !== "withheld" && displayed.map((s) => (
           <div className="col-md-6" key={s.symbol}>
             <div className="card card-lift h-100">
               <div className="card-body">
@@ -1698,18 +1769,18 @@ function SignalsView(props: {
 
 /* ---------------- Rankings ---------------- */
 
-function RankingsView(props: { t: (k: string) => string; stocks: Stock[]; loading: boolean; lastRefreshAt: string; dataAsOf: string; sampleMode: boolean; lang: Lang; onMethodology: () => void; onSelect: (s: Stock) => void; compareSyms: string[]; onAddToCompare: (sym: string) => void; onRemoveFromCompare: (sym: string) => void }) {
+function RankingsView(props: { t: (k: string) => string; initialSector: string; initialGroup: string; initialCap: string; initialQuery: string; stocks: Stock[]; loading: boolean; lastRefreshAt: string; dataAsOf: string; sampleMode: boolean; lang: Lang; onMethodology: () => void; onSelect: (s: Stock) => void; compareSyms: string[]; onAddToCompare: (sym: string) => void; onRemoveFromCompare: (sym: string) => void }) {
   const { t } = props;
-  const [query, setQuery] = useState("");
-  const [sector, setSector] = useState("");
-  const [group, setGroup] = useState("");
-  const [cap, setCap] = useState("");
+  const [query, setQuery] = useState(props.initialQuery);
+  const [sector, setSector] = useState(props.initialSector);
+  const [group, setGroup] = useState(props.initialGroup);
+  const [cap, setCap] = useState(props.initialCap);
   const [sortKey, setSortKey] = useState<"score" | "price" | "changePct" | "rsi">("score");
   const [showN, setShowN] = useState(50);
   const filtered = useMemo(() => {
     let list = props.stocks;
-    if (query) {
-      const q = query.toLowerCase();
+    if (query.trim()) {
+      const q = query.trim().toLowerCase();
       list = list.filter((s) => s.symbol.toLowerCase().includes(q) || s.name.toLowerCase().includes(q));
     }
     if (sector) list = list.filter((s) => displaySector(s) === sector);
@@ -4115,6 +4186,7 @@ function PaperView(props: {
 }) {
   const { t, paper, setPaper, pushToast } = props;
   const [buyOpen, setBuyOpen] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
   const [buySymbol, setBuySymbol] = useState("");
   const [buyAmount, setBuyAmount] = useState(10000);
   const [sellPos, setSellPos] = useState<PaperPosition | null>(null);
@@ -4286,7 +4358,10 @@ function PaperView(props: {
       </div>
       <div className="d-flex gap-2 flex-wrap mb-3">
         <button className="btn btn-success" onClick={() => { setBuySymbol(props.signals[0]?.symbol || props.stocks[0]?.symbol || ""); setBuyOpen(true); }}>{t("openBuyTicket")}</button>
-        <button className="btn btn-outline-danger" onClick={() => { if (window.confirm(t("resetConfirm"))) { setPaper(defaultPaper()); pushToast(t("toastReset")); } }}>{t("resetPaper")}</button>
+        {/* In-app confirm card, not window.confirm: native dialogs are
+            auto-dismissed/suppressed in embedded webviews and test
+            browsers, which made Reset a silent no-op there. */}
+        <button className="btn btn-outline-danger" onClick={() => setResetOpen(true)}>{t("resetPaper")}</button>
       </div>
       <div className="card mb-3">
         <div className="card-header fw-semibold">{t("openPositions")}</div>
@@ -4395,6 +4470,21 @@ function PaperView(props: {
           </table>
         </div>
       </div>
+      {resetOpen && (
+        <AuriConfirmCard
+          title={t("resetPaper")}
+          lines={[t("resetConfirm"), "Paper only — no broker, no live order, no real money."]}
+          confirmLabel={t("resetPaper")}
+          onCancel={() => setResetOpen(false)}
+          onConfirm={() => {
+            setPaper(defaultPaper());
+            setBuyOpen(false);
+            setSellPos(null);
+            setResetOpen(false);
+            pushToast(t("toastReset"));
+          }}
+        />
+      )}
       {buyOpen && (
         <div className="modal-backdrop-custom" onClick={() => setBuyOpen(false)}>
           <div className="modal-dialog-custom" onClick={(e) => e.stopPropagation()}>

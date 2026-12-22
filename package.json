@@ -33,7 +33,8 @@
     "cap:doctor": "npx cap doctor",
     "test:auri-intent": "node scripts/auri-intent.test.mjs",
     "test:genie-voice": "node scripts/genie-voice.test.mjs",
-    "test:security-audit": "node scripts/security-audit.test.mjs"
+    "test:security-audit": "node scripts/security-audit.test.mjs",
+    "test:signal-math": "node scripts/signal-math.test.mjs"
   },
   "version": "1.0.0"
 }

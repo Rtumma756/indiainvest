@@ -49,9 +49,13 @@ export interface Signal {
   scoreBreakdown: { momentum: number; value: number; quality: number; sdSetup: number };
   demandLow: number;
   demandHigh: number;
+  supplyLow: number;
+  supplyHigh: number;
   entry: number;
   stop: number;
+  /** Near edge of the supply zone — an actual level, never derived from the minimum R:R. */
   target: number;
+  /** (target − entry) / (entry − stop) from the actual levels; always stop < entry < target on a returned signal. */
   rr: number;
   linkage: "confirmed" | "armed" | "none";
   linkageNote: string;
