@@ -156,7 +156,9 @@ function isAdviceSeeking(q: string): boolean {
     /\b(?:buy|sell|hold) or (?:buy|sell|hold)\b/.test(q) ||
     /\bwhich (?:stock|share|one)\b[^?.]{0,36}\b(?:buy|invest|pick|choose)\b/.test(q) ||
     /\bbest (?:stock|share)s? to (?:buy|invest)\b/.test(q) ||
-    /\bdo you think\b[^?.]{0,48}\b(?:buy|sell|invest)\b/.test(q)
+    /\bdo you think\b[^?.]{0,48}\b(?:buy|sell|invest)\b/.test(q) ||
+    /\b(?:tell me if|whether|if)\b[^?.]{0,32}\b(?:should (?:i|we)|(?:i|we) should)\b/.test(q) ||
+    /^\s*i should (?:buy|sell|invest|exit|hold)\b/.test(q)
   );
 }
 
@@ -198,10 +200,10 @@ function parseSector(q: string, universe: UniverseLike[]): string | undefined {
   for (const [re, sector] of SECTOR_ALIASES) {
     // Bare "it" is a pronoun, not the IT sector — only the spelled-out
     // form (handled above) or an explicit "IT sector/stocks" counts.
-    if (sector === "IT" && !/\bit (?:sector|stocks?|shares?)\b/.test(q)) continue;
+    if (sector === "IT" && !(/\binformation technology\b/.test(q) || /\bit (?:sector|stocks?|shares?)\b/.test(q) || /\bfor it\s*[?.]?\s*$/.test(q))) continue;
     if (re.test(q)) return sector;
   }
-  if (/\bit (?:sector|stocks?|shares?)\b/.test(q)) return "IT";
+  if (/\bit (?:sector|stocks?|shares?)\b/.test(q) || /\bfor it\s*[?.]?\s*$/.test(q)) return "IT";
   return undefined;
 }
 
@@ -273,21 +275,6 @@ export function parseIntent(rawQuery: string, universe: UniverseLike[]): AuriInt
   if (/\bsip\b|systematic investment|lump\s?sum|monthly invest|invest .*per month/.test(q)) {
     return { ...base, kind: "sip", view: null, sip: parseSip(prompt) };
   }
-  // Comparison.
-  if (/\bcompare\b|\bvs\.?\b|\bversus\b/.test(q) || symbols.length >= 2) {
-    if (symbols.length >= 2) return { ...base, kind: "compare", view: "compare" };
-    if (/\bcompare\b/.test(q)) return { ...base, kind: "compare", view: "compare" };
-  }
-  if (/backtest|walk[-\s]?forward/.test(q)) return { ...base, kind: "backtest", view: "backtest" };
-  if (/results?|quarterly|earnings|q[1-4]\b/.test(q) && (symbols.length || /results?/.test(q))) {
-    return { ...base, kind: "results", view: "results" };
-  }
-  if (/company health|health (?:of|check|score)/.test(q)) return { ...base, kind: "health", view: "health" };
-  if (/portfolio health/.test(q)) return { ...base, kind: "portfolio", view: "phealth" };
-  if (/risk/.test(q) && /portfolio|my|exposure|concentration/.test(q)) return { ...base, kind: "risk", view: "risk" };
-  if (/portfolio|my holdings|paper (?:account|trading|portfolio)|holdings/.test(q)) {
-    return { ...base, kind: "portfolio", view: "paper" };
-  }
   // Explicit rankings/signals BEFORE the screener/sector routes: the
   // word "filter" (or a sector name) in "filter rankings to Banks" /
   // "signals for pharma" used to hijack the prompt to Screens/Sectors
@@ -305,6 +292,21 @@ export function parseIntent(rawQuery: string, universe: UniverseLike[]): AuriInt
       ...base, kind: "signals", view: "signals",
       sector: parseSector(q, universe), minRR: parseMinRR(q),
     };
+  }
+  // Comparison.
+  if (/\bcompare\b|\bvs\.?\b|\bversus\b/.test(q) || symbols.length >= 2) {
+    if (symbols.length >= 2) return { ...base, kind: "compare", view: "compare" };
+    if (/\bcompare\b/.test(q)) return { ...base, kind: "compare", view: "compare" };
+  }
+  if (/backtest|walk[-\s]?forward/.test(q)) return { ...base, kind: "backtest", view: "backtest" };
+  if (/results?|quarterly|earnings|q[1-4]\b/.test(q) && (symbols.length || /results?/.test(q))) {
+    return { ...base, kind: "results", view: "results" };
+  }
+  if (/company health|health (?:of|check|score)/.test(q)) return { ...base, kind: "health", view: "health" };
+  if (/portfolio health/.test(q)) return { ...base, kind: "portfolio", view: "phealth" };
+  if (/risk/.test(q) && /portfolio|my|exposure|concentration/.test(q)) return { ...base, kind: "risk", view: "risk" };
+  if (/portfolio|my holdings|paper (?:account|trading|portfolio)|holdings/.test(q)) {
+    return { ...base, kind: "portfolio", view: "paper" };
   }
   if (/screener|screen|filter|stocks? (?:with|under|above|below)|momentum stocks|value stocks|dividend stocks/.test(q)) {
     return { ...base, kind: "screener", view: "screens" };

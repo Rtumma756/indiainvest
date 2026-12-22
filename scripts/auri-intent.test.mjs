@@ -124,6 +124,12 @@ check("rankings-no-filter", (() => { const i = intent("Show rankings"); return i
 // "with"/"filter" must not be read as the IT sector.
 check("rankings-not-it-by-substring", !intent("Show rankings with filter").sector);
 check("rankings-it-explicit", intent("Rankings for IT sector").sector === "IT");
+check("rankings-it-bare", intent("Rankings for IT").sector === "IT");
+check("rankings-information-technology", intent("Rankings for information technology").sector === "IT");
+check("rankings-power-not-compare", intent("Rankings for Power").kind === "rankings" && intent("Rankings for Power").sector === "Power");
+check("signals-power-not-compare", intent("Signals for Power").kind === "signals");
+check("advice-tell-me-if", intent("Tell me if I should buy RELIANCE").kind === "advice");
+check("advice-i-should", intent("I should buy RELIANCE").kind === "advice");
 const sigPharma = intent("Filter signals to pharma with R:R at least 3");
 check("signals-filter-sector-rr", sigPharma.kind === "signals" && sigPharma.view === "signals" && sigPharma.sector === "Pharma" && sigPharma.minRR === 3, JSON.stringify(sigPharma));
 check("signals-minrr", intent("Signals with minimum risk reward 2").minRR === 2);
