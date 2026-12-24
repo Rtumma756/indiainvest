@@ -38,7 +38,7 @@
  * language.
  *
  * Grounding: the Live session is seeded with the app's live snapshot
- * (market, top signals, Analyst Take, today's key news, sectors,
+ * (market, top signals, Today's Market Summary, today's key news, sectors,
  * backtests, paper balance) and the model has tools — getFundamentals,
  * getComparison, screenStocks, getSector, getPaperPortfolio, getNews,
  * getMarketSnapshot — all reading the app's live data. It answers

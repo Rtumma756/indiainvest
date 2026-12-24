@@ -3530,7 +3530,7 @@ function SectorsView(props: {
   );
 }
 
-/* ---------------- Analyst Take ---------------- */
+/* ---------------- Today's Market Summary ---------------- */
 
 function AnalystTakePanel(props: {
   t: (k: string) => string;

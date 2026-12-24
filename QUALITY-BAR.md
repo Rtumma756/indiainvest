@@ -227,7 +227,7 @@ Nav cut Dec 2 (assessment §6; commit `bd8f276`): 10+ items → **5 groups,
 no screen lost**. Every screen lives in exactly one group.
 (`app/app/page.tsx` `NAV_GROUPS`.)
 
-1. **Home** — dashboard, daily Analyst Take, market news, breadth.
+1. **Home** — dashboard, daily Today's Market Summary, market news, breadth.
 2. **Discover** — signals, rankings, sectors (21), screens & flags.
 3. **My Portfolio** — paper trading (virtual ₹10,00,000), Company
    Health, Risk Detector, Thesis Tracker, watchlists.
@@ -459,9 +459,12 @@ source here before quoting it.
   presentation. The signals rename was already done Dec 2 in Phase 1
   (commit 3d52ad0; `lib/i18n.ts` `todaysSignals` / `navSignals` =
   "Research Opportunities" — verified in git Dec 4); only the
-  "Analyst Take" → "Market Brief" rename and the SEBI review remain
-  his call, not regression items. Do not re-flag the signals rename
-  as undone or as a regression.
+  "Analyst Take" rename was done Dec 24, 2026 as "Today's Market
+  Summary" (EN/TE/GU panel, Genie/Talk copy; old name kept only as a
+  Genie intent alias; regression-pinned in
+  `scripts/regression-smoke.mjs`) — Preview-only until separately
+  approved for promotion. The SEBI-specialist review remains owed.
+  Do not re-flag either rename as undone or as a regression.
 
 ## Process rule (user, Dec 3 — applies to ALL products)
 

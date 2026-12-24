@@ -1311,7 +1311,7 @@ export class GenieLiveSession {
 export const MARKET_SNAPSHOT_TOOL: FunctionDeclaration = {
   name: "getMarketSnapshot",
   description:
-    "Get the latest IndiaInvest market snapshot from the app's live data: market regime, India VIX, top signals with entry/stop/target, best and worst sectors, the Analyst Take summary, and the paper-trading balance. Call this when the user asks about anything not already in the conversation context, or when you need fresh numbers. It costs nothing — it reads data already loaded in the app.",
+    "Get the latest IndiaInvest market snapshot from the app's live data: market regime, India VIX, top signals with entry/stop/target, best and worst sectors, Today's Market Summary, and the paper-trading balance. Call this when the user asks about anything not already in the conversation context, or when you need fresh numbers. It costs nothing — it reads data already loaded in the app.",
   parametersJsonSchema: {
     type: "object",
     properties: {

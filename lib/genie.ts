@@ -4,7 +4,7 @@
  * Client-side only: keyword/intent matching over a fixed knowledge base
  * in English, Telugu and Gujarati. No API key, no backend call, no cost,
  * no LLM — Genie answers from the app's live state (stocks, signals,
- * Analyst Take, compare tray, paper account) and from fixed guidance
+ * Today's Market Summary, compare tray, paper account) and from fixed guidance
  * text about how each feature works.
  *
  * Compliance: guidance answers that touch suggestions always carry the
@@ -454,15 +454,15 @@ const INTENTS: Intent[] = [
   {
     id: "analyst",
     keywords: {
-      en: ["analyst", "analyst take", "summary", "market view"],
-      te: ["విశ్లేషక", "విశ్లేషకుల", "అభిప్రాయం"],
-      gu: ["વિશ્લેષક", "અભિપ્રાય"],
+      en: ["analyst", "analyst take", "today's market summary", "market summary", "summary", "market view"],
+      te: ["విశ్లేషక", "విశ్లేషకుల", "అభిప్రాయం", "మార్కెట్ సారాంశం", "సారాంశం"],
+      gu: ["વિશ્લેષક", "અભિપ્રાય", "બજાર સારાંશ", "સારાંશ"],
     },
     answer: (lang, ctx) => {
       const expl = fixed({
-        en: "The Analyst Take is a daily, rule-based summary built from today's data — no AI writes it. It leads with the key news moving the market today, then the indicators — market breadth first (what share of stocks are in an uptrend), the average score, the best and weakest sectors, the top signals, and things to watch like India VIX, oversold or overbought stocks, and demand-zone setups. It is information and education only.",
-        te: "విశ్లేషకుల అభిప్రాయం అనేది నేటి డేటా నుండి నియమాల ఆధారంగా తయారైన రోజువారీ సారాంశం — దీన్ని ఏ AI రాయదు. ఇది మొదట నేడు మార్కెట్‌ను కదిలిస్తున్న ముఖ్య వార్తలను చూపిస్తుంది, తర్వాత సూచికలు — మొదట మార్కెట్ బ్రెడ్త్ (ఎంత శాతం స్టాక్‌లు పైకి వెళ్తున్న ధోరణిలో ఉన్నాయో), సగటు స్కోరు, ఉత్తమ మరియు బలహీన రంగాలు, అగ్ర సిగ్నల్స్, India VIX, ఓవర్‌సోల్డ్ లేదా ఓవర్‌బాట్ స్టాక్‌లు, డిమాండ్-జోన్ సెటప్‌లు వంటి గమనించదగ్గ విషయాలు కనిపిస్తాయి. ఇది సమాచారం మరియు విద్య కోసం మాత్రమే.",
-        gu: "વિશ્લેષકનો અભિપ્રાય આજના ડેટા પરથી બનેલો રોજનો સારાંશ છે. તે કોઈ AI લખતું નથી. તે પહેલા આજે બજારને હલાવતા મુખ્ય સમાચાર બતાવે છે, પછી સૂચકાંકો — પહેલા બજારની બ્રેડ્થ (કેટલા શેર ઉપર જઈ રહ્યા છે), સરેરાશ સ્કોર, સારા અને નબળા ક્ષેત્રો, ટોચના સિગ્નલ અને India VIX જેવી ધ્યાન આપવા જેવી વાતો હોય છે. આ માત્ર માહિતી માટે છે.",
+        en: "Today's Market Summary is a daily, rule-based summary built from today's data — no AI writes it. It leads with the key news moving the market today, then the indicators — market breadth first (what share of stocks are in an uptrend), the average score, the best and weakest sectors, the top signals, and things to watch like India VIX, oversold or overbought stocks, and demand-zone setups. It is information and education only.",
+        te: "నేటి మార్కెట్ సారాంశం అనేది నేటి డేటా నుండి నియమాల ఆధారంగా తయారైన రోజువారీ సారాంశం — దీన్ని ఏ AI రాయదు. ఇది మొదట నేడు మార్కెట్‌ను కదిలిస్తున్న ముఖ్య వార్తలను చూపిస్తుంది, తర్వాత సూచికలు — మొదట మార్కెట్ బ్రెడ్త్ (ఎంత శాతం స్టాక్‌లు పైకి వెళ్తున్న ధోరణిలో ఉన్నాయో), సగటు స్కోరు, ఉత్తమ మరియు బలహీన రంగాలు, అగ్ర సిగ్నల్స్, India VIX, ఓవర్‌సోల్డ్ లేదా ఓవర్‌బాట్ స్టాక్‌లు, డిమాండ్-జోన్ సెటప్‌లు వంటి గమనించదగ్గ విషయాలు కనిపిస్తాయి. ఇది సమాచారం మరియు విద్య కోసం మాత్రమే.",
+        gu: "આજનો બજાર સારાંશ આજના ડેટા પરથી બનેલો રોજનો સારાંશ છે. તે કોઈ AI લખતું નથી. તે પહેલા આજે બજારને હલાવતા મુખ્ય સમાચાર બતાવે છે, પછી સૂચકાંકો — પહેલા બજારની બ્રેડ્થ (કેટલા શેર ઉપર જઈ રહ્યા છે), સરેરાશ સ્કોર, સારા અને નબળા ક્ષેત્રો, ટોચના સિગ્નલ અને India VIX જેવી ધ્યાન આપવા જેવી વાતો હોય છે. આ માત્ર માહિતી માટે છે.",
       })(lang);
       return `${todayAnswer(lang, ctx)}\n\n${expl}`;
     },
@@ -833,17 +833,17 @@ const INTENTS: Intent[] = [
       gu: ["મદદ", "વાપર"],
     },
     answer: fixed({
-      en: "I can help with how to use IndiaInvest — signals, Compare, sectors, Analyst Take, backtesting, paper trading, GTT paper triggers, baskets, the rule builder, and what each score means. Try one of the suggestions below, or ask about a stock by its name or symbol (for example, RELIANCE).",
-      te: "IndiaInvest వాడటంలో నేను సహాయం చేయగలను — సిగ్నల్స్, పోలిక, రంగాలు, విశ్లేషకుల అభిప్రాయం, బ్యాక్‌టెస్టింగ్, పేపర్ ట్రేడింగ్, GTT పేపర్ ట్రిగ్గర్లు, బాస్కెట్లు, రూల్ బిల్డర్, ప్రతి స్కోరు అర్థం. కింద ఉన్న సూచనల్లో ఒకటి ప్రయత్నించండి, లేదా ఒక స్టాక్‌ను దాని పేరు లేదా గుర్తుతో అడగండి (ఉదాహరణకు, RELIANCE).",
-      gu: "IndiaInvest વાપરવામાં હું મદદ કરી શકું છું. સિગ્નલ, સરખામણી, ક્ષેત્રો, વિશ્લેષકનો અભિપ્રાય, બેકટેસ્ટિંગ, પેપર ટ્રેડિંગ, GTT પેપર ટ્રિગર, બાસ્કેટ, રૂલ બિલ્ડર અને દરેક સ્કોરનો અર્થ — આ બધા વિશે પૂછો. નીચેના સૂચનોમાંથી એક અજમાવો. અથવા કોઈ શેરને તેના નામ કે સિમ્બોલથી પૂછો. જેમ કે RELIANCE.",
+      en: "I can help with how to use IndiaInvest — signals, Compare, sectors, Today's Market Summary, backtesting, paper trading, GTT paper triggers, baskets, the rule builder, and what each score means. Try one of the suggestions below, or ask about a stock by its name or symbol (for example, RELIANCE).",
+      te: "IndiaInvest వాడటంలో నేను సహాయం చేయగలను — సిగ్నల్స్, పోలిక, రంగాలు, నేటి మార్కెట్ సారాంశం, బ్యాక్‌టెస్టింగ్, పేపర్ ట్రేడింగ్, GTT పేపర్ ట్రిగ్గర్లు, బాస్కెట్లు, రూల్ బిల్డర్, ప్రతి స్కోరు అర్థం. కింద ఉన్న సూచనల్లో ఒకటి ప్రయత్నించండి, లేదా ఒక స్టాక్‌ను దాని పేరు లేదా గుర్తుతో అడగండి (ఉదాహరణకు, RELIANCE).",
+      gu: "IndiaInvest વાપરવામાં હું મદદ કરી શકું છું. સિગ્નલ, સરખામણી, ક્ષેત્રો, આજનો બજાર સારાંશ, બેકટેસ્ટિંગ, પેપર ટ્રેડિંગ, GTT પેપર ટ્રિગર, બાસ્કેટ, રૂલ બિલ્ડર અને દરેક સ્કોરનો અર્થ — આ બધા વિશે પૂછો. નીચેના સૂચનોમાંથી એક અજમાવો. અથવા કોઈ શેરને તેના નામ કે સિમ્બોલથી પૂછો. જેમ કે RELIANCE.",
     }),
   },
 ];
 
 const FALLBACK: Record<Lang, string> = {
-  en: "I can help with how to use IndiaInvest — signals, Compare, sectors, Analyst Take, backtesting, paper trading, GTT paper triggers, baskets, the rule builder, and what each score means. Try one of the suggestions below, or ask about a stock by its name or symbol (for example, RELIANCE).",
-  te: "IndiaInvest వాడటంలో నేను సహాయం చేయగలను — సిగ్నల్స్, పోలిక, రంగాలు, విశ్లేషకుల అభిప్రాయం, బ్యాక్‌టెస్టింగ్, పేపర్ ట్రేడింగ్, GTT పేపర్ ట్రిగ్గర్లు, బాస్కెట్లు, రూల్ బిల్డర్, ప్రతి స్కోరు అర్థం. కింద ఉన్న సూచనల్లో ఒకటి ప్రయత్నించండి, లేదా ఒక స్టాక్‌ను దాని పేరు లేదా గుర్తుతో అడగండి (ఉదాహరణకు, RELIANCE).",
-  gu: "IndiaInvest વાપરવામાં હું મદદ કરી શકું છું. સિગ્નલ, સરખામણી, ક્ષેત્રો, વિશ્લેષકનો અભિપ્રાય, બેકટેસ્ટિંગ, પેપર ટ્રેડિંગ, GTT પેપર ટ્રિગર, બાસ્કેટ, રૂલ બિલ્ડર અને દરેક સ્કોરનો અર્થ — આ બધા વિશે પૂછો. નીચેના સૂચનોમાંથી એક અજમાવો. અથવા કોઈ શેરને તેના નામ કે સિમ્બોલથી પૂછો. જેમ કે RELIANCE.",
+  en: "I can help with how to use IndiaInvest — signals, Compare, sectors, Today's Market Summary, backtesting, paper trading, GTT paper triggers, baskets, the rule builder, and what each score means. Try one of the suggestions below, or ask about a stock by its name or symbol (for example, RELIANCE).",
+  te: "IndiaInvest వాడటంలో నేను సహాయం చేయగలను — సిగ్నల్స్, పోలిక, రంగాలు, నేటి మార్కెట్ సారాంశం, బ్యాక్‌టెస్టింగ్, పేపర్ ట్రేడింగ్, GTT పేపర్ ట్రిగ్గర్లు, బాస్కెట్లు, రూల్ బిల్డర్, ప్రతి స్కోరు అర్థం. కింద ఉన్న సూచనల్లో ఒకటి ప్రయత్నించండి, లేదా ఒక స్టాక్‌ను దాని పేరు లేదా గుర్తుతో అడగండి (ఉదాహరణకు, RELIANCE).",
+  gu: "IndiaInvest વાપરવામાં હું મદદ કરી શકું છું. સિગ્નલ, સરખામણી, ક્ષેત્રો, આજનો બજાર સારાંશ, બેકટેસ્ટિંગ, પેપર ટ્રેડિંગ, GTT પેપર ટ્રિગર, બાસ્કેટ, રૂલ બિલ્ડર અને દરેક સ્કોરનો અર્થ — આ બધા વિશે પૂછો. નીચેના સૂચનોમાંથી એક અજમાવો. અથવા કોઈ શેરને તેના નામ કે સિમ્બોલથી પૂછો. જેમ કે RELIANCE.",
 };
 
 /* ---------------- Gemini Live grounding (Talk mode, live voice) ---------------- */
@@ -851,7 +851,7 @@ const FALLBACK: Record<Lang, string> = {
 /**
  * Compact live snapshot for the Gemini Live session (~600–900 tokens):
  * market regime, India VIX, top 5 signals with entry/stop/target, best
- * and worst sectors, the Analyst Take summary, paper balance, data
+ * and worst sectors, the Today's Market Summary, paper balance, data
  * as-of time. Seeded into the session system instruction at connect
  * and re-pushed when dashboard data refreshes mid-conversation.
  * Never invents numbers: when data is missing it says so.
@@ -863,7 +863,7 @@ const SNAP_LABELS: Record<Lang, Record<string, string>> = {
     topSignals: "Top signals",
     bestSectors: "Best sectors",
     worstSectors: "Weakest sectors",
-    analyst: "Analyst Take",
+    analyst: "Today's Market Summary",
     paper: "Paper account",
     asOf: "Data as of",
     noData: "Live market data has not loaded yet.",
@@ -882,7 +882,7 @@ const SNAP_LABELS: Record<Lang, Record<string, string>> = {
     topSignals: "అగ్ర సిగ్నల్స్",
     bestSectors: "ఉత్తమ రంగాలు",
     worstSectors: "బలహీన రంగాలు",
-    analyst: "విశ్లేషకుల అభిప్రాయం",
+    analyst: "నేటి మార్కెట్ సారాంశం",
     paper: "పేపర్ ఖాతా",
     asOf: "డేటా సమయం",
     noData: "లైవ్ మార్కెట్ డేటా ఇంకా లోడ్ కాలేదు.",
@@ -901,7 +901,7 @@ const SNAP_LABELS: Record<Lang, Record<string, string>> = {
     topSignals: "ટોચના સિગ્નલ",
     bestSectors: "સારા ક્ષેત્રો",
     worstSectors: "નબળા ક્ષેત્રો",
-    analyst: "વિશ્લેષકનો અભિપ્રાય",
+    analyst: "આજનો બજાર સારાંશ",
     paper: "પેપર ખાતું",
     asOf: "ડેટાનો સમય",
     noData: "લાઇવ માર્કેટ ડેટા હજુ આવ્યો નથી.",
@@ -1063,7 +1063,7 @@ export function buildLiveSnapshot(
   // What each number comes from, so the model can cite its sources
   // instead of stating figures bare.
   lines.push(
-    "Sources to cite: prices and day changes — Yahoo Finance (as of the stamp above, IST); scores, signals, sectors and the Analyst Take — the app's own scoring; news — Google News RSS (outlet and IST time shown with each headline); backtests — the app's own backtests over 2 years of real daily bars; paper balance — the app's paper account (virtual money).",
+    "Sources to cite: prices and day changes — Yahoo Finance (as of the stamp above, IST); scores, signals, sectors and Today's Market Summary — the app's own scoring; news — Google News RSS (outlet and IST time shown with each headline); backtests — the app's own backtests over 2 years of real daily bars; paper balance — the app's paper account (virtual money).",
   );
   return lines.join("\n");
 }
@@ -1120,7 +1120,7 @@ export function buildLiveSystemInstruction(snapshot: string, lang: Lang, researc
         ]
       : []),
     `These are screening signals, never investment advice and never a recommendation to buy or sell. Say that once in your first reply of the session, briefly, in ${language}. The app never places a live order — everything is paper trading with virtual money.`,
-    `If the user asks how to use a feature (signals, Compare, sectors, Analyst Take, backtesting, paper trading, GTT paper triggers, baskets, rule builder), explain the steps briefly.`,
+    `If the user asks how to use a feature (signals, Compare, sectors, Today's Market Summary, backtesting, paper trading, GTT paper triggers, baskets, rule builder), explain the steps briefly.`,
     `Live snapshot (data as stated inside it):\n${snapshot}`,
   ].join("\n\n");
 }

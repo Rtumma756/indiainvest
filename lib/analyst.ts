@@ -1,10 +1,10 @@
 /**
- * IndiaInvest "Analyst Take" — a daily, rule-based summary computed from
+ * IndiaInvest "Today's Market Summary" — a daily, rule-based summary computed from
  * the app's own signals and factors. No paid API, no LLM call: every
  * number below comes from the loaded universe, the index quotes and
  * today's signals.
  *
- * The take is structured data (labels + numbers), never prose written by
+ * The summary is structured data (labels + numbers), never prose written by
  * a model. The UI renders it with translated labels, so it respects the
  * language toggle. If the day's live data did not load, hasData is false
  * and the UI says so instead of writing filler.

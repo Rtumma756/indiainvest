@@ -180,6 +180,28 @@ check("sebi-no-suggested-pick", !i18n.includes("Suggested by the screen") &&
   !i18n.includes("suggested pick") && !genie.includes("suggested pick"));
 check("sebi-no-buy-signals-copy", !i18n.includes("No buy signals") &&
   !i18n.includes("Buy setup") && i18n.includes("screening only, not a recommendation"));
+// Rename (Dec 24, 2026): "Analyst Take" -> "Today's Market Summary"
+// everywhere user-facing (EN/TE/GU panel, Genie help/intent/snapshot,
+// Genie Live tool + system prompt). The old name survives ONLY as a
+// lowercase intent alias keyword so users who learned it still land
+// on the panel. Internal code names (buildAnalystTake, atTitle,
+// AnalystTakePanel, snapshot "analyst" section key) stay by design.
+check("rename-market-summary-titles",
+  i18n.includes('atTitle: "Today\'s Market Summary"') &&
+    i18n.includes('atTitle: "నేటి మార్కెట్ సారాంశం"') &&
+    i18n.includes('atTitle: "આજનો બજાર સારાંશ"') &&
+    i18n.includes("Rule-based summary of today's screening data — not advice."),
+  "panel title + subtitle in EN/TE/GU");
+check("rename-no-old-title-user-facing",
+  ![i18n, genie, genieLive, page, genieTsx, read("lib/analyst.ts")].some((src) =>
+    src.includes("Analyst Take") || src.includes("విశ్లేషకుల అభిప్రాయం") || src.includes("વિશ્લેષકનો અભિપ્રાય")),
+  "no user-facing Analyst Take string outside the lowercase alias");
+check("rename-genie-alias-kept",
+  genie.includes('"analyst take"') && genie.includes('"market summary"') &&
+    genie.includes("మార్కెట్ సారాంశం") && genie.includes("બજાર સારાંશ") &&
+    genie.includes('analyst: "Today\'s Market Summary"') &&
+    genieLive.includes("Today's Market Summary, and the paper-trading balance"),
+  "old name kept as intent alias; new name in Genie + Live snapshot/tool");
 // QA fix round (Dec 20): generation guard on every async voice start,
 // network-note preservation, gesture-expiry, TE/GU SEBI parity.
 check("voice-generation-guard-wiring",

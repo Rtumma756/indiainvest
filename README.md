@@ -18,6 +18,9 @@ connected, no live order is ever placed, nothing auto-executes.
   breakdown, demand zone, entry, stop, target, risk:reward (min 2.5
   default, adjustable), reason, and sector/index linkage (e.g. a bank
   stock's flag factors in NIFTY Bank). Every flag shows its rule basis.
+- **Today's Market Summary** — a daily, rule-based summary of today's
+  screening data (breadth, sectors, top signals, watch items, market
+  news). No AI writes it; informational only, not advice.
 - **Ranked list** — all 200 stocks by composite score (momentum / value /
   quality / S&D setup), sortable, sector + basket filters, search.
 - **Screens & flags** — momentum, value (price-based proxy), mean
