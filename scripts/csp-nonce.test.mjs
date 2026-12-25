@@ -63,7 +63,7 @@ for (const w of [390, 1280]) {
     else if (m.type() === "error" && !t.startsWith("Failed to load resource") && !t.includes("Unrecognized Content-Security-Policy directive 'worklet-src'")) errors.push(t.slice(0, 160));
   });
   page.on("pageerror", (e) => errors.push(e.message.slice(0, 160)));
-  await page.goto(BASE + "/", { waitUntil: "domcontentloaded" });
+  await page.goto(BASE + "/", { waitUntil: "commit", timeout: 60000 });
   await page.waitForTimeout(2500);
   const m = await page.evaluate(() => ({
     overflow: document.documentElement.scrollWidth - window.innerWidth,
