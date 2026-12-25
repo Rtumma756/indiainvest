@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import "bootstrap/dist/css/bootstrap.min.css";
 import "./design-system.css";
 import "./globals.css";
@@ -11,11 +12,17 @@ export const metadata: Metadata = {
   icons: { icon: "/favicon.svg" },
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  /* CSP nonce round (Dec 25, 2026): per-request nonce minted in
+     proxy.ts. Reading headers() opts the shell into dynamic
+     rendering so Next stamps the nonce on its inline scripts; the
+     theme script below carries it explicitly. */
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
         <script
+          nonce={nonce}
           dangerouslySetInnerHTML={{
             __html: `(function(){try{var t=localStorage.getItem('indiainvest-theme')||'auto';var d=t==='auto'?(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):t;document.documentElement.setAttribute('data-bs-theme',d);}catch(e){}try{var m=localStorage.getItem('indiainvest-reduce-motion');var r=m==='on'||(m!=='off'&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);document.documentElement.setAttribute('data-reduce-motion',r?'true':'false');}catch(e){}})();`,
           }}

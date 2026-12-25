@@ -3,46 +3,21 @@ import type { NextConfig } from "next";
 /**
  * Security headers (audit, Dec 21, 2026) on every route.
  *
- * CSP notes — each allowance maps to a real feature, nothing wider:
- *  - script-src 'unsafe-inline': Next.js hydration payloads + the
- *    inline theme script in app/layout.tsx (no nonce plumbing yet;
- *    recorded as a residual in QA-REPORT-2026-12-21-audit.md).
- *  - 'wasm-unsafe-eval': Draco decoder WASM (public/draco/) for the
- *    AURI 3D model. No general 'unsafe-eval'.
- *  - worker-src / worklet-src blob:: DRACOLoader spawns its decoder
- *    from a Blob URL; Genie Live loads its AudioWorklet capture
- *    processor from a Blob URL (lib/genie-live.ts).
- *  - connect-src generativelanguage.googleapis.com (https + wss):
- *    the browser-side Gemini Live session (Talk) connects directly
- *    with the short-lived ephemeral token. All market data goes
- *    through same-origin /api/* routes, so nothing else is allowed.
- *  - img/media data: + blob: — generated previews and TTS/voice
- *    playback buffers. style-src 'unsafe-inline' for React inline
- *    styles (Bootstrap/Tailwind utilities are same-origin files).
- *  - frame-ancestors 'none' + X-Frame-Options DENY: the app is never
- *    framed (the Capacitor shell loads it top-level).
+ * CSP nonce round (Dec 25, 2026): the Content-Security-Policy itself
+ * now lives in proxy.ts, which mints a per-request nonce so
+ * script-src and style-src no longer need 'unsafe-inline' (only the
+ * narrow style-src-attr allowance for React style attributes
+ * remains). See proxy.ts for the per-directive rationale
+ * (wasm-unsafe-eval for Draco, blob workers/worklets, Gemini Live
+ * connect-src). The static headers below stay here so every route —
+ * including static assets the proxy matcher skips — still carries
+ * them:
+ *  - frame-ancestors 'none' (in the CSP) + X-Frame-Options DENY:
+ *    the app is never framed (the Capacitor shell loads top-level).
  *  - Permissions-Policy keeps microphone=(self) — Genie Talk needs
  *    it — and denies camera/geolocation/payment/usb outright.
  */
-const contentSecurityPolicy = [
-  "default-src 'self'",
-  "base-uri 'self'",
-  "object-src 'none'",
-  "frame-ancestors 'none'",
-  "form-action 'self'",
-  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "font-src 'self' data:",
-  "media-src 'self' data: blob:",
-  "worker-src 'self' blob:",
-  "worklet-src 'self' blob:",
-  "connect-src 'self' https://generativelanguage.googleapis.com wss://generativelanguage.googleapis.com",
-  "manifest-src 'self'",
-].join("; ");
-
 const securityHeaders = [
-  { key: "Content-Security-Policy", value: contentSecurityPolicy },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },

@@ -480,3 +480,18 @@ npm run test:regression   # static invariants + live smoke check
 Phone-test items are checked by him on his phone and recorded in
 `tests/regression-checklist.md` — never marked green from a deploy
 check alone.
+
+## CSP nonce (Dec 25, 2026, Preview only)
+
+CSP lives in `proxy.ts` with a per-request nonce: script-src/style-src
+carry `'nonce-…' 'strict-dynamic'` (plus `'wasm-unsafe-eval'` for
+Draco), no `'unsafe-inline'`; only the narrow
+`style-src-attr 'unsafe-inline'` remains for React style attributes —
+it does not permit injected `<style>` elements. The inline theme
+script in `app/layout.tsx` carries the nonce; reading `headers()` in
+the root layout keeps pages dynamic so Next stamps nonce attrs (a
+prerendered shell would be blocked). Probes:
+`scripts/csp-nonce.test.mjs` + `scripts/security-audit.test.mjs`
+(static + live). Residual: Chromium logs an unrecognized-directive
+warning for `worklet-src` (pre-existing; `worker-src blob:` covers
+the AudioWorklet). Preview-only until separately approved.

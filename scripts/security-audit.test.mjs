@@ -93,7 +93,6 @@ const nextConfig = read("next.config.ts");
 check("headers-powered-by-off", nextConfig.includes("poweredByHeader: false"));
 check("headers-all-routes", nextConfig.includes('source: "/:path*"'));
 for (const h of [
-  "Content-Security-Policy",
   "X-Content-Type-Options",
   "X-Frame-Options",
   "Referrer-Policy",
@@ -103,17 +102,30 @@ for (const h of [
 ]) {
   check(`headers-${h.toLowerCase()}`, nextConfig.includes(h));
 }
-check("csp-default-self", nextConfig.includes("default-src 'self'"));
-check("csp-frame-ancestors-none", nextConfig.includes("frame-ancestors 'none'"));
-check("csp-object-none", nextConfig.includes("object-src 'none'"));
-check("csp-no-unsafe-eval", /script-src[^"\n]*'wasm-unsafe-eval'/.test(nextConfig) && !/script-src[^"\n]*\s'unsafe-eval'/.test(nextConfig));
-check("csp-gemini-live-connect", nextConfig.includes("wss://generativelanguage.googleapis.com"));
 check("csp-mic-self-only", nextConfig.includes("microphone=(self)") && nextConfig.includes("camera=()"));
 
+// CSP nonce round (Dec 25, 2026): CSP lives in proxy.ts with a
+// per-request nonce; script-src/style-src must not regain
+// 'unsafe-inline' (only style-src-attr may carry it).
 const proxy = read("proxy.ts");
-check("proxy-api-matcher", proxy.includes('matcher: "/api/:path*"'));
+check("headers-content-security-policy", proxy.includes('"Content-Security-Policy"'));
+check("csp-default-self", proxy.includes("default-src 'self'"));
+check("csp-frame-ancestors-none", proxy.includes("frame-ancestors 'none'"));
+check("csp-object-none", proxy.includes("object-src 'none'"));
+check("csp-script-nonce-strict-dynamic", /script-src[^`\n]*'nonce-\$\{nonce\}' 'strict-dynamic'/.test(proxy));
+check("csp-style-nonce", /style-src 'self' 'nonce-\$\{nonce\}'/.test(proxy));
+check("csp-no-unsafe-inline-script-style",
+  !/script-src[^`\n]*unsafe-inline/.test(proxy) &&
+  !/`style-src [^`\n]*unsafe-inline/.test(proxy));
+check("csp-style-attr-only-unsafe-inline", proxy.includes("style-src-attr 'unsafe-inline'"));
+check("csp-no-unsafe-eval", /script-src[^`\n]*'wasm-unsafe-eval'/.test(proxy) && !/script-src[^`\n]*\s'unsafe-eval'/.test(proxy.replace("${isDev ? \" 'unsafe-eval'\" : \"\"}", "")));
+check("csp-gemini-live-connect", proxy.includes("wss://generativelanguage.googleapis.com"));
+check("proxy-nonce-forwarded", proxy.includes('"x-nonce"'));
+check("proxy-api-guard", proxy.includes('pathname.startsWith("/api/")'));
 check("proxy-403", proxy.includes("status: 403"));
 check("proxy-413", proxy.includes("status: 413"));
+const layout = read("app/layout.tsx");
+check("layout-theme-script-nonce", layout.includes("nonce={nonce}"));
 
 const tokenRoute = read("app/api/genie-live-token/route.ts");
 const ttsRoute = read("app/api/genie-tts/route.ts");
@@ -148,7 +160,13 @@ if (BASE_URL) {
   const home = await fetch(`${BASE_URL}/`);
   const html = await home.text();
   check("live-home-200", home.status === 200, `status ${home.status}`);
-  check("live-csp", (home.headers.get("content-security-policy") || "").includes("default-src 'self'"));
+  const liveCsp = home.headers.get("content-security-policy") || "";
+  check("live-csp", liveCsp.includes("default-src 'self'"));
+  const liveNonce = (liveCsp.match(/'nonce-([^']+)'/) || [])[1] || "";
+  check("live-csp-nonce", !!liveNonce && liveCsp.includes("'strict-dynamic'"));
+  check("live-csp-no-unsafe-inline-script-style",
+    !/script-src[^;]*unsafe-inline/.test(liveCsp) && !/style-src [^;]*unsafe-inline/.test(liveCsp));
+  check("live-html-nonce-attrs", !!liveNonce && html.includes(`nonce="${liveNonce}"`) && !html.includes("<script>"));
   check("live-nosniff", home.headers.get("x-content-type-options") === "nosniff");
   check("live-frame-deny", home.headers.get("x-frame-options") === "DENY");
   check("live-referrer", !!home.headers.get("referrer-policy"));
