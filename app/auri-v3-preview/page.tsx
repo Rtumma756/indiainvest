@@ -277,7 +277,6 @@ export default function AuriV3PreviewPage() {
     };
     // startOscSpeech / simulateWords are stable enough for the hook;
     // they only touch refs.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const btn = (active: boolean): React.CSSProperties => ({

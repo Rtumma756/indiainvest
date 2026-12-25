@@ -82,7 +82,6 @@ export function AuriOwlPicture() {
   return (
     <picture>
       <source srcSet="/assets/auri-owl.webp" type="image/webp" />
-      {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src="/assets/auri-owl.png" alt="" draggable={false} />
     </picture>
   );
@@ -91,7 +90,6 @@ export function AuriPortraitPicture() {
   return (
     <picture>
       <source srcSet="/assets/auri-portrait.webp" type="image/webp" />
-      {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src="/assets/auri-portrait.png" alt="" draggable={false} />
     </picture>
   );

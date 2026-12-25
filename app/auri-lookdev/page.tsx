@@ -440,7 +440,6 @@ function Rig2Probe() {
     return () => {
       delete (window as unknown as { __AURI_PROBE__?: unknown }).__AURI_PROBE__;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {

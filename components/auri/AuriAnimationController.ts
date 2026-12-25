@@ -141,8 +141,7 @@ const EYE_BRIGHTNESS: Record<AuriState, number> = {
   sleeping: 1.2,
 };
 
-const VISEMES = ["AA", "EE", "IH", "OO", "UU", "MBP", "FV"] as const;
-type Viseme = (typeof VISEMES)[number];
+type Viseme = "AA" | "EE" | "IH" | "OO" | "UU" | "MBP" | "FV";
 
 /**
  * Dominant grapheme → viseme (§4 Path 1 rule table). The design doc

@@ -82,7 +82,7 @@ function Chart({ points, stroke }: { points: [number, number][]; stroke: string 
   const span = max - min || 1;
   const w = 260;
   const h = 80;
-  const xy = points.map(([ts, p], i) => {
+  const xy = points.map(([, p], i) => {
     const x = (i / (points.length - 1)) * w;
     const y = h - 6 - ((p - min) / span) * (h - 12);
     return `${x.toFixed(1)},${y.toFixed(1)}`;
@@ -135,7 +135,6 @@ export default function PremarketCard({ t }: { t: (key: string) => string }) {
       window.clearInterval(poll);
       window.clearTimeout(once);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const onRetry = () => {

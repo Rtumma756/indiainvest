@@ -419,7 +419,6 @@ export function backtestOnBars(strategy: StrategyId, symbol: string, bars: Bar[]
   let entry = 0;
   let stop = 0;
   let target = 0;
-  let entryAtr = 0;
   const startIdx = 55; // need SMA50 warm-up
   for (let i = startIdx; i < bars.length; i++) {
     const price = closes[i];
@@ -436,7 +435,6 @@ export function backtestOnBars(strategy: StrategyId, symbol: string, bars: Bar[]
     if (!inTrade && signal && a > 0) {
       inTrade = true;
       entry = price;
-      entryAtr = a;
       stop = entry - 1.5 * a;
       target = entry + 1.5 * a * minRR;
       trades++;

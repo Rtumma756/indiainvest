@@ -45,7 +45,6 @@ import {
   ThinkingLevel,
   type FunctionDeclaration,
   type LiveServerMessage,
-  type Session,
   type Tool,
 } from "@google/genai";
 import type { Lang } from "./i18n";

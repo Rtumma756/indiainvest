@@ -36,7 +36,6 @@
 
 import type { CSSProperties } from "react";
 
-const PEARL = "#F3EDDF";
 const GOLD = "#C49A3F";
 const OUTLINE = "#C49A3F"; // darker gold for head/body outlines (D10 — legibility on white)
 const OUTLINE_DEEP = "#A87F2D"; // darkest gold, 22px mark outline

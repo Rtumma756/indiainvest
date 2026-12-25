@@ -517,7 +517,7 @@ export default function Genie({ ctx, onOpenChange, researchRequest, openRequest,
       lastSnapshotRef.current = snapshot;
       live.pushSnapshot(snapshot);
     }
-  }, [ctx]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ctx]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });

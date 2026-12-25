@@ -487,7 +487,7 @@ const INTENTS: Intent[] = [
       te: ["పోల్చ", "పోలిక", "సరిపోల్చ", "కంపేర్"],
       gu: ["સરખા", "સરખાવો", "સરખામણી"],
     },
-    answer: (lang, ctx) =>
+    answer: (lang) =>
       withDisclaimer(
         lang,
         fixed({
@@ -521,7 +521,7 @@ const INTENTS: Intent[] = [
       te: ["డిమాండ్", "సరఫరా", "జోన్"],
       gu: ["ડિમાન્ડ", "સપ્લાય", "ઝોન"],
     },
-    answer: (lang, ctx) =>
+    answer: (lang) =>
       withDisclaimer(
         lang,
         fixed({
@@ -567,7 +567,7 @@ const INTENTS: Intent[] = [
       te: ["బ్యాక్‌టెస్ట్", "బ్యాక్‌టెస్టింగ్"],
       gu: ["બેકટેસ્ટ", "બેકટેસ્ટિંગ"],
     },
-    answer: (lang, ctx) =>
+    answer: (lang) =>
       withDisclaimer(
         lang,
         fixed({
@@ -609,7 +609,7 @@ const INTENTS: Intent[] = [
       te: ["gtt", "జిటిటి"],
       gu: ["gtt", "જીટીટી"],
     },
-    answer: (lang, ctx) =>
+    answer: (lang) =>
       withDisclaimer(
         lang,
         fixed({
@@ -626,7 +626,7 @@ const INTENTS: Intent[] = [
       te: ["బాస్కెట్"],
       gu: ["બાસ્કેટ"],
     },
-    answer: (lang, ctx) =>
+    answer: (lang) =>
       withDisclaimer(
         lang,
         fixed({
@@ -643,7 +643,7 @@ const INTENTS: Intent[] = [
       te: ["రూల్", "నియమ"],
       gu: ["રૂલ", "નિયમ"],
     },
-    answer: (lang, ctx) =>
+    answer: (lang) =>
       withDisclaimer(
         lang,
         fixed({
@@ -699,7 +699,7 @@ const INTENTS: Intent[] = [
     // True weights from lib/engine.ts scoreStock — Momentum 30, Value
     // 20, Quality 20, S&D setup 30 — with the honest proxy definitions.
     // (An earlier draft quoted the Compare weights here; fixed Dec 2026.)
-    answer: (lang, ctx) =>
+    answer: (lang) =>
       withDisclaimer(
         lang,
         fixed({
@@ -716,7 +716,7 @@ const INTENTS: Intent[] = [
       te: ["స్కోరు ఎలా", "స్కోరింగ్", "పద్ధతి", "స్కోరు అర్థం"],
       gu: ["સ્કોર કેવી રીતે", "પદ્ધતિ", "સ્કોરનો અર્થ"],
     },
-    answer: (lang, ctx) =>
+    answer: (lang) =>
       withDisclaimer(
         lang,
         fixed({
@@ -733,7 +733,7 @@ const INTENTS: Intent[] = [
       te: ["ఈ యాప్ ఏమిటి", "యాప్ గురించి", "ఎవరి కోసం"],
       gu: ["આ એપ શું છે", "એપ વિશે", "કોના માટે"],
     },
-    answer: (lang, ctx) =>
+    answer: (lang) =>
       withDisclaimer(
         lang,
         fixed({
@@ -750,7 +750,7 @@ const INTENTS: Intent[] = [
       te: ["రిస్క్", "రిస్కులు", "అప్పు", "ఆరోగ్యం", "ప్రమాదం"],
       gu: ["જોખમ", "દેવું", "સ્વસ્થ", "ખતરો"],
     },
-    answer: (lang, ctx) =>
+    answer: (lang) =>
       withDisclaimer(
         lang,
         fixed({
@@ -815,7 +815,7 @@ const INTENTS: Intent[] = [
       te: ["సలహా", "పరిమితి", "బ్రోకర్"],
       gu: ["સલાહ", "મર્યાદા", "બ્રોકર"],
     },
-    answer: (lang, ctx) =>
+    answer: (lang) =>
       withDisclaimer(
         lang,
         fixed({

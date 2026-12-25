@@ -286,7 +286,6 @@ export default function Auri({
       renderer?.dispose();
     };
     // Rebuild only when the stage size changes; state is a ref.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stageSize, reducedMotion]);
 
   // SVG tier: reduced-motion / low-end / save-data, WebGL failure, or

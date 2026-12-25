@@ -13,7 +13,7 @@ import {
   buildCompareStats, suggestPick, factorCell, FACTOR_DEFS, FACTOR_GROUPS, COMPARE_WEIGHTS,
   type CompareStats, type FactorDef, type ConfluenceCheck,
 } from "../../lib/compare";
-import { capCategory, displaySector, sectorStats, type CapCategory, type SectorStats } from "../../lib/sectors";
+import { capCategory, displaySector, sectorStats, type CapCategory } from "../../lib/sectors";
 import type { Fundamentals } from "../../lib/fundamentals";
 import { fetchFundamentalsCached, listCachedFundamentals, warmFundamentals } from "../../lib/fundamentals-client";
 import { monitorPortfolioHealth, portfolioHealthLine, type HoldingHealth, type PortfolioHealthReport } from "../../lib/portfolio-health";
@@ -28,7 +28,7 @@ import "../auri-shell.css";
 import GenieFace, { type GenieChipAction, type GenieFaceState } from "../../components/GenieFace";
 import { emitAuriEvent } from "../../lib/auri-events";
 import type { AnswerLinkView } from "../../lib/genie-links";
-import { marketStatus, MARKET_HOURS, NSE_HOLIDAYS_2026, NSE_WEEKEND_FESTIVALS_2026 } from "../../lib/holidays";
+import { marketStatus, NSE_HOLIDAYS_2026, NSE_WEEKEND_FESTIVALS_2026 } from "../../lib/holidays";
 import { inr, inr0, mcapCr, pct, num } from "../../lib/format";
 import PremarketCard from "../../components/PremarketCard";
 import { KpiCard } from "../../components/design-system/kpi-card";
@@ -39,11 +39,11 @@ import { NextBestAction, type NextAction } from "../../components/design-system/
 import { AnimatedCircularProgress } from "../../components/design-system/animated-circular-progress";
 import { setMotionPreference, useReducedMotion } from "../../components/design-system/use-reduced-motion";
 import { explainStock, renderExplLine, signalsTrust, universeCounts, type StockExplanation } from "../../lib/explain";
-import { computeCompanyHealth, healthSummary, type CompanyHealth } from "../../lib/health";
+import { computeCompanyHealth, type CompanyHealth } from "../../lib/health";
 import { detectPortfolioRisks, detectWatchlistRisks } from "../../lib/risk";
 import { evaluateThesis, loadTheses, saveTheses, thesisStatusLine, type Thesis } from "../../lib/thesis";
 import { checkRule, describeFired, describeRule, evaluateAlerts, loadAlertRules, loadFiredAlerts, loadWatchlists, saveAlertRules, saveFiredAlerts, saveWatchlists, type AlertKind, type AlertRule, type FiredAlert, type Watchlist } from "../../lib/watchlist";
-import type { Bar, GttTrigger, IndexQuote, PaperPosition, PaperState, PaperTrade, RuleCondition, SavedRule, Signal, Stock } from "../../lib/types";
+import type { Bar, GttTrigger, IndexQuote, PaperPosition, PaperState, RuleCondition, SavedRule, Signal, Stock } from "../../lib/types";
 
 type View = "dashboard" | "signals" | "rankings" | "compare" | "sectors" | "screens" | "backtest" | "paper" | "rules" | "learn" | "health" | "risk" | "thesis" | "watchlists" | "research" | "phealth" | "results";
 
@@ -532,7 +532,6 @@ function App() {
         if (v === "results") setActivePrompt(`${sym} quarterly results`);
       }
     } catch { /* ignore — dashboard as usual */ }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // Resolve the deep link as soon as its stock is in the loaded list
   // — not after the whole load finishes. The symbol states were
@@ -2115,7 +2114,6 @@ function RiskView(props: {
   const { t } = props;
   const report = useMemo(() => detectPortfolioRisks(props.paper, props.stocks), [props.paper, props.stocks]);
   const wlFlags = useMemo(() => detectWatchlistRisks(props.compareSyms, props.stocks), [props.compareSyms, props.stocks]);
-  const priceOf = (sym: string) => props.stocks.find((s) => s.symbol === sym)?.price ?? 0;
 
   return (
     <div>

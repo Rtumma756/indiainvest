@@ -17,6 +17,8 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@types/three": "0.187.0",
+    "eslint": "^10.17.0",
+    "eslint-config-next": "^16.4.6",
     "typescript": "^5.7.0"
   },
   "name": "indiainvest",
@@ -24,7 +26,7 @@
   "scripts": {
     "build": "next build",
     "dev": "next dev",
-    "lint": "next lint",
+    "lint": "eslint .",
     "start": "next start",
     "test:regression": "node scripts/regression-smoke.mjs",
     "cap:sync": "npx cap sync",
