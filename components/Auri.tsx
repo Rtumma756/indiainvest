@@ -90,12 +90,16 @@ export default function Auri({
 
   // HAPPY is a brief flash: expire it back to idle after HAPPY_MS.
   const [happyExpired, setHappyExpired] = useState(false);
-  useEffect(() => {
-    if (state !== "happy") {
-      setHappyExpired(false);
-      return;
-    }
+  // Reset the expiry whenever the state changes, adjusted during
+  // render instead of in the effect so a re-entered "happy" never
+  // paints as already-expired idle for a frame.
+  const [prevState, setPrevState] = useState(state);
+  if (prevState !== state) {
+    setPrevState(state);
     setHappyExpired(false);
+  }
+  useEffect(() => {
+    if (state !== "happy") return;
     const t = window.setTimeout(() => setHappyExpired(true), HAPPY_MS);
     return () => window.clearTimeout(t);
   }, [state]);

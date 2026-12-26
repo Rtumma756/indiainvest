@@ -491,6 +491,7 @@ function App() {
   const [rankingsFilter, setRankingsFilter] = useState<{ sector: string; group: string; cap: string; query: string; tick: number }>(
     { sector: "", group: "", cap: "", query: "", tick: 0 });
   const [signalsFilter, setSignalsFilter] = useState<{ sector: string; tick: number }>({ sector: "", tick: 0 });
+  const [detail, setDetail] = useState<Stock | null>(null);
   const landingAskRef = useRef<HTMLInputElement>(null);
   const wsAskRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -606,7 +607,6 @@ function App() {
   const [lookupResult, setLookupResult] = useState<Stock | null>(null);
   const [lookupError, setLookupError] = useState("");
   const [lookupLoading, setLookupLoading] = useState(false);
-  const [detail, setDetail] = useState<Stock | null>(null);
 
   // Escape closes the stock detail popup — the same way its ✕ and a
   // backdrop tap do. (The buy/sell popups in PaperView have their own
@@ -892,21 +892,6 @@ function App() {
   const status = marketStatus();
   const activeGroup = GROUP_OF_VIEW[view];
   const activeGroupDef = NAV_GROUPS.find((g) => g.id === activeGroup) ?? NAV_GROUPS[0];
-  // Remember the last screen visited in each group, so switching
-  // groups returns the user to where they were instead of the group's
-  // first screen.
-  const [groupView, setGroupView] = useState<Partial<Record<GroupId, View>>>({});
-  useEffect(() => {
-    setGroupView((prev) => (prev[activeGroup] === view ? prev : { ...prev, [activeGroup]: view }));
-  }, [view, activeGroup]);
-  const goGroup = useCallback((g: GroupId) => {
-    const def = NAV_GROUPS.find((x) => x.id === g);
-    if (!def) return;
-    setView((cur) => {
-      if (GROUP_OF_VIEW[cur] === g) return cur;
-      return groupView[g] ?? def.views[0].id;
-    });
-  }, [groupView]);
 
   const doLookup = async () => {
     const raw = lookupSymbol.trim().toUpperCase();
@@ -1158,10 +1143,10 @@ function App() {
       return;
     }
     if (intent.view) setView(intent.view);
-  }, [stocks, sampleMode, watchlists, view, prevView, executePaperTrade, handleGenieText, pushToast, t]);
+  }, [stocks, sampleMode, watchlists, view, prevView, executePaperTrade, handleGenieText, pushToast, t, setDetail]);
 
   return (
-    <div className="auri-root">
+    <div className="auri-root" data-active-group={activeGroupDef.id}>
       {shell === "landing" ? (
         <AuriLanding
           mood={auriMood}
@@ -2907,10 +2892,15 @@ function WatchlistsView(props: {
   const [ruleThreshold, setRuleThreshold] = useState(0);
 
   // Keep the active watchlist valid when lists change (create/delete).
-  useEffect(() => {
-    if (!props.watchlists.length) { setActiveId(""); return; }
-    if (!props.watchlists.some((w) => w.id === activeId)) setActiveId(props.watchlists[0].id);
-  }, [props.watchlists]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Adjusted during render (React's recommended pattern for state that
+  // follows a prop) instead of in an effect, so no committed render
+  // ever shows a deleted list as active.
+  const [prevWatchlists, setPrevWatchlists] = useState(props.watchlists);
+  if (prevWatchlists !== props.watchlists) {
+    setPrevWatchlists(props.watchlists);
+    if (!props.watchlists.length) setActiveId("");
+    else if (!props.watchlists.some((w) => w.id === activeId)) setActiveId(props.watchlists[0].id);
+  }
 
   const active = props.watchlists.find((w) => w.id === activeId) ?? props.watchlists[0] ?? null;
   const today = () => new Date().toISOString().slice(0, 10);
@@ -3312,10 +3302,13 @@ function BacktestView(props: { t: (k: string) => string; stocks: Stock[]; initia
   const [symbol, setSymbol] = useState(props.initialSymbol ?? "RELIANCE");
   // A Genie answer link card (or deep link) landing on a stock while
   // this view is already mounted: follow it instead of staying on the
-  // previous symbol. (Dec 8, 2026.)
-  useEffect(() => {
+  // previous symbol. (Dec 8, 2026.) Adjusted during render instead of
+  // in an effect, so the previous symbol never paints for a frame.
+  const [prevInitialSymbol, setPrevInitialSymbol] = useState(props.initialSymbol);
+  if (prevInitialSymbol !== props.initialSymbol) {
+    setPrevInitialSymbol(props.initialSymbol);
     if (props.initialSymbol) setSymbol(props.initialSymbol);
-  }, [props.initialSymbol]);
+  }
   const [strategy, setStrategy] = useState<StrategyId>("trend");
   const [minRR, setMinRR] = useState(MIN_RR_DEFAULT);
   const [running, setRunning] = useState(false);

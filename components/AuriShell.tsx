@@ -314,7 +314,14 @@ const inrFmt = (n: number) => "₹" + Math.round(n).toLocaleString("en-IN");
 
 export function AuriSipCard({ initial }: { initial: SipParams }) {
   const [p, setP] = useState<SipParams>(initial);
-  useEffect(() => setP(initial), [initial]);
+  // Follow a new prompt's params, adjusted during render instead of in
+  // an effect so the previous prompt's numbers never paint for a frame.
+  // Editing the fields does not change `initial`, so edits are kept.
+  const [prevInitial, setPrevInitial] = useState(initial);
+  if (prevInitial !== initial) {
+    setPrevInitial(initial);
+    setP(initial);
+  }
   const r = sipFutureValue(p);
   const num = (label: string, value: number, set: (n: number) => void, step = 500) => (
     <label className="auri-sip-field">
