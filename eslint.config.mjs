@@ -15,8 +15,8 @@ import nextTs from "eslint-config-next/typescript";
 // Auri and hydration behaviour and needs its own UAT round, so they
 // are downgraded to warnings — still reported on every lint run,
 // not silenced — until that refactor is scheduled. New code should
-// not add to the count. (Dec 26, 2026 cleanups: 31 -> 22 -> 19
-// warnings; the safe fixes landed, the remaining 19 are the
+// not add to the count. (Dec 26-27, 2026 cleanups: 31 -> 22 -> 19 -> 16
+// warnings; the safe fixes landed, the remaining 16 are the
 // intentional patterns above — see docs/LINT-WARNINGS-2026-12-26.md
 // and docs/LINT-HYDRATION-2026-12-26.md.)
 const eslintConfig = defineConfig([

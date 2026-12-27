@@ -112,8 +112,14 @@ function AuriStage({
   const [ready, setReady] = useState(false);
   const stateRef = useRef<AuriState>(state);
   const viewRef = useRef<View>(view);
-  stateRef.current = state;
-  viewRef.current = view;
+  // Latest-ref sync in an effect, not during render (Dec 27 lint
+  // round, 19 -> 16; sandbox route only). The effect runs after
+  // every render, before the next animation frame, so the rAF loop
+  // below still reads the current state/view.
+  useEffect(() => {
+    stateRef.current = state;
+    viewRef.current = view;
+  });
 
   useEffect(() => {
     const canvas = canvasRef.current;

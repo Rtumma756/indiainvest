@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { LanguageProvider, useLang } from "../../components/LanguageProvider";
 import { LANGS, type Lang } from "../../lib/i18n";
 import { UNIVERSE, SECTORS, findUniverse, INDEX_TICKERS } from "../../lib/universe";
@@ -3541,12 +3541,20 @@ function AnalystTakePanel(props: {
     [props.stocks, props.indices, props.signals, props.regimeLabel, props.dataAsOf, props.sampleMode, props.minRR],
   );
   const locale = props.lang === "te" ? "te-IN" : props.lang === "gu" ? "gu-IN" : "en-CA";
-  // The time stamp is client-only: it is set in an effect after mount, so the
-  // server-prerendered HTML and the first client render agree (no hydration
-  // mismatch). Before mount, only the stable data date is shown.
-  const [now, setNow] = useState<Date | null>(null);
-  useEffect(() => { setNow(new Date()); }, []);
+  // The time stamp is client-only (Dec 27 lint round, 19 -> 16): the
+  // server snapshot is null, so server-prerendered HTML and the first
+  // client render agree (no hydration mismatch) and only the stable
+  // data date shows; React re-reads the client snapshot right after
+  // hydration. The snapshot is the current minute bucket (a primitive,
+  // referentially stable within the minute; the stamp only ever shows
+  // hour:minute, so display precision is unchanged).
+  const nowMinute = useSyncExternalStore(
+    () => () => {},
+    () => Math.floor(Date.now() / 60000),
+    () => null,
+  );
   const stamp = useMemo(() => {
+    const now = nowMinute === null ? null : new Date(nowMinute * 60000);
     if (!take.asOfDate) return "";
     try {
       const d = new Date(`${take.asOfDate}T12:00:00`);
@@ -3557,7 +3565,7 @@ function AnalystTakePanel(props: {
     } catch {
       return take.asOfDate;
     }
-  }, [take.asOfDate, locale, now]);
+  }, [take.asOfDate, locale, nowMinute]);
 
   // Market news — the headline of the snapshot. Fetched once on mount
   // (client-cached 15 min); independent of the stock data load, so it
