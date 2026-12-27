@@ -1,7 +1,8 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { DEFAULT_LANG, LANG_STORAGE_KEY, translate, type Lang } from "../lib/i18n";
+import { useSavedLang } from "../lib/use-saved-lang";
 
 interface LangCtx {
   lang: Lang;
@@ -12,15 +13,12 @@ interface LangCtx {
 const Ctx = createContext<LangCtx>({ lang: DEFAULT_LANG, setLang: () => {}, t: (k) => translate(DEFAULT_LANG, k) });
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [lang, setLangState] = useState<Lang>(DEFAULT_LANG);
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(LANG_STORAGE_KEY);
-      if (saved === "te" || saved === "gu" || saved === "en") setLangState(saved);
-    } catch {
-      /* storage unavailable — keep English */
-    }
-  }, []);
+  // Saved language via useSyncExternalStore (server snapshot =
+  // DEFAULT_LANG, client snapshot = localStorage after hydration);
+  // an explicit pick overrides it for this session and persists.
+  const savedLang = useSavedLang();
+  const [override, setLangState] = useState<Lang | null>(null);
+  const lang = override ?? savedLang;
   const setLang = (l: Lang) => {
     setLangState(l);
     try {

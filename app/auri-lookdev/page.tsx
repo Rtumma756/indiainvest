@@ -24,7 +24,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   AURI_STATES,
   AURI_STATE_LABELS,
@@ -579,10 +579,13 @@ export default function AuriLookdevPage() {
   // Phase 1 UI (rig defaults to "1"), so rendering the probe on the
   // first client pass would be a hydration mismatch (React error
   // #418). After mount the query param is safe to honour.
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  // Hydration-safe mounted flag: server snapshot false (matches the
+  // prerendered Phase 1 UI), client snapshot true after hydration.
+  const mounted = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
   // All hooks MUST run before the early return below (Rules of Hooks:
   // an early return before useState calls renders fewer hooks).
   const [state, setState] = useState<AuriState>(params.state);

@@ -12,21 +12,16 @@
 import { useEffect, useState } from "react";
 import { BUILD_ID } from "../lib/build-version";
 import { isStaleBuild, logVoiceDiag } from "../lib/genie-voice";
-import { LANG_STORAGE_KEY, translate, type Lang } from "../lib/i18n";
+import { translate } from "../lib/i18n";
+import { useSavedLang } from "../lib/use-saved-lang";
 
 const CHECK_MS = 5 * 60 * 1000;
 
 export default function StaleTabBanner() {
   const [stale, setStale] = useState(false);
-  const [lang, setLang] = useState<Lang>("en");
+  const lang = useSavedLang();
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(LANG_STORAGE_KEY);
-      if (saved === "te" || saved === "gu" || saved === "en") setLang(saved);
-    } catch {
-      /* keep English */
-    }
     let cancelled = false;
     const check = async () => {
       try {
