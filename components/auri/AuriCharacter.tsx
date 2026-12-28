@@ -87,9 +87,18 @@ export default function AuriCharacter({
   const mountRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<AuriStage | null>(null);
   const stateRef = useRef(state);
-  stateRef.current = state;
   const onControllerRef = useRef(onController);
-  onControllerRef.current = onController;
+  // Latest-ref sync in an effect, not during render (Dec 28 lint
+  // round, 16 -> 12; same pattern as the lookdev stage, Dec 27).
+  // Declared before every other effect in this component, so on
+  // mount it runs before the stage-creation effect reads
+  // stateRef.current for the stage's initial propState;
+  // onControllerRef is read only from stage callbacks, after
+  // commit. Behaviour is unchanged.
+  useEffect(() => {
+    stateRef.current = state;
+    onControllerRef.current = onController;
+  });
 
   // Tier diagnostics: the rendered tier + reason is logged once per
   // change (console only — no visible readout on the hero path) and

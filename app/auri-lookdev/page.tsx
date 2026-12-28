@@ -411,6 +411,17 @@ function AuriStage({
 // ---------------------------------------------------------------------------
 const SPEAK_PROBE_TEXT = "Reliance is showing a strong uptrend today";
 
+// Probe-only motion override as an external store (Dec 28 lint
+// round, 16 -> 12): subscribing clears data-reduce-motion and
+// notifies, so the snapshot flip re-renders Rig2Probe with the
+// character gate open — the same mount-after-clear ordering the
+// old useState+effect gate gave, without setState in an effect.
+function subscribeMotionOverride(onChange: () => void) {
+  document.documentElement.setAttribute("data-reduce-motion", "false");
+  onChange();
+  return () => {};
+}
+
 function Rig2Probe() {
   const [propState, setPropState] = useState<AuriStateV2>("idle");
   const [log, setLog] = useState<string[]>([]);
@@ -423,11 +434,17 @@ function Rig2Probe() {
   // for THIS page only — same precedent as the Phase 1 page's
   // ?motion=full — and only mounts the character after the flag is
   // cleared, so its first render reads the override.
-  const [motionOk, setMotionOk] = useState(false);
-  useEffect(() => {
-    document.documentElement.setAttribute("data-reduce-motion", "false");
-    setMotionOk(true);
-  }, []);
+  // Snapshot reads the flag itself: already "false" on a normal
+  // device (gate open on first render, character reads the same
+  // value); "true" under headless/reduced-motion until the
+  // subscription above clears it and notifies. Server snapshot
+  // false — Rig2Probe only ever mounts client-side (parent
+  // mounted gate), so there is no hydration mismatch.
+  const motionOk = useSyncExternalStore(
+    subscribeMotionOverride,
+    () => document.documentElement.getAttribute("data-reduce-motion") === "false",
+    () => false,
+  );
 
   const emit = (e: AuriAssistantEvent) => {
     emitAuriEvent(e);

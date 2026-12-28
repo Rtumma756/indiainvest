@@ -105,7 +105,16 @@ export default function Auri({
   }, [state]);
   const effectiveState: AuriState = state === "happy" && happyExpired ? "idle" : state;
   const stateRef = useRef<AuriState>(effectiveState);
-  stateRef.current = effectiveState;
+  // Latest-ref sync in an effect, not during render (Dec 28 lint
+  // round, 16 -> 12; same pattern as the lookdev stage, Dec 27).
+  // stateRef is read only inside the rAF loop below, and the effect
+  // runs after every render, before the next animation frame in
+  // practice, so the loop still reads the current state (at most
+  // one frame behind on a state change, which the parameter lerp
+  // already smooths over).
+  useEffect(() => {
+    stateRef.current = effectiveState;
+  });
 
   useEffect(() => {
     if (reducedMotion) return;
