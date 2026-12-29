@@ -103,6 +103,9 @@ for (const h of [
   check(`headers-${h.toLowerCase()}`, nextConfig.includes(h));
 }
 check("csp-mic-self-only", nextConfig.includes("microphone=(self)") && nextConfig.includes("camera=()"));
+check("permissions-policy-broad-deny-r7", nextConfig.includes("camera=(), microphone=(self), geolocation=(), payment=(), usb=(), bluetooth=(), serial=(), midi=(), display-capture=()"));
+check("genie-api-no-store-r7", nextConfig.includes('source: "/api/genie-live-token"') && nextConfig.includes('source: "/api/genie-tts"') && nextConfig.includes('{ key: "Cache-Control", value: "no-store" }'));
+check("market-api-not-blanket-no-store-r7", !nextConfig.includes('source: "/api/:path*"'));
 
 // CSP nonce round (Dec 25, 2026): CSP lives in proxy.ts with a
 // per-request nonce; script-src/style-src must not regain

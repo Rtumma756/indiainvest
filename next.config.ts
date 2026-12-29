@@ -15,7 +15,8 @@ import type { NextConfig } from "next";
  *  - frame-ancestors 'none' (in the CSP) + X-Frame-Options DENY:
  *    the app is never framed (the Capacitor shell loads top-level).
  *  - Permissions-Policy keeps microphone=(self) — Genie Talk needs
- *    it — and denies camera/geolocation/payment/usb outright.
+ *    it — and denies camera/geolocation/payment/usb/bluetooth/
+ *    serial/midi/display-capture outright (Dec 28, 2026 r7).
  */
 const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
@@ -24,7 +25,7 @@ const securityHeaders = [
   {
     key: "Permissions-Policy",
     value:
-      "camera=(), geolocation=(), payment=(), usb=(), microphone=(self)",
+      "camera=(), microphone=(self), geolocation=(), payment=(), usb=(), bluetooth=(), serial=(), midi=(), display-capture=()",
   },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
   { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
@@ -34,7 +35,21 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      // Dec 28, 2026 r7: Genie token/TTS responses must never be
+      // cached by a shared cache. Scoped to the two Genie routes
+      // only — market-data routes keep their existing caching
+      // behaviour pending a separate decision.
+      {
+        source: "/api/genie-live-token",
+        headers: [{ key: "Cache-Control", value: "no-store" }],
+      },
+      {
+        source: "/api/genie-tts",
+        headers: [{ key: "Cache-Control", value: "no-store" }],
+      },
+    ];
   },
   turbopack: {
     // AURI bundle trim (Phase 3, Dec 9, 2026): the bare `three`
